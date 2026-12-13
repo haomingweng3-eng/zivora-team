@@ -59,6 +59,7 @@ from openmuse.office_tools import (
     create_xlsx,
 )
 from openmuse.productivity_tools import create_project_board, create_zip, inspect_zip, manage_todos
+from openmuse.automation_scout import create_partner_bot, scout_automations
 from openmuse.research_tools import deep_research, search_images, search_papers
 from openmuse.files import guess_mime, save_upload
 from openmuse.nodes import device_snapshot
@@ -1563,12 +1564,12 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         "transport flights rail hotels booking 交通机票酒店火车票 高铁 动车 民宿": [
             train_price_live, search_flights, show_flights, search_trains, search_hotels, booking_links, feizhu_links],
         "maps routes places 地图路线地点 附近 餐厅 景点 导航 交互地图": [map_route, search_places, create_interactive_map],
-        "routines reminders webhooks 定时提醒网页监控 每天 每周": [manage_routine, create_webhook_routine, watch_page],
+        "routines reminders webhooks 定时提醒网页监控 每天 每周 自动化侦察": [manage_routine, create_webhook_routine, watch_page, scout_automations],
         "canvas interactive page 画布互动页面 看板 仪表盘 图表 可视化 预算": [create_canvas_page, create_interactive_chart, create_project_board, create_budget_planner],
         "office documents pptx xlsx docx pdf zip 办公文档 演示文稿 幻灯片 表格 报告 压缩包": [create_pptx, create_xlsx, create_docx, create_pdf, inspect_zip, create_zip],
         "todos tasks 待办 清单 任务列表": [manage_todos],
         "visual academic research images papers deep 深度研究 图片搜索 配图 论文 文献 arXiv": [deep_research, search_images, search_papers],
-        "learn workflow 学习技能 记住流程": [learn_skill],
+        "learn workflow bot creator 学习技能 记住流程 创建伙伴 模板": [learn_skill, create_partner_bot],
         "video 视频 B站 热榜": [bilibili],
     })
     web_tools = mcp_toolsets(replace(settings, mcp_memory=False))
