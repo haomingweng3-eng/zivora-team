@@ -28,7 +28,11 @@ def _prewarm_tools(groups: dict[str, list], messages: list) -> set[str]:
     text = ""
     for msg in reversed(messages):
         if isinstance(msg, UserMessage):
-            text = msg.text if hasattr(msg, "text") else str(getattr(msg, "content", ""))
+            content = getattr(msg, "content", None)
+            if isinstance(content, list):
+                text = "".join(getattr(p, "text", "") for p in content)
+            else:
+                text = getattr(msg, "text", "") or str(content or "")
             break
     if not text:
         return set()

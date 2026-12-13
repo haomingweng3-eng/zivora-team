@@ -77,7 +77,7 @@ class DynamicContextOffloadTest(unittest.IsolatedAsyncioTestCase):
             tools=[{"name": "weather_report"}, {"name": "search_flights"}, {"name": "draft_email"}, {"name": "recall_past"}],
             system="",
         )
-        disc.select(req, user=None, turn_id="t1")
+        disc.select(req, user=SimpleNamespace(settings={}), turn_id="t1")
         names = {t["name"] for t in req.tools}
         self.assertEqual(names, {"weather_report", "search_flights", "recall_past"})
 
