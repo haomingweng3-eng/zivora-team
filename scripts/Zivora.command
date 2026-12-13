@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 export PATH="/opt/homebrew/bin:$PATH"
 source ./start_demo_18875.sh
 # Desktop quality preference, scoped to this launcher.
-export OPENMUSE_THINKING="${ZIVORA_THINKING:-high}"
+export OPENMUSE_THINKING="${ZIVORA_THINKING:-off}"
 url=http://127.0.0.1:18875
 ready() { curl -fs --max-time 2 "$url/api/health" | grep -q '"ok":true'; }
 if ! ready; then

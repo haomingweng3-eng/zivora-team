@@ -12,11 +12,13 @@ const imageSource = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 
 Object.defineProperty(HTMLImageElement.prototype, 'src', {
   ...imageSource,
   set(value) {
+    if (typeof value === 'string' && !value.trim()) return this.removeAttribute('src');
     imageSource.set.call(this, typeof value === 'string' && value.startsWith('sand-favicon:') ? blankIcon : value);
   },
 });
 const setAttribute = HTMLImageElement.prototype.setAttribute;
 HTMLImageElement.prototype.setAttribute = function(name, value) {
+  if (name === 'src' && typeof value === 'string' && !value.trim()) return this.removeAttribute('src');
   setAttribute.call(this, name, name === 'src' && typeof value === 'string' && value.startsWith('sand-favicon:') ? blankIcon : value);
 };
 

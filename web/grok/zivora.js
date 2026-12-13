@@ -67,7 +67,60 @@
     return card;
   }
 
-  function sync(watched, insertDraft) {
+  function scrollHost(node, boundary) {
+    for (; node && !node.matches(boundary); node = node.parentElement) {
+      if (/^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) return node;
+    }
+  }
+
+  // Virtual rows are positioned by the renderer. Reserve space on the viewport only.
+  function syncInsets() {
+    const log = document.querySelector('main.sand-chat .sand-virtual-transcript__inner');
+    const list = document.querySelector('.sand-agents-sidebar .sand-agent-item');
+    if (log && !log.closest('.z-log')) scrollHost(log,'.sand-chat')?.classList.add('z-log');
+    if (list && !list.closest('.z-list')) scrollHost(list.parentElement,'.sand-agents-sidebar')?.classList.add('z-list');
+  }
+
+  let pet, target = null;
+  function aim(point) {
+    target = point;
+    if (pet?.isConnected) ZivoraMotion.bind(pet,pet.dataset.pose,target,pet.asset,ZivoraSpec.palette[pet.asset.id]);
+  }
+  document.addEventListener('pointermove', e => {
+    if (!pet?.isConnected || e.pointerType === 'touch') return;
+    const r = pet.getBoundingClientRect();
+    const dx = e.clientX-r.left-r.width/2, dy = e.clientY-r.top-r.height/2;
+    if (Math.hypot(dx,dy) < 240) aim({x:Math.tanh(dx/80),y:Math.tanh(dy/80)});
+    else if (target) aim(null);
+  },{passive:true});
+  document.addEventListener('pointerleave',()=>aim(null));
+
+  function syncPet({ face, speciesId }) {
+    const host = document.querySelector('.sand-chat-header__avatar');
+    const species = [ZivoraSpec.mini,...ZivoraSpec.family].find(a=>a.id===speciesId);
+    // Keep custom avatars at rest. Mini takes over for the duration of a task.
+    const asset = species || (face !== 'idle' && ZivoraSpec.mini);
+    if (!asset || !host) {
+      pet?.remove();
+      pet = null;
+      return;
+    }
+    if (!pet || pet.parentNode !== host) {
+      pet?.remove();
+      pet = el('canvas','','z-pet');
+      pet.setAttribute('role','img');
+      host.append(pet);
+    }
+    if (pet.asset === asset && pet.dataset.pose === face) return;
+    pet.asset = asset;
+    pet.dataset.pose = face;
+    pet.setAttribute('aria-label',asset.name+' · '+ZivoraSpec.labels[face]);
+    aim(target);
+  }
+
+  function sync(watched, insertDraft, avatar) {
+    syncInsets();
+    if (avatar) syncPet(avatar);
     const header = document.querySelector('.sand-agents-sidebar__header');
     if (header && !header.querySelector('.z-brand')) {
       const brand = el('div','Zivora','z-brand');

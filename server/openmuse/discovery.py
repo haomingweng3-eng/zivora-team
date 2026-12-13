@@ -32,9 +32,17 @@ class Discovery:
                 sources.append((label, label, schemas))
         return sources, []
 
-    def select(self, request, user):
+    def select(self, request, user, turn_id):
         # Use the SDK's persisted search results, not process-local routing state.
         loaded = {name for m in request.messages if isinstance(m, ToolResultMessage)
-                  and m.tool_name == self.search.name and not m.error for name in m.loaded_tools}
+                  and m.turn_id == turn_id and m.tool_name == self.search.name and not m.error for name in m.loaded_tools}
         request.tools = [t for t in request.tools if enabled(t["name"], user)
                          and (t["name"] not in self.names or t["name"] in loaded)]
+        visible = {t["name"] for t in request.tools} & loaded
+        if visible & {"search_flights", "search_hotels", "search_trains", "train_price_live", "show_flights"}:
+            request.system += ("\n确认日期与人数后调用对应实时查询。高铁优先 train_price_live，超过14天或失败再 search_trains。"
+                               "完整呈现官方车次。仅用实查价格，失败明确未取到，禁止估价或占位卡片。")
+        if "manage_routine" in visible:
+            request.system += "\n条件提醒用 create + schedule + trigger.watch；仅提醒设 notify_only=true。数值用 numeric、number_pattern 和 number，跌破设 above=false。"
+        if visible & {"draft_email", "revise_email", "export_calendar_file"}:
+            request.system += "\n邮件用 draft_email，修改用 revise_email 保留原事实。下载 ICS 用 export_calendar_file，修订传原上传 ID 为 revises。"

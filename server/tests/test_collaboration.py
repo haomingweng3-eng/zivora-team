@@ -1,6 +1,8 @@
 import asyncio
+import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from work_agent_sdk import Agent, Runner
 from work_agent_sdk.models.base import Finish, Model, TextDelta
@@ -114,7 +116,8 @@ class CollaborationTest(unittest.IsolatedAsyncioTestCase):
                 return Reply("已整理。")
 
         self_test = self
-        with tempfile.TemporaryDirectory() as directory:
+        # Local stages workspace transfers under ~/.work-agent. Keep them inside the fixture.
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, HOME=directory):
             root = Path(directory)
             db = Database(root / "openmuse.db")
             state = AppState(replace(load_settings(), data_dir=root, workspace_path=str(root / "work"), node="local", files_only=True), db)

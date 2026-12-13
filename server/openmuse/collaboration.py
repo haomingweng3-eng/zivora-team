@@ -80,12 +80,15 @@ def peer_roster(user: User, current_bot: str | None) -> list[dict]:
     if user.settings.get("web_search", True):
         capabilities.append("公开资料检索")
     db = app_state().db
+    titles = {}
+    for chat in db.chats(user.id):
+        if not chat.hidden:
+            titles.setdefault(chat.bot_id, chat.title)
     rows = []
     for bot in db.bots(user.id):
         if not bot["enabled"] or bot["id"] == current_bot:
             continue
-        chats = [chat for chat in db.chats(user.id) if chat.bot_id == bot["id"] and not chat.hidden]
-        display = chats[0].title if chats else bot["name"]
+        display = titles.get(bot["id"], bot["name"])
         rows.append({"id": bot["id"], "name": display, "bot_name": bot["name"],
                      "specialty": bot["specialty"] or bot["name"], "capabilities": capabilities})
     return rows[:24]

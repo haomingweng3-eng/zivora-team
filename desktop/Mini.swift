@@ -15,7 +15,7 @@ final class Activity {
         var q: OpaquePointer?
         guard sqlite3_prepare_v2(db, """
             SELECT turn_id,status,steps FROM runs
-            ORDER BY (status='running') DESC, started_at DESC LIMIT 1
+            ORDER BY (status='running') DESC, (status='waiting') DESC, started_at DESC LIMIT 1
             """, -1, &q, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(q) }
         guard sqlite3_step(q) == SQLITE_ROW else { return }
@@ -79,6 +79,7 @@ final class Whale: NSView {
     var tilt = 0.0, rise = 0.0, gaze = 0.0, flap = 0.0, effort = 0.0
     var stroke = 0.0, previous = 0.0, focus = 0.0, done = 0.0, waiting = 0.0
     var blocked = 0.0, bounce = 0.0, velocity = 0.0
+    var recoil = 0.0, listen = 0.0, attention = 0.0
     var previousMode = "idle"
     var entered = 0.0, celebration = 0.0, glide = 1.0
     var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -101,7 +102,8 @@ final class Whale: NSView {
     var glance = 0.84, glanceAt = 2.0, pitch = 0.0, smile = 0.0
     func steer(_ pointer: NSPoint, dt: Double, age: Double) {
         let distance = hypot(pointer.x,pointer.y)
-        let attention = still ? 0 : min(1,max(0,(275-distance)/150))
+        let proximity = still ? 0 : min(1,max(0,(275-distance)/150))
+        attention = proximity*proximity*(3-2*proximity)
         if t > glanceAt {
             glanceAt = t + Double.random(in:3.2...6.0)
             glance = Double.random(in:0.43...0.97)
@@ -109,8 +111,8 @@ final class Whale: NSView {
         let scan = still ? 0 : sin(age*2.1)
         var target = still ? 0.84 : glance
         if activity.mode == "working" { target = 0.77 + 0.17*scan }
-        if activity.mode == "thinking" { target = -0.47 + 0.20*scan }
-        if activity.mode == "waiting" { target = 0.06 + 0.14*scan }
+        if activity.mode == "thinking" { target = -0.36 + 0.34*tanh(3*scan) }
+        if activity.mode == "waiting" { target = 0.06 + 0.26*scan }
         if activity.mode == "blocked" { target = -0.23 }
         if activity.mode == "done" { target = 0.12 + 0.52*scan*exp(-age*1.5) }
         target += (tanh(pointer.x/76)-target)*attention
@@ -123,7 +125,7 @@ final class Whale: NSView {
         neck.approach(breath*power,21,dt,snap:still)
         hip.approach(neck.x,14,dt,snap:still)
         tip.approach(hip.x,10,dt,snap:still)
-        let look = -tanh(pointer.y/72)*attention
+        let look = -tanh(pointer.y/62)*attention
         pitch += (look*13 - pitch)*(1-exp(-dt*12))
         smile += (done-smile)*(1-exp(-dt*14))
     }
@@ -158,6 +160,8 @@ final class Whale: NSView {
         follow(&done,mode == "done" ? 1 : 0)
         let age = max(0,t-entered)
         celebration = still ? 0 : done*exp(-age*2.2)
+        recoil = still ? 0 : blocked*7*sin(28*age)*exp(-4*age)
+        listen = still ? 0 : waiting*pow(max(0,sin(age*1.9)),4)
         let beat = age.truncatingRemainder(dividingBy:2.8)
         follow(&glide,mode == "working" && beat > 1.16 ? 0.12 : 1)
         stroke += dt*(1.75+5.4*effort*glide+4*celebration)
@@ -165,9 +169,9 @@ final class Whale: NSView {
         let lift = still ? 0 : sin(stroke-1.1)
         let look = hover && !still ? 1.0 : 0
         follow(&tilt,12*blocked-18*focus+16*effort-10*waiting-7*look+wave*(2+effort*glide*6+celebration*15))
-        follow(&rise,6*blocked+lift*(2+effort*glide*3+celebration*6)-look*3)
-        follow(&gaze,8*blocked-13*focus+5*effort-3*look)
-        follow(&flap,-0.6*blocked+waiting*0.95+focus*0.24+done*0.6+wave*(0.09+0.55*effort*glide+0.38*celebration))
+        follow(&rise,6*blocked-4*listen+lift*(2+effort*glide*3+celebration*6)-look*3)
+        follow(&gaze,(8*blocked-13*focus+5*effort-6*waiting)*(1-attention)-3*look)
+        follow(&flap,-0.6*blocked+waiting*0.83+listen*0.45+focus*0.24+done*0.6+wave*(0.09+0.55*effort*glide+0.38*celebration))
         let frame = window?.frame ?? .zero
         let mouse = NSEvent.mouseLocation
         steer(NSPoint(x:mouse.x-frame.midX,y:mouse.y-frame.midY),dt:dt,age:age)
@@ -182,8 +186,9 @@ final class Whale: NSView {
         let sweep = tip.x*1.3 - 32*effort - 12*waiting + bend
         let phase = still ? 0 : sin(stroke)
         ctx.saveGState()
-        ctx.translateBy(x:bounds.midX,y:bounds.midY+rise+bounce)
-        ctx.rotate(by:(tilt*0.5*yaw + neck.x*0.27 + pitch*0.45*yaw) * .pi/180)
+        ctx.translateBy(x:bounds.midX+recoil,y:bounds.midY+rise+bounce)
+        let roll = tilt*0.5*yaw + neck.x*0.27 + pitch*0.45*yaw
+        ctx.rotate(by:(roll + 8*waiting + 6*listen - 7*blocked) * .pi/180)
         let squash = 1-0.2*blocked-bounce*0.009-0.10*effort+0.017*phase
         ctx.scaleBy(x:0.397*(2-squash),y:0.397*squash)
         ctx.translateBy(x:-130,y:-108)
@@ -270,7 +275,7 @@ final class Whale: NSView {
         belly.fill()
         let elapsed = t-blink
         let lid = still || elapsed>0.24 ? 1 : max(0.09,1-pow(sin(elapsed * .pi / 0.24),2))
-        let dart = still ? 0 : tanh(4*sin(stroke*0.77))*effort*4
+        let dart = still ? 0 : tanh(4*sin(stroke*0.77))*effort*5*(1-attention)
         // Project the two eyes along a shared curved facial surface.
         for sign in [-1.0,1.0] {
             let azimuth = asin(0.67*yaw) + sign*0.315
@@ -278,14 +283,15 @@ final class Whale: NSView {
             let y = cy-20+gaze+pitch+sign*yaw*2
             ctx.saveGState()
             ctx.translateBy(x:x,y:y)
-            ctx.rotate(by:-sign*effort*0.38)
+            ctx.rotate(by:sign*(blocked*0.27-effort*0.38))
             ctx.scaleBy(x:0.45+0.55*cos(azimuth),y:lid)
             let h = (16-14*blocked+waiting*5-effort*8+focus*sign*5)*(1-smile)
             let eye = NSBezierPath()
-            eye.move(to:NSPoint(x:-9*smile,y:h/2+4*smile))
-            eye.curve(to:NSPoint(x:9*smile,y:-h/2+4*smile),
-                controlPoint1:NSPoint(x:-7*smile,y:h/4-11*smile),
-                controlPoint2:NSPoint(x:7*smile,y:-h/4-11*smile))
+            let width = 9*smile + 7*blocked
+            eye.move(to:NSPoint(x:-width,y:h/2+4*smile))
+            eye.curve(to:NSPoint(x:width,y:-h/2+4*smile),
+                controlPoint1:NSPoint(x:-width*0.78,y:h/4-11*smile),
+                controlPoint2:NSPoint(x:width*0.78,y:-h/4-11*smile))
             eye.lineWidth = 14-7*smile-7*blocked
             eye.lineCapStyle = .round
             NSColor.white.setStroke()

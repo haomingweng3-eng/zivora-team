@@ -84,8 +84,9 @@ class NaturalRuleTest(unittest.TestCase):
         broad = policy.natural_rule("始终允许命令", action="allow", priority=50)
         narrow = policy.natural_rule("始终允许命令包含 ls", action="allow", priority=50)
         action, rule = policy.decide([broad, narrow], call("shell", command="ls -la"))
-        self.assertEqual(action, "allow")
+        self.assertEqual(rule["action"], "allow")
         self.assertEqual(rule["match"], {"command": "*ls*"})
+        self.assertEqual(action, "ask")  # Shell still requires approval on each invocation.
 
     def test_disabled_rule_never_matches_and_scope_filter(self):
         rule = policy.natural_rule("禁止运行命令", action="deny")
