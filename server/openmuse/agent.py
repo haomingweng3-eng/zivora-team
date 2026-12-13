@@ -48,7 +48,8 @@ from openmuse.config import Settings
 from openmuse.watch_tools import watch_page, check_watch, describe_change
 from openmuse.db import User
 from openmuse.document_tools import read_document, save_csv, save_document, edit_saved_page, inspect_csv, publish_data_app
-from openmuse.office_tools import create_docx, create_interactive_chart, create_pptx, create_xlsx
+from openmuse.office_tools import create_docx, create_interactive_chart, create_pdf, create_pptx, create_xlsx
+from openmuse.productivity_tools import create_project_board, create_zip, inspect_zip, manage_todos
 from openmuse.research_tools import search_images, search_papers
 from openmuse.files import guess_mime, save_upload
 from openmuse.nodes import device_snapshot
@@ -1554,8 +1555,9 @@ def build_agent(settings: Settings, model: Any) -> Agent:
             train_price_live, search_flights, show_flights, search_trains, search_hotels, booking_links, feizhu_links],
         "maps routes places 地图路线地点 附近 餐厅 景点 导航": [map_route, search_places],
         "routines reminders webhooks 定时提醒网页监控 每天 每周": [manage_routine, create_webhook_routine, watch_page],
-        "canvas interactive page 画布互动页面 看板 仪表盘 图表 可视化": [create_canvas_page, create_interactive_chart],
-        "office documents pptx xlsx docx 办公文档 演示文稿 幻灯片 表格 报告": [create_pptx, create_xlsx, create_docx],
+        "canvas interactive page 画布互动页面 看板 仪表盘 图表 可视化": [create_canvas_page, create_interactive_chart, create_project_board],
+        "office documents pptx xlsx docx pdf zip 办公文档 演示文稿 幻灯片 表格 报告 压缩包": [create_pptx, create_xlsx, create_docx, create_pdf, inspect_zip, create_zip],
+        "todos tasks 待办 清单 任务列表": [manage_todos],
         "visual academic research images papers 图片搜索 配图 论文 文献 arXiv": [search_images, search_papers],
         "learn workflow 学习技能 记住流程": [learn_skill],
         "video 视频 B站 热榜": [bilibili],
@@ -1566,9 +1568,14 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         load_workflow_skill,
         create_canvas_page,
         create_interactive_chart,
+        create_project_board,
         create_pptx,
         create_xlsx,
         create_docx,
+        create_pdf,
+        inspect_zip,
+        create_zip,
+        manage_todos,
         search_images,
         search_papers,
         *web_tools,

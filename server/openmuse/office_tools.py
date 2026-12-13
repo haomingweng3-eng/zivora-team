@@ -429,3 +429,82 @@ render();
         "text/html",
         f"交互式图表（{chart_type} · {len(labels)} 项）",
     )
+
+
+@tool(
+    description=(
+        "Render a cleanly typeset PDF report (.pdf) from structured sections (title, subtitle, headings, "
+        "paragraphs, bullet lists, and tables) using headless Chromium print layout, then deliver it as a "
+        "downloadable file card in chat. Use whenever the user asks for a PDF report or printable document."
+    )
+)
+async def create_pdf(
+    ctx,
+    title: Annotated[str, Field(description="PDF report title", min_length=1, max_length=120)],
+    sections: Annotated[list[DocSection], Field(min_length=1, max_length=30)],
+    subtitle: Annotated[str, Field(description="Optional subtitle / date / author line")] = "",
+    filename: Annotated[str, Field(description="Optional output filename ending in .pdf")] = "",
+) -> str:
+    from playwright.async_api import async_playwright
+
+    parts = [
+        f"<header><h1>{html_mod.escape(title.strip())}</h1>",
+        f"<p class='sub'>{html_mod.escape(subtitle.strip())}</p>" if subtitle.strip() else "",
+        "</header>",
+    ]
+    for sec in sections:
+        parts.append("<section>")
+        if sec.heading.strip():
+            parts.append(f"<h2>{html_mod.escape(sec.heading.strip())}</h2>")
+        for para in sec.paragraphs:
+            if para.strip():
+                parts.append(f"<p>{html_mod.escape(para.strip())}</p>")
+        if sec.bullets:
+            items = "".join(f"<li>{html_mod.escape(b.strip())}</li>" for b in sec.bullets if b.strip())
+            if items:
+                parts.append(f"<ul>{items}</ul>")
+        if sec.table_headers and sec.table_rows:
+            ths = "".join(f"<th>{html_mod.escape(str(h))}</th>" for h in sec.table_headers)
+            trs = "".join(
+                "<tr>" + "".join(
+                    f"<td>{html_mod.escape(str(row[i]) if i < len(row) else '')}</td>"
+                    for i in range(len(sec.table_headers))
+                ) + "</tr>"
+                for row in sec.table_rows
+            )
+            parts.append(f"<table><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table>")
+        parts.append("</section>")
+
+    doc_html = (
+        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+        "<style>"
+        "@page{size:A4;margin:20mm 18mm}"
+        "body{font:13.5px/1.75 -apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;color:#0f172a;margin:0}"
+        "header{border-bottom:2px solid #0284c7;padding-bottom:12px;margin-bottom:20px}"
+        "h1{margin:0 0 4px;font-size:24px;letter-spacing:-.3px;color:#0f172a}"
+        ".sub{margin:0;color:#475569;font-size:12.5px}"
+        "section{margin-bottom:18px;page-break-inside:avoid}"
+        "h2{font-size:16px;color:#0369a1;margin:0 0 8px;border-left:3px solid #0284c7;padding-left:8px}"
+        "p{margin:0 0 8px}ul{margin:4px 0 10px;padding-left:20px}li{margin-bottom:4px}"
+        "table{width:100%;border-collapse:collapse;margin:10px 0;font-size:12.5px}"
+        "th{background:#f1f5f9;color:#0f172a;font-weight:600;text-align:left;padding:7px 9px;border:1px solid #cbd5e1}"
+        "td{padding:6px 9px;border:1px solid #e2e8f0;vertical-align:top}"
+        "</style></head><body>" + "".join(parts) + "</body></html>"
+    )
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        try:
+            page = await browser.new_page()
+            await page.set_content(doc_html, wait_until="load")
+            pdf_bytes = await page.pdf(format="A4", print_background=True)
+        finally:
+            await browser.close()
+
+    name = _safe_filename(filename or title, ".pdf", "report")
+    return await _deliver_bytes(
+        ctx,
+        name,
+        pdf_bytes,
+        "application/pdf",
+        f"{len(sections)} 章节正式 PDF 报告",
+    )
