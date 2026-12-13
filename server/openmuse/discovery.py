@@ -13,7 +13,7 @@ _INTENT_HINTS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("calendar", re.compile(r"日程|日历|会议|纪要|约会|安排|计划|课表|下周|周日程|ics|calendar|meeting|schedule", re.I)),
     ("maps", re.compile(r"地图|路线|怎么去|导航|附近|餐厅|景点|美食|商圈|route|place|map", re.I)),
     ("routines", re.compile(r"定时|提醒|每天|每周|每月|例行|监控|网页变化|自动化|重复劳动|webhook|routine|schedule|scout", re.I)),
-    ("canvas", re.compile(r"画布|看板|互动页|页面|仪表盘|图表|可视化|柱状图|折线图|饼图|预算|分配|canvas|page|board|chart|budget", re.I)),
+    ("canvas", re.compile(r"画布|看板|互动页|页面|主页|持久化|仪表盘|图表|可视化|柱状图|折线图|饼图|预算|分配|canvas|page|board|chart|budget", re.I)),
     ("office", re.compile(r"ppt|pptx|幻灯片|演示文稿|excel|xlsx|电子表格|word|docx|pdf|zip|压缩|打包|文档|报告", re.I)),
     ("todos", re.compile(r"待办|清单|todo|任务列表|记一下要做", re.I)),
     ("visual", re.compile(r"深度研究|调研|对比分析|找图|搜图|配图|图片|照片|实拍|论文|文献|arxiv|paper|image|research", re.I)),

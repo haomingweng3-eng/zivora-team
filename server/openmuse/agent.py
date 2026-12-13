@@ -60,6 +60,7 @@ from openmuse.office_tools import (
 )
 from openmuse.productivity_tools import create_project_board, create_zip, inspect_zip, manage_todos
 from openmuse.automation_scout import create_partner_bot, scout_automations
+from openmuse.pages_store import list_persistent_pages, upsert_persistent_page
 from openmuse.research_tools import deep_research, search_images, search_papers
 from openmuse.files import guess_mime, save_upload
 from openmuse.nodes import device_snapshot
@@ -1565,7 +1566,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
             train_price_live, search_flights, show_flights, search_trains, search_hotels, booking_links, feizhu_links],
         "maps routes places 地图路线地点 附近 餐厅 景点 导航 交互地图": [map_route, search_places, create_interactive_map],
         "routines reminders webhooks 定时提醒网页监控 每天 每周 自动化侦察": [manage_routine, create_webhook_routine, watch_page, scout_automations],
-        "canvas interactive page 画布互动页面 看板 仪表盘 图表 可视化 预算": [create_canvas_page, create_interactive_chart, create_project_board, create_budget_planner],
+        "canvas interactive page 画布互动页面 看板 仪表盘 图表 可视化 预算 持久化主页": [create_canvas_page, upsert_persistent_page, list_persistent_pages, create_interactive_chart, create_project_board, create_budget_planner],
         "office documents pptx xlsx docx pdf zip 办公文档 演示文稿 幻灯片 表格 报告 压缩包": [create_pptx, create_xlsx, create_docx, create_pdf, inspect_zip, create_zip],
         "todos tasks 待办 清单 任务列表": [manage_todos],
         "visual academic research images papers deep 深度研究 图片搜索 配图 论文 文献 arXiv": [deep_research, search_images, search_papers],
@@ -1577,6 +1578,8 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         find_saved_artifacts,
         load_workflow_skill,
         create_canvas_page,
+        upsert_persistent_page,
+        list_persistent_pages,
         create_interactive_chart,
         create_interactive_map,
         create_budget_planner,
