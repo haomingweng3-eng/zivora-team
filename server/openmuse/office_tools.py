@@ -668,3 +668,117 @@ render();
 </script></body></html>"""
     name = _safe_filename(title, ".html", "budget")
     return await _deliver_bytes(ctx, name, page_html.encode("utf-8"), "text/html", f"交互式预算分配器（目标 {currency}{total_budget:g}）")
+
+
+class ScheduleBlock(BaseModel):
+    day: str = Field(description="Day label: '周一','周二','周三','周四','周五','周六','周日'")
+    start: str = Field(description="Start time HH:MM (24h), e.g. '09:00'")
+    end: str = Field(description="End time HH:MM (24h), e.g. '11:00'")
+    title: str = Field(description="Block title")
+    category: str = Field(default="学习", description="Category: '课程', '科研', '汇报', '会议', '休息', or custom")
+    note: str = Field(default="", description="Optional note or conflict explanation")
+
+
+@tool(
+    description=(
+        "Generate a standalone interactive weekly timetable/schedule grid (.html) for planning classes, "
+        "research, meetings, and study blocks. Automatically computes total hours per category, detects "
+        "overlapping time conflicts, lets the user filter categories or shift blocks interactively, and "
+        "delivers a clickable preview card in chat. Use whenever the user asks to plan a weekly schedule "
+        "or adjust an existing timetable."
+    )
+)
+async def create_weekly_schedule(
+    ctx,
+    title: Annotated[str, Field(description="Schedule title, e.g. '下周学习与科研计划'", min_length=1, max_length=120)],
+    blocks: Annotated[list[ScheduleBlock], Field(min_length=1, max_length=60)],
+    subtitle: Annotated[str, Field(description="Optional summary of constraints or changes made")] = "",
+) -> str:
+    payload = {
+        "title": title.strip(),
+        "subtitle": subtitle.strip(),
+        "days": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+        "blocks": [b.model_dump() for b in blocks],
+    }
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    page_html = f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html_mod.escape(title)}</title>
+<style>
+:root{{--bg:#0e1014;--panel:#161920;--card:#1e232d;--line:#ffffff18;--fg:#f1f5f9;--muted:#94a3b8}}
+*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--fg);font:13.5px/1.5 system-ui,-apple-system,sans-serif;padding:22px}}
+.wrap{{max-width:1200px;margin:0 auto}}
+header{{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap;margin-bottom:14px}}
+h1{{margin:0;font-size:21px;font-weight:600}}.sub{{color:var(--muted);font-size:13px;margin-top:4px}}
+.kpis{{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}}
+.kpi{{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:7px 12px;font-size:12.5px;display:flex;align-items:center;gap:6px;cursor:pointer}}
+.kpi[aria-pressed="true"]{{border-color:#38bdf8;background:#38bdf81c}}
+.dot{{width:9px;height:9px;border-radius:999px;display:inline-block}}
+.warn{{background:#ef444424;border:1px solid #ef444466;color:#fca5a5;border-radius:12px;padding:9px 13px;margin-bottom:14px;font-size:13px;display:none}}
+.grid{{display:grid;grid-template-columns:repeat(7,minmax(140px,1fr));gap:10px;overflow-x:auto}}
+.col{{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px;min-height:360px}}
+.col-h{{font-weight:600;font-size:13.5px;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between}}
+.col-h span{{color:var(--muted);font-weight:400;font-size:12px}}
+.blk{{background:var(--card);border:1px solid var(--line);border-left:3.5px solid var(--c,#38bdf8);border-radius:10px;padding:8px 9px;margin-bottom:8px}}
+.blk.conflict{{border-color:#ef4444;background:#ef444418}}
+.tm{{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}}.bt{{font-weight:600;margin:2px 0}}.nt{{font-size:11.5px;color:var(--muted)}}
+.acts{{display:flex;gap:5px;margin-top:6px}}.acts button{{background:#ffffff10;color:var(--fg);border:0;border-radius:6px;padding:2px 6px;font-size:11px;cursor:pointer}}
+</style></head><body><div class="wrap">
+<header><div><h1 id="t"></h1><div class="sub" id="sub"></div></div></header>
+<div class="warn" id="warn"></div>
+<div class="kpis" id="kpis"></div>
+<div class="grid" id="grid"></div>
+</div><script>
+const D={safe_json};
+const COLORS={{'课程':'#38bdf8','科研':'#a78bfa','汇报':'#fb923c','会议':'#f472b6','讨论':'#f472b6','休息':'#34d399','学习':'#60a5fa'}};
+const toMin=s=>{{const [h,m]=(s||'0:0').split(':').map(Number);return (h||0)*60+(m||0)}};
+const fmt=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+let filter='全部';
+document.getElementById('t').textContent=D.title;
+document.getElementById('sub').textContent=D.subtitle||'点击顶部标签筛选分类，点击日程块按钮可微调时段或跨天移动';
+function render(){{
+  const totals={{}}, conflicts=[];
+  for(const d of D.days){{
+    const list=D.blocks.filter(b=>b.day===d).sort((a,b)=>toMin(a.start)-toMin(b.start));
+    for(let i=0;i<list.length;i++){{
+      list[i]._conflict=false;
+      const hrs=Math.max(0,(toMin(list[i].end)-toMin(list[i].start))/60);
+      totals[list[i].category]=(totals[list[i].category]||0)+hrs;
+      for(let j=i+1;j<list.length;j++){{
+        if(toMin(list[j].start)<toMin(list[i].end)){{list[i]._conflict=true;list[j]._conflict=true;conflicts.push(d+' '+list[i].title+' 与 '+list[j].title)}}
+      }}
+    }}
+  }}
+  const w=document.getElementById('warn');
+  if(conflicts.length){{w.style.display='block';w.textContent='检测到时间冲突：'+conflicts.join('；')}}else w.style.display='none';
+  const kpis=document.getElementById('kpis');kpis.innerHTML='';
+  for(const [cat,hrs] of [['全部',Object.values(totals).reduce((a,b)=>a+b,0)],...Object.entries(totals)]){{
+    const b=document.createElement('button');b.className='kpi';b.setAttribute('aria-pressed',filter===cat);
+    b.innerHTML=(cat!=='全部'?'<span class="dot" style="background:'+(COLORS[cat]||'#94a3b8')+'"></span>':'')+'<span>'+cat+'</span><strong>'+hrs.toFixed(1).replace(/\.0$/,'')+'h</strong>';
+    b.onclick=()=>{{filter=cat;render()}};kpis.append(b);
+  }}
+  const grid=document.getElementById('grid');grid.innerHTML='';
+  for(const d of D.days){{
+    const col=document.createElement('section');col.className='col';
+    const items=D.blocks.filter(b=>b.day===d && (filter==='全部'||b.category===filter)).sort((a,b)=>toMin(a.start)-toMin(b.start));
+    const dh=items.reduce((s,b)=>s+Math.max(0,(toMin(b.end)-toMin(b.start))/60),0);
+    col.innerHTML='<div class="col-h">'+d+'<span>'+dh.toFixed(1).replace(/\.0$/,'')+'h</span></div>';
+    for(const b of items){{
+      const el=document.createElement('article');el.className='blk'+(b._conflict?' conflict':'');
+      el.style.setProperty('--c',COLORS[b.category]||'#38bdf8');
+      el.innerHTML='<div class="tm">'+b.start+' – '+b.end+' · '+b.category+'</div><div class="bt"></div>'+(b.note?'<div class="nt"></div>':'')+
+        '<div class="acts"><button data-act="prev">← 前一天</button><button data-act="next">后一天 →</button><button data-act="later">+1h</button></div>';
+      el.querySelector('.bt').textContent=b.title;
+      if(b.note) el.querySelector('.nt').textContent=b.note;
+      el.querySelector('[data-act=prev]').onclick=()=>{{const i=D.days.indexOf(b.day);b.day=D.days[(i+6)%7];render()}};
+      el.querySelector('[data-act=next]').onclick=()=>{{const i=D.days.indexOf(b.day);b.day=D.days[(i+1)%7];render()}};
+      el.querySelector('[data-act=later]').onclick=()=>{{const s=toMin(b.start)+60,e=toMin(b.end)+60;if(e<=23*60){{b.start=fmt(s);b.end=fmt(e);render()}}}};
+      col.append(el);
+    }}
+    grid.append(col);
+  }}
+}}
+render();
+</script></body></html>"""
+    name = _safe_filename(title, ".html", "weekly_schedule")
+    return await _deliver_bytes(ctx, name, page_html.encode("utf-8"), "text/html", f"交互式周日程表（{len(blocks)} 个时段块）")

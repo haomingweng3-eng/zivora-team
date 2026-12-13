@@ -10,7 +10,7 @@ _INTENT_HINTS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("weather", re.compile(r"天气|气温|温度|下雨|降水|台风|穿衣|冷不冷|热不热|weather|forecast", re.I)),
     ("transport", re.compile(r"航班|机票|飞往|直飞|高铁|火车|动车|车次|余票|酒店|住宿|民宿|订房|订票|flight|hotel|train", re.I)),
     ("email", re.compile(r"邮件|写信|发信|回复邮件|草稿|email|mail", re.I)),
-    ("calendar", re.compile(r"日程|日历|会议|纪要|约会|ics|calendar|meeting", re.I)),
+    ("calendar", re.compile(r"日程|日历|会议|纪要|约会|安排|计划|课表|下周|周日程|ics|calendar|meeting|schedule", re.I)),
     ("maps", re.compile(r"地图|路线|怎么去|导航|附近|餐厅|景点|美食|商圈|route|place|map", re.I)),
     ("routines", re.compile(r"定时|提醒|每天|每周|每月|例行|监控|网页变化|webhook|routine|schedule", re.I)),
     ("canvas", re.compile(r"画布|看板|互动页|页面|仪表盘|图表|可视化|柱状图|折线图|饼图|预算|分配|canvas|page|board|chart|budget", re.I)),

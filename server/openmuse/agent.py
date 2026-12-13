@@ -55,6 +55,7 @@ from openmuse.office_tools import (
     create_interactive_map,
     create_pdf,
     create_pptx,
+    create_weekly_schedule,
     create_xlsx,
 )
 from openmuse.productivity_tools import create_project_board, create_zip, inspect_zip, manage_todos
@@ -1557,7 +1558,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
     from openmuse.discovery import Discovery
     discovery = Discovery({
         "email drafts 邮件草稿 写信 发邮件": [draft_email, revise_email],
-        "calendar events and meeting minutes 日程会议 日历 纪要": [list_calendar_events, export_calendar_file, meeting_minutes],
+        "calendar events and meeting minutes 日程会议 日历 纪要 周日程 课表 计划": [list_calendar_events, export_calendar_file, meeting_minutes, create_weekly_schedule],
         "weather forecast 天气预报 气温 下雨 穿衣": [weather_report, show_weather],
         "transport flights rail hotels booking 交通机票酒店火车票 高铁 动车 民宿": [
             train_price_live, search_flights, show_flights, search_trains, search_hotels, booking_links, feizhu_links],
@@ -1578,6 +1579,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         create_interactive_chart,
         create_interactive_map,
         create_budget_planner,
+        create_weekly_schedule,
         create_project_board,
         create_pptx,
         create_xlsx,
