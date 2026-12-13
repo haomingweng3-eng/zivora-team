@@ -109,8 +109,8 @@
 
 /* Keep the native image node available for a later src or srcset update. */
 :is(.sand-chat,.sand-agents-sidebar) img:is(:not([src]),[src=""],[src^="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="]):not([srcset],picture img) {display:none!important}
-.sand-chat-header__avatar:has(.z-pet) {position:relative;overflow:visible!important}
-.sand-chat-header__avatar:has(.z-pet) > :not(.z-pet) {visibility:hidden}
+.sand-chat-header__avatar:has(.z-pet),.sand-info-pane .sand-grok-bot-mark:has(.z-pet) {position:relative;overflow:visible!important}
+.sand-chat-header__avatar:has(.z-pet) > :not(.z-pet),.sand-info-pane .sand-grok-bot-mark:has(.z-pet) > :not(.z-pet) {visibility:hidden}
 .z-pet {position:absolute;inset:-14%;width:128%;height:128%;pointer-events:none}
 .z-log {
   --z-head:60px;

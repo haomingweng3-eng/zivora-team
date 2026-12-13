@@ -81,46 +81,72 @@
     if (list && !list.closest('.z-list')) scrollHost(list.parentElement,'.sand-agents-sidebar')?.classList.add('z-list');
   }
 
-  let pet, target = null;
+  let pet, drawerPet, target = null, lastPet = { face: 'idle', speciesId: 'mini' }, rafPending = false;
   function aim(point) {
     target = point;
-    if (pet?.isConnected) ZivoraMotion.bind(pet,pet.dataset.pose,target,pet.asset,ZivoraSpec.palette[pet.asset.id]);
+    for (const c of [pet, drawerPet]) {
+      if (c?.isConnected) ZivoraMotion.bind(c,c.dataset.pose,target,c.asset,ZivoraSpec.palette[c.asset.id]);
+    }
   }
   document.addEventListener('pointermove', e => {
-    if (!pet?.isConnected || e.pointerType === 'touch') return;
-    const r = pet.getBoundingClientRect();
+    const active = [pet, drawerPet].find(c => c?.isConnected);
+    if (!active || e.pointerType === 'touch') return;
+    const r = active.getBoundingClientRect();
     const dx = e.clientX-r.left-r.width/2, dy = e.clientY-r.top-r.height/2;
     if (Math.hypot(dx,dy) < 240) aim({x:Math.tanh(dx/80),y:Math.tanh(dy/80)});
     else if (target) aim(null);
   },{passive:true});
   document.addEventListener('pointerleave',()=>aim(null));
 
-  function syncPet({ face, speciesId }) {
-    const host = document.querySelector('.sand-chat-header__avatar');
-    const species = [ZivoraSpec.mini,...ZivoraSpec.family].find(a=>a.id===speciesId);
-    // Keep custom avatars at rest. Mini takes over for the duration of a task.
-    const asset = species || (face !== 'idle' && ZivoraSpec.mini);
+  function mountPet(canvasRef, host, face, asset) {
     if (!asset || !host) {
-      pet?.remove();
-      pet = null;
-      return;
+      canvasRef?.remove();
+      return null;
     }
-    if (!pet || pet.parentNode !== host) {
-      pet?.remove();
-      pet = el('canvas','','z-pet');
-      pet.setAttribute('role','img');
-      host.append(pet);
+    if (!canvasRef || canvasRef.parentNode !== host) {
+      canvasRef?.remove();
+      canvasRef = el('canvas','','z-pet');
+      canvasRef.setAttribute('role','img');
+      host.append(canvasRef);
     }
-    if (pet.asset === asset && pet.dataset.pose === face) return;
-    pet.asset = asset;
-    pet.dataset.pose = face;
-    pet.setAttribute('aria-label',asset.name+' · '+ZivoraSpec.labels[face]);
+    if (canvasRef.asset !== asset || canvasRef.dataset.pose !== face) {
+      canvasRef.asset = asset;
+      canvasRef.dataset.pose = face;
+      canvasRef.setAttribute('aria-label',asset.name+' · '+ZivoraSpec.labels[face]);
+    }
+    return canvasRef;
+  }
+
+  function syncPet(next) {
+    if (next?.face) lastPet = { face: next.face, speciesId: next.speciesId || 'mini' };
+    const { face, speciesId } = lastPet;
+    const species = [ZivoraSpec.mini,...ZivoraSpec.family].find(a=>a.id===speciesId);
+    const asset = species || ZivoraSpec.mini;
+    pet = mountPet(pet, document.querySelector('.sand-chat-header__avatar'), face, asset);
+    drawerPet = mountPet(drawerPet, document.querySelector('.sand-info-pane .sand-grok-bot-mark.sand-agent-avatar'), face, asset);
     aim(target);
   }
 
+  function schedulePetSync() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      const headerHost = document.querySelector('.sand-chat-header__avatar');
+      const drawerHost = document.querySelector('.sand-info-pane .sand-grok-bot-mark.sand-agent-avatar');
+      if ((headerHost && !headerHost.querySelector('.z-pet')) || (drawerHost && !drawerHost.querySelector('.z-pet'))) {
+        syncPet();
+      }
+    });
+  }
+  new MutationObserver(schedulePetSync).observe(document.documentElement, { childList: true, subtree: true });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => syncPet());
+  else syncPet();
+
   function sync(watched, insertDraft, avatar) {
     syncInsets();
-    if (avatar) syncPet(avatar);
+    if (avatar?.face) syncPet(avatar);
+    else schedulePetSync();
     const header = document.querySelector('.sand-agents-sidebar__header');
     if (header && !header.querySelector('.z-brand')) {
       const brand = el('div','Zivora','z-brand');

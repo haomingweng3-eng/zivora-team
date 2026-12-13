@@ -823,11 +823,11 @@
 
   const sleepingAgents = new Set();
 
-  // Zivora IP silhouettes (Mini, Tako, Jelly) share a face scale so small marks stay legible.
+  // Zivora IP silhouettes in the shared 100x100 ZivoraSpec coordinate system (Mini, Tako, Jelly).
   const seaLife = [
-    ['#72d9ee', 'M8 30C3 25 5 16 11 12C17 8 26 9 30 15C34 21 34 25 37 25Q36 18 45 17Q46 24 41 27Q46 30 44 35Q37 36 34 31C27 40 14 38 8 30Z', 18,22],
-    ['#ff957b', 'M8 27C6 16 13 7 24 7S42 16 40 27C48 36 40 42 35 36Q30 45 24 37Q17 45 13 36C6 42 0 34 8 27Z',24,22],
-    ['#b7a3ff', 'M4 26C4 15 12 6 24 6S44 15 44 26Q44 30 38 30V36C38 43 31 43 31 36V31H28V39C28 46 20 46 20 39V31H17V36C17 43 10 43 10 36V30Q4 30 4 26Z',24,20],
+    ['#6c7a89', 'M9 78 C12 60 24 40 38 34 C38 26 34 23 31 19 C27 14 46 9 65 28 C85 28 95 47 89 66 C86 83 64 91 45 86 C32 83 23 73 12 81 Q8 83 9 78 Z', 73, 49, 6],
+    ['#ff957b', 'M18 56 C13 26 34 13 50 13 S87 26 82 56 Q98 83 73 76 Q63 93 50 78 Q36 93 27 76 Q2 83 18 56 Z', 50, 44, 8],
+    ['#b7a3ff', 'M10 53 C10 29 28 12 50 12 S90 29 90 53 Q90 62 77 62 V76 Q77 90 65 81 L61 64 H57 V84 Q50 95 43 84 V64 H39 L35 81 Q23 90 23 76 V62 Q10 62 10 53 Z', 50, 40, 8.5],
   ];
   function seaSpecies(id) {
     const bot = agents.get(id)?.bot;
@@ -839,7 +839,7 @@
     if (!mark || !id) return;
     const bot = agents.get(id)?.bot;
     const {key, species} = seaSpecies(id);
-    const [shade, path, x, y] = seaLife[species];
+    const [shade, path, x, y, halfGap] = seaLife[species];
     const color = bot?.color && !['#76A9FA','#0E9886','#14B8A6','#1CC3B0'].includes(bot.color.toUpperCase()) ? bot.color : shade;
     const signature = path + color;
     if (!mark.dataset.seaKey) {
@@ -857,10 +857,10 @@
     if (mark.dataset.seaKey !== signature) {
       mark.dataset.seaKey = signature;
       mark.style.setProperty('--sea-color',color);
-      const mask = body => 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">'+body+'</svg>') + '")';
+      const mask = body => 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'+body+'</svg>') + '")';
       mark.style.setProperty('--sea-body', mask('<path d="'+path+'"/>'));
-      mark.style.setProperty('--sea-eyes', mask([x-4.7,x+4.7].map(cx=>'<ellipse cx="'+cx+'" cy="'+y+'" rx="2.2" ry="3.3"/>').join('')));
-      mark.style.setProperty('--sea-face', y/48*100+'%');
+      mark.style.setProperty('--sea-eyes', mask([x-halfGap,x+halfGap].map(cx=>'<rect x="'+(cx-4.2)+'" y="'+(y-6.5)+'" width="8.4" height="13" rx="4.2"/>').join('')));
+      mark.style.setProperty('--sea-face', y+'%');
     }
     if (mark.dataset.seaState !== state) mark.dataset.seaState = state;
   }
