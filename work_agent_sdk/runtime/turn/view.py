@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+import os
+from typing import Any
+
 import work_agent_sdk.strings.runtime as strings
 from work_agent_sdk.core.messages import (
     AssistantMessage,
@@ -15,22 +18,60 @@ from work_agent_sdk.core.messages import (
 from work_agent_sdk.core.untrusted import wrap_context
 from work_agent_sdk.runtime.worker.state import CallState, SessionState
 
+_OLDER_TOOL_CHAR_LIMIT = 1800
+
+
+def _recent_turns(state: SessionState, keep: int = 2) -> set[str]:
+    turns: list[str] = []
+    seen: set[str] = set()
+    for message_id in reversed(state.completion_order):
+        if message_id in state.hidden:
+            continue
+        tid = getattr(state.by_id.get(message_id), "turn_id", None)
+        if tid and tid not in seen:
+            seen.add(tid)
+            turns.append(tid)
+            if len(turns) >= keep:
+                break
+    return seen
+
+
+def _compact_older_tool_result(message: ToolResultMessage) -> ToolResultMessage:
+    limit = int(os.environ.get("WORK_AGENT_OLDER_TOOL_CHARS", str(_OLDER_TOOL_CHAR_LIMIT)) or _OLDER_TOOL_CHAR_LIMIT)
+    if limit <= 0:
+        return message
+    changed = False
+    new_parts: list[Any] = []
+    for part in message.content:
+        if isinstance(part, TextPart) and len(part.text) > limit:
+            changed = True
+            head = part.text[:600]
+            tail = part.text[-300:]
+            omitted = len(part.text) - 900
+            new_parts.append(
+                TextPart(text=f"{head}\n... [compacted older tool output: {omitted} chars omitted] ...\n{tail}")
+            )
+        else:
+            new_parts.append(part)
+    return message.model_copy(update={"content": new_parts}) if changed else message
+
 
 def model_view(state: SessionState) -> list[Message]:
+    recent = _recent_turns(state, keep=2)
     converted: list[Message] = []
     for message_id in state.completion_order:
         if message_id in state.hidden:
             continue
 
         message = state.by_id[message_id]
-        item = _convert(message, state)
+        item = _convert(message, state, recent)
         if item is not None:
             converted.append(item)
 
     return normalize(converted, lambda call: _reason(state, call))
 
 
-def _convert(message: Message, state: SessionState) -> Message | None:
+def _convert(message: Message, state: SessionState, recent_turns: set[str]) -> Message | None:
     if isinstance(message, UserMessage):
         return message
     if isinstance(message, AssistantMessage):
@@ -43,6 +84,8 @@ def _convert(message: Message, state: SessionState) -> Message | None:
         return message.model_copy(update={"content": text, "tool_calls": []})
     if isinstance(message, ToolResultMessage):
         if message.status in ("completed", "failed"):
+            if message.turn_id and message.turn_id not in recent_turns:
+                return _compact_older_tool_result(message)
             return message
         return None  # cancelled and interrupted: the completion rules give an "unfinished" result
     if isinstance(message, CustomMessage):

@@ -163,7 +163,7 @@ def set_enabled(con: sqlite3.Connection, routine_id: str, enabled: bool) -> dict
     if not row:
         return None
     con.execute("UPDATE routines SET enabled = ?, next_run_at = ? WHERE id = ?",
-                (int(enabled), next_run(row["schedule"]) if enabled else None, routine_id))
+                (int(enabled), next_run(row["schedule"]) if (enabled and row["schedule"]) else None, routine_id))
     con.commit()
     return get(con, routine_id)
 
@@ -173,8 +173,10 @@ def update(con: sqlite3.Connection, routine_id: str, **changes) -> dict | None:
     if not row:
         return None
     fields = {key: value for key, value in changes.items() if value is not None and key in ("name", "prompt", "schedule")}
+    if "trigger" in changes and changes["trigger"] is not None:
+        fields["trigger_json"] = json.dumps(changes["trigger"], ensure_ascii=False) if changes["trigger"] else ""
     if "schedule" in fields:
-        fields["next_run_at"] = next_run(fields["schedule"])
+        fields["next_run_at"] = next_run(fields["schedule"]) if fields["schedule"] else None
     if fields:
         sets = ", ".join(f"{key} = ?" for key in fields)
         con.execute(f"UPDATE routines SET {sets} WHERE id = ?", (*fields.values(), routine_id))
