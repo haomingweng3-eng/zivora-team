@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import re
 import traceback
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import jsonschema
@@ -244,14 +247,48 @@ class ToolStep:
         if not content and result.error is None and result.data is not None:
             content = [TextPart(text=json.dumps(result.data, ensure_ascii=False, default=str))]
 
+        compacted: list[Any] = []
+        for part in content:
+            if isinstance(part, TextPart):
+                compacted.append(TextPart(text=await self._offload_large_text(ctx, call, part.text)))
+            else:
+                compacted.append(part)
+
         await self.worker.complete_tool_result(
             message_id,
             status="failed" if result.error else "completed",
-            content=content,
+            content=compacted,
             data=result.data,
             error=result.error,
             error_code=result.error_code,
             loaded_tools=[] if result.error else list(result.loaded_tools),
+        )
+
+    async def _offload_large_text(self, ctx: RunContext, call: ToolCall, text: str) -> str:
+        """Dynamic Context Discovery: offload huge tool text to a scratch file and keep head+tail."""
+        limit = int(os.environ.get("WORK_AGENT_MAX_TOOL_TEXT_CHARS", "12000") or 12000)
+        if limit <= 0 or len(text) <= limit:
+            return text
+        head_len = max(1000, limit // 3)
+        tail_len = max(1000, limit // 3)
+        omitted = len(text) - head_len - tail_len
+        saved_note = ""
+        try:
+            api = getattr(ctx, "api", None) or getattr(self.worker, "api", None)
+            if api is not None and hasattr(api, "files"):
+                out_dir = Path(api.files("workspace")) / ".tool-outputs"
+                safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", call.name)[:40]
+                safe_id = re.sub(r"[^A-Za-z0-9_-]+", "", call.id)[:16] or "out"
+                out_path = out_dir / f"{safe_name}_{safe_id}.txt"
+                await asyncio.to_thread(lambda: (out_dir.mkdir(parents=True, exist_ok=True), out_path.write_text(text, encoding="utf-8")))
+                saved_note = f" Full output ({len(text)} chars) saved to {out_path}."
+        except Exception:
+            saved_note = ""
+        return (
+            f"{text[:head_len]}\n\n"
+            f"... [Dynamic Context Discovery: omitted {omitted} chars from {call.name}.{saved_note} "
+            f"Read or search that file if you need middle sections.] ...\n\n"
+            f"{text[-tail_len:]}"
         )
 
 
