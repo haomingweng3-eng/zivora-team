@@ -62,6 +62,25 @@ class DynamicContextOffloadTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("compacted older tool output", by_call["c3"].content[0].text)
         self.assertEqual(len(tr1.content[0].text), 3000 + len("OLD_HEAD  OLD_TAIL"))
 
+    def test_discovery_prewarms_matching_chinese_intent_without_exposing_unrelated(self):
+        from openmuse.discovery import Discovery
+        fake_weather = SimpleNamespace(name="weather_report", requires=())
+        fake_flight = SimpleNamespace(name="search_flights", requires=())
+        fake_email = SimpleNamespace(name="draft_email", requires=())
+        disc = Discovery({
+            "weather forecast 天气": [fake_weather],
+            "transport flights 机票": [fake_flight],
+            "email drafts 邮件": [fake_email],
+        })
+        req = SimpleNamespace(
+            messages=[UserMessage(id="u1", turn_id="t1", text="帮我查一下上海明天天气，顺便看看飞上海的机票")],
+            tools=[{"name": "weather_report"}, {"name": "search_flights"}, {"name": "draft_email"}, {"name": "recall_past"}],
+            system="",
+        )
+        disc.select(req, user=None, turn_id="t1")
+        names = {t["name"] for t in req.tools}
+        self.assertEqual(names, {"weather_report", "search_flights", "recall_past"})
+
 
 if __name__ == "__main__":
     unittest.main()

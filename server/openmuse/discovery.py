@@ -1,13 +1,45 @@
 """Progressive tool disclosure for providers without native search."""
-from work_agent_sdk.core.messages import ToolResultMessage
+import re
+
+from work_agent_sdk.core.messages import ToolResultMessage, UserMessage
 from work_agent_sdk.runtime.turn.catalog import schema_of
 from work_agent_sdk.runtime.turn.tool_search import ToolSearch
 from openmuse.api.connectors import tool_connector
+
+_INTENT_HINTS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("weather", re.compile(r"天气|气温|温度|下雨|降水|台风|穿衣|冷不冷|热不热|weather|forecast", re.I)),
+    ("transport", re.compile(r"航班|机票|飞往|直飞|高铁|火车|动车|车次|余票|酒店|住宿|民宿|订房|订票|flight|hotel|train", re.I)),
+    ("email", re.compile(r"邮件|写信|发信|回复邮件|草稿|email|mail", re.I)),
+    ("calendar", re.compile(r"日程|日历|会议|纪要|约会|ics|calendar|meeting", re.I)),
+    ("maps", re.compile(r"地图|路线|怎么去|导航|附近|餐厅|景点|美食|商圈|route|place|map", re.I)),
+    ("routines", re.compile(r"定时|提醒|每天|每周|每月|例行|监控|网页变化|webhook|routine|schedule", re.I)),
+    ("canvas", re.compile(r"画布|看板|互动页|页面|仪表盘|canvas|page|board", re.I)),
+    ("learn", re.compile(r"学习技能|记住流程|沉淀技能|新技能|skill", re.I)),
+    ("video", re.compile(r"b站|bilibili|视频|热榜|up主", re.I)),
+)
 
 
 def enabled(name, user):
     connector = tool_connector(name)
     return not connector or bool(user and user.settings.get(connector, True))
+
+
+def _prewarm_tools(groups: dict[str, list], messages: list) -> set[str]:
+    text = ""
+    for msg in reversed(messages):
+        if isinstance(msg, UserMessage):
+            text = msg.text if hasattr(msg, "text") else str(getattr(msg, "content", ""))
+            break
+    if not text:
+        return set()
+    warmed: set[str] = set()
+    for prefix, pattern in _INTENT_HINTS:
+        if not pattern.search(text):
+            continue
+        for label, tools in groups.items():
+            if label.lower().startswith(prefix):
+                warmed.update(t.name for t in tools)
+    return warmed
 
 
 class Discovery:
@@ -33,9 +65,11 @@ class Discovery:
         return sources, []
 
     def select(self, request, user, turn_id):
-        # Use the SDK's persisted search results, not process-local routing state.
+        # Use persisted search results + lightweight Turn-1 intent pre-warming
+        # so obvious Chinese queries don't waste an extra tool_search round-trip.
         loaded = {name for m in request.messages if isinstance(m, ToolResultMessage)
                   and m.turn_id == turn_id and m.tool_name == self.search.name and not m.error for name in m.loaded_tools}
+        loaded |= _prewarm_tools(self.groups, request.messages)
         request.tools = [t for t in request.tools if enabled(t["name"], user)
                          and (t["name"] not in self.names or t["name"] in loaded)]
         visible = {t["name"] for t in request.tools} & loaded

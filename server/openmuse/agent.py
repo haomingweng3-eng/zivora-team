@@ -1545,16 +1545,16 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         )
     from openmuse.discovery import Discovery
     discovery = Discovery({
-        "email drafts 邮件草稿": [draft_email, revise_email],
-        "calendar events and meeting minutes 日程会议": [list_calendar_events, export_calendar_file, meeting_minutes],
-        "weather forecast 天气预报": [weather_report, show_weather],
-        "transport flights rail hotels booking 交通机票酒店火车票": [
+        "email drafts 邮件草稿 写信 发邮件": [draft_email, revise_email],
+        "calendar events and meeting minutes 日程会议 日历 纪要": [list_calendar_events, export_calendar_file, meeting_minutes],
+        "weather forecast 天气预报 气温 下雨 穿衣": [weather_report, show_weather],
+        "transport flights rail hotels booking 交通机票酒店火车票 高铁 动车 民宿": [
             train_price_live, search_flights, show_flights, search_trains, search_hotels, booking_links, feizhu_links],
-        "maps routes places 地图路线地点": [map_route, search_places],
-        "routines reminders webhooks 定时提醒网页监控": [manage_routine, create_webhook_routine, watch_page],
-        "canvas interactive page 画布互动页面": [create_canvas_page],
-        "learn workflow 学习技能": [learn_skill],
-        "video 视频": [bilibili],
+        "maps routes places 地图路线地点 附近 餐厅 景点 导航": [map_route, search_places],
+        "routines reminders webhooks 定时提醒网页监控 每天 每周": [manage_routine, create_webhook_routine, watch_page],
+        "canvas interactive page 画布互动页面 看板 仪表盘": [create_canvas_page],
+        "learn workflow 学习技能 记住流程": [learn_skill],
+        "video 视频 B站 热榜": [bilibili],
     })
     web_tools = mcp_toolsets(replace(settings, mcp_memory=False))
     work_tools = [
