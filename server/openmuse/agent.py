@@ -378,6 +378,7 @@ class FlightOffer(BaseModel):
         "Trip.com prices, times and flight numbers. Pass the party size the user stated. "
         "Never invent fares; if it raises, tell the user no live fare was found."
     ),
+    annotations={"read_only": True, "open_world": True},
 )
 async def search_flights(
     ctx,
@@ -456,6 +457,7 @@ async def show_flights(
         "example 上海虹桥 and 北京南); if they only give a city, the main station is used. "
         "Never invent train numbers or fares. Reproduce the returned Markdown table in the reply."
     ),
+    annotations={"read_only": True, "open_world": True},
 )
 async def search_trains(
     ctx,
@@ -504,6 +506,7 @@ class WeatherHour(BaseModel):
         "Use it when the user asks for 火车票价格/余票 and the local search_trains table is not enough. "
         "Dates must be within 12306's 14-day window."
     ),
+    annotations={"read_only": True, "open_world": True},
 )
 async def train_price_live(
     ctx,
@@ -673,6 +676,7 @@ def _ctx_ids(ctx) -> tuple[str, int]:
         "「上次说的那个计划」— because each bot only sees its own transcript. "
         "Pass short keywords (人名/邮箱/地点/事件), not a full sentence."
     ),
+    annotations={"read_only": True},
 )
 async def recall_past(
     ctx,
@@ -746,6 +750,7 @@ async def show_weather(
         "It returns real prices, ratings, photos and addresses for the exact stay dates; never invent hotel data. "
         "If it raises, tell the user the lookup failed instead of making up prices."
     ),
+    annotations={"read_only": True, "open_world": True},
 )
 async def search_hotels(
     ctx,
@@ -1416,7 +1421,10 @@ def make_worker_model(settings: Settings, fallback: Any) -> Any:
     return fallback
 
 
-@tool(description="List reviewed personal skills or load one reviewed revision by ID or unique exact name. Follow normal tool permissions and revalidate inputs.")
+@tool(
+    description="List reviewed personal skills or load one reviewed revision by ID or unique exact name. Follow normal tool permissions and revalidate inputs.",
+    annotations={"read_only": True},
+)
 async def load_workflow_skill(ctx, skill_id: str = "") -> str:
     user = await user_of(ctx)
     if not user:

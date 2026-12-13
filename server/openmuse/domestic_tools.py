@@ -286,6 +286,7 @@ async def _overpass_near(lat: float, lon: float, intent: str, limit: int) -> lis
         "Search real places/POIs (restaurants, attractions, stations, shops) via OpenStreetMap Photon "
         "and display the native Grok Bot `places` card with real coordinates and Amap deep links."
     ),
+    annotations={"read_only": True, "open_world": True},
 )
 async def search_places(
     ctx,
