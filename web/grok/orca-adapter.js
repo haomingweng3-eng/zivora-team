@@ -823,27 +823,22 @@
 
   const sleepingAgents = new Set();
 
-  // Original silhouettes share a face scale so small marks stay legible.
+  // Zivora IP silhouettes (Mini, Tako, Jelly) share a face scale so small marks stay legible.
   const seaLife = [
     ['#72d9ee', 'M8 30C3 25 5 16 11 12C17 8 26 9 30 15C34 21 34 25 37 25Q36 18 45 17Q46 24 41 27Q46 30 44 35Q37 36 34 31C27 40 14 38 8 30Z', 18,22],
     ['#ff957b', 'M8 27C6 16 13 7 24 7S42 16 40 27C48 36 40 42 35 36Q30 45 24 37Q17 45 13 36C6 42 0 34 8 27Z',24,22],
     ['#b7a3ff', 'M4 26C4 15 12 6 24 6S44 15 44 26Q44 30 38 30V36C38 43 31 43 31 36V31H28V39C28 46 20 46 20 39V31H17V36C17 43 10 43 10 36V30Q4 30 4 26Z',24,20],
-    ['#61dbc1', 'M3 18Q2 13 9 15L16 16Q24 5 32 16L40 15Q47 14 45 20Q40 32 28 34Q27 40 36 40Q38 44 33 44Q24 44 22 34Q8 33 3 18Z',24,23],
-    ['#ffce66', 'M20 7Q24 0 28 7L32 15L41 16Q48 17 43 24L36 30L38 39Q39 46 32 43L24 38L16 43Q9 46 10 39L12 30L5 24Q0 17 7 16L16 15Z',24,24],
-    ['#96bcff','M5 24C5 13 15 9 23 11Q28 4 33 7L32 14Q37 17 37 21L43 17Q47 15 46 21L45 25L46 31Q47 36 42 33L36 29Q32 37 21 37C13 37 5 32 5 24Z',18,23],
   ];
   function seaSpecies(id) {
     const bot = agents.get(id)?.bot;
     const key = [...id].reduce((h,c) => (Math.imul(h,31)+c.charCodeAt(0))>>>0, 0);
     const species = bot?.id?.startsWith('bot_guide_') ? 0 : key % seaLife.length;
-    const custom = bot?.shape && bot.shape !== 'orb';
-    return {key, species, custom, pet:custom ? '' : ['mini','tako','jelly'][species] || ''};
+    return {key, species, pet: ['mini','tako','jelly'][species]};
   }
   function oceanMark(mark, id, state) {
     if (!mark || !id) return;
     const bot = agents.get(id)?.bot;
-    const {key, species, custom} = seaSpecies(id);
-    if (custom) { delete mark.dataset.seaState; return; }
+    const {key, species} = seaSpecies(id);
     const [shade, path, x, y] = seaLife[species];
     const color = bot?.color && !['#76A9FA','#0E9886','#14B8A6','#1CC3B0'].includes(bot.color.toUpperCase()) ? bot.color : shade;
     const signature = path + color;
