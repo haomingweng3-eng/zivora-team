@@ -492,7 +492,12 @@ async def create_pdf(
         "</style></head><body>" + "".join(parts) + "</body></html>"
     )
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch()
+        chrome_bin = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        import os
+        launch_kwargs: dict[str, Any] = {}
+        if os.path.exists(chrome_bin):
+            launch_kwargs["executable_path"] = chrome_bin
+        browser = await pw.chromium.launch(**launch_kwargs)
         try:
             page = await browser.new_page()
             await page.set_content(doc_html, wait_until="load")
