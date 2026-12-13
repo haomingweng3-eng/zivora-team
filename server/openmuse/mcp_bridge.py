@@ -55,3 +55,42 @@ async def call_bilibili(tool: str, arguments: dict[str, Any], timeout: float = 9
                 return "".join(getattr(block, "text", "") for block in result.content)
 
     return await asyncio.wait_for(run(), timeout=timeout)
+
+
+async def list_remote_mcp_tools(url: str, headers: dict[str, str] | None = None, timeout: float = 20.0) -> list[dict[str, Any]]:
+    """Discover tools from any Streamable HTTP MCP server (Composio, GitHub, Notion, custom MCP)."""
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    async def run() -> list[dict[str, Any]]:
+        async with streamable_http_client(url, headers=headers or None) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                listed = await session.list_tools()
+                return [
+                    {"name": t.name, "description": (t.description or "")[:240], "input_schema": t.inputSchema}
+                    for t in listed.tools
+                ]
+
+    return await asyncio.wait_for(run(), timeout=timeout)
+
+
+async def call_remote_mcp_tool(
+    url: str,
+    tool: str,
+    arguments: dict[str, Any],
+    headers: dict[str, str] | None = None,
+    timeout: float = 30.0,
+) -> str:
+    """Invoke a tool on any Streamable HTTP MCP server."""
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    async def run() -> str:
+        async with streamable_http_client(url, headers=headers or None) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(tool, arguments)
+                return "".join(getattr(block, "text", "") for block in result.content)
+
+    return await asyncio.wait_for(run(), timeout=timeout)

@@ -48,9 +48,17 @@ from openmuse.config import Settings
 from openmuse.watch_tools import watch_page, check_watch, describe_change
 from openmuse.db import User
 from openmuse.document_tools import read_document, save_csv, save_document, edit_saved_page, inspect_csv, publish_data_app
-from openmuse.office_tools import create_docx, create_interactive_chart, create_pdf, create_pptx, create_xlsx
+from openmuse.office_tools import (
+    create_budget_planner,
+    create_docx,
+    create_interactive_chart,
+    create_interactive_map,
+    create_pdf,
+    create_pptx,
+    create_xlsx,
+)
 from openmuse.productivity_tools import create_project_board, create_zip, inspect_zip, manage_todos
-from openmuse.research_tools import search_images, search_papers
+from openmuse.research_tools import deep_research, search_images, search_papers
 from openmuse.files import guess_mime, save_upload
 from openmuse.nodes import device_snapshot
 from openmuse.mcp_tools import mcp_toolsets
@@ -1553,12 +1561,12 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         "weather forecast 天气预报 气温 下雨 穿衣": [weather_report, show_weather],
         "transport flights rail hotels booking 交通机票酒店火车票 高铁 动车 民宿": [
             train_price_live, search_flights, show_flights, search_trains, search_hotels, booking_links, feizhu_links],
-        "maps routes places 地图路线地点 附近 餐厅 景点 导航": [map_route, search_places],
+        "maps routes places 地图路线地点 附近 餐厅 景点 导航 交互地图": [map_route, search_places, create_interactive_map],
         "routines reminders webhooks 定时提醒网页监控 每天 每周": [manage_routine, create_webhook_routine, watch_page],
-        "canvas interactive page 画布互动页面 看板 仪表盘 图表 可视化": [create_canvas_page, create_interactive_chart, create_project_board],
+        "canvas interactive page 画布互动页面 看板 仪表盘 图表 可视化 预算": [create_canvas_page, create_interactive_chart, create_project_board, create_budget_planner],
         "office documents pptx xlsx docx pdf zip 办公文档 演示文稿 幻灯片 表格 报告 压缩包": [create_pptx, create_xlsx, create_docx, create_pdf, inspect_zip, create_zip],
         "todos tasks 待办 清单 任务列表": [manage_todos],
-        "visual academic research images papers 图片搜索 配图 论文 文献 arXiv": [search_images, search_papers],
+        "visual academic research images papers deep 深度研究 图片搜索 配图 论文 文献 arXiv": [deep_research, search_images, search_papers],
         "learn workflow 学习技能 记住流程": [learn_skill],
         "video 视频 B站 热榜": [bilibili],
     })
@@ -1568,6 +1576,8 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         load_workflow_skill,
         create_canvas_page,
         create_interactive_chart,
+        create_interactive_map,
+        create_budget_planner,
         create_project_board,
         create_pptx,
         create_xlsx,
@@ -1576,6 +1586,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         inspect_zip,
         create_zip,
         manage_todos,
+        deep_research,
         search_images,
         search_papers,
         *web_tools,
@@ -1591,12 +1602,15 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         Gate(ComputerUse(max_size=(960, 600), screenshot_after_action=False), "computer"),
             Scheduler(timezone=settings.timezone),
     ]
+    worker_thinking = os.environ.get("OPENMUSE_WORKER_THINKING", "").strip() or (
+        "low" if settings.thinking == "off" else settings.thinking
+    )
     worker = Agent(
         "workspace_worker",
         model=make_worker_model(settings, model),
         instructions=worker_instructions,
         description="在用户同一台工作电脑中持续处理调研、网页操作、文件与多步骤工作；完成或受阻后回报当前会话。",
-        thinking=settings.thinking,
+        thinking=worker_thinking,
         tools=work_tools,
         hooks=[LiveWorkUpdates(), BrowserAvailability(), CompletionBudget(WORKER_MAX_STEPS), ResearchTableReview(WORKER_MAX_STEPS), Safety()],
         max_steps=WORKER_MAX_STEPS,

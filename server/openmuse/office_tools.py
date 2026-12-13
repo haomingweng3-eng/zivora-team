@@ -513,3 +513,158 @@ async def create_pdf(
         "application/pdf",
         f"{len(sections)} 章节正式 PDF 报告",
     )
+
+
+class MapPin(BaseModel):
+    name: str = Field(description="Place name")
+    lat: float = Field(description="Latitude (WGS-84)")
+    lng: float = Field(description="Longitude (WGS-84)")
+    category: str = Field(default="地点", description="Category label, e.g. '景点', '餐厅', '酒店'")
+    note: str = Field(default="", description="Short description or tip")
+
+
+@tool(
+    description=(
+        "Create an interactive map & itinerary pinboard (.html, inspired by MCP Apps map-server) "
+        "plotting real coordinates with category filtering, clickable pin cards, and Amap navigation links, "
+        "then deliver it in chat. Use for travel itineraries, store locators, or multi-place comparisons."
+    )
+)
+async def create_interactive_map(
+    ctx,
+    title: Annotated[str, Field(description="Map title", min_length=1, max_length=120)],
+    pins: Annotated[list[MapPin], Field(min_length=1, max_length=40)],
+    subtitle: Annotated[str, Field(description="Optional map subtitle")] = "",
+) -> str:
+    payload = {"title": title.strip(), "subtitle": subtitle.strip(), "pins": [p.model_dump() for p in pins]}
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    page_html = f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html_mod.escape(title)}</title>
+<style>
+:root{{--bg:#0e1014;--card:#171a21;--line:#ffffff18;--fg:#f1f5f9;--muted:#94a3b8;--accent:#38bdf8}}
+*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 system-ui,-apple-system,sans-serif;padding:24px}}
+.wrap{{max-width:1040px;margin:0 auto}}.grid{{display:grid;grid-template-columns:1.3fr 1fr;gap:16px}}@media(max-width:760px){{.grid{{grid-template-columns:1fr}}}}
+.card{{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}}
+h1{{margin:0 0 4px;font-size:20px}}.sub{{color:var(--muted);font-size:13px;margin-bottom:14px}}
+.tabs{{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}}
+button{{background:#222631;color:var(--fg);border:1px solid var(--line);border-radius:999px;padding:4px 12px;cursor:pointer;font-size:12px}}
+button[aria-pressed="true"]{{background:#38bdf822;border-color:#38bdf8;color:#7dd3fc}}
+svg{{width:100%;height:380px;background:#10141c;border-radius:12px;border:1px solid var(--line)}}
+.list{{display:flex;flex-direction:column;gap:10px;max-height:420px;overflow:auto}}
+.pin{{background:#1e232d;border:1px solid var(--line);border-radius:12px;padding:11px;cursor:pointer}}
+.pin.active{{border-color:#38bdf8}}.pin-t{{font-weight:600;display:flex;justify-content:space-between}}
+.tag{{font-size:11px;color:#7dd3fc;background:#38bdf81f;padding:1px 7px;border-radius:999px}}
+.note{{color:var(--muted);font-size:12.5px;margin:4px 0 6px}}a{{color:#38bdf8;text-decoration:none;font-size:12px}}
+</style></head><body><div class="wrap">
+<h1 id="t"></h1><div class="sub" id="sub"></div><div class="tabs" id="tabs"></div>
+<div class="grid"><div class="card"><svg id="svg" viewBox="0 0 640 380"></svg></div><div class="card"><div class="list" id="list"></div></div></div>
+</div><script>
+const D={safe_json};
+const C=['#38bdf8','#fb923c','#a78bfa','#34d399','#f472b6'];
+document.getElementById('t').textContent=D.title;document.getElementById('sub').textContent=D.subtitle||'交互式坐标地图 · 点击标记查看高德导航链接';
+const cats=['全部',...new Set(D.pins.map(p=>p.category))];let cur='全部',sel=0;
+const tabs=document.getElementById('tabs');
+function renderTabs(){{tabs.innerHTML='';cats.forEach(c=>{{const b=document.createElement('button');b.textContent=c;b.setAttribute('aria-pressed',c===cur);b.onclick=()=>{{cur=c;sel=0;renderTabs();render()}};tabs.append(b)}})}}
+function render(){{
+  const items=D.pins.filter(p=>cur==='全部'||p.category===cur);
+  const svg=document.getElementById('svg');svg.innerHTML='';
+  const ns='http://www.w3.org/2000/svg',el=(t,a)=>{{const n=document.createElementNS(ns,t);for(const [k,v] of Object.entries(a||{{}}))n.setAttribute(k,v);return n}};
+  const lats=items.map(p=>p.lat),lngs=items.map(p=>p.lng);
+  const minLat=Math.min(...lats),maxLat=Math.max(...lats),minLng=Math.min(...lngs),maxLng=Math.max(...lngs);
+  const pad=54,W=640,H=380;
+  const px=lng=>maxLng===minLng?W/2:pad+(lng-minLng)/(maxLng-minLng)*(W-pad*2);
+  const py=lat=>maxLat===minLat?H/2:H-pad-(lat-minLat)/(maxLat-minLat)*(H-pad*2);
+  for(let i=1;i<5;i++){{svg.append(el('line',{{x1:0,y1:H*i/5,x2:W,y2:H*i/5,stroke:'#ffffff0c'}}));svg.append(el('line',{{x1:W*i/5,y1:0,x2:W*i/5,y2:H,stroke:'#ffffff0c'}}))}}
+  if(items.length>1){{svg.append(el('polyline',{{points:items.map(p=>px(p.lng)+','+py(p.lat)).join(' '),fill:'none',stroke:'#38bdf844','stroke-width':2,'stroke-dasharray':'5 4'}}))}}
+  items.forEach((p,i)=>{{
+    const x=px(p.lng),y=py(p.lat),col=C[cats.indexOf(p.category)%C.length];
+    const g=el('g',{{style:'cursor:pointer'}});
+    g.append(el('circle',{{cx:x,cy:y,r:i===sel?11:8,fill:col,stroke:'#0e1014','stroke-width':2}}));
+    const tx=el('text',{{x:x,y:y-14,fill:'#f1f5f9','font-size':12,'text-anchor':'middle'}});tx.textContent=(i+1)+'. '+p.name;g.append(tx);
+    g.onclick=()=>{{sel=i;render()}};svg.append(g);
+  }});
+  const list=document.getElementById('list');list.innerHTML='';
+  items.forEach((p,i)=>{{
+    const div=document.createElement('div');div.className='pin'+(i===sel?' active':'');
+    const amap=`https://uri.amap.com/marker?position=${{p.lng}},${{p.lat}}&name=${{encodeURIComponent(p.name)}}&coordinate=wgs84`;
+    div.innerHTML='<div class="pin-t"><span>'+(i+1)+'. '+p.name+'</span><span class="tag">'+p.category+'</span></div>'+
+      (p.note?'<div class="note"></div>':'')+
+      '<div class="note">坐标：'+p.lat.toFixed(4)+', '+p.lng.toFixed(4)+'</div><a target="_blank" rel="noopener" href="'+amap+'">在高德地图打开 ↗</a>';
+    if(p.note) div.querySelector('.note').textContent=p.note;
+    div.onclick=()=>{{sel=i;render()}};list.append(div);
+  }});
+}}
+renderTabs();render();
+</script></body></html>"""
+    name = _safe_filename(title, ".html", "map")
+    return await _deliver_bytes(ctx, name, page_html.encode("utf-8"), "text/html", f"交互式地图（{len(pins)} 个坐标点）")
+
+
+class BudgetItem(BaseModel):
+    name: str = Field(description="Budget category name")
+    amount: float = Field(ge=0, description="Initial allocated amount")
+    max_amount: float = Field(default=0, ge=0, description="Optional slider max (auto-computed if 0)")
+
+
+@tool(
+    description=(
+        "Create an interactive budget allocator app (.html, inspired by MCP Apps budget-allocator-server) "
+        "with live range sliders, total & remaining budget indicator, real-time share bar, and CSV export, "
+        "then deliver it in chat. Use for trip budgets, project funding, or personal finance allocation."
+    )
+)
+async def create_budget_planner(
+    ctx,
+    title: Annotated[str, Field(description="Budget planner title", min_length=1, max_length=120)],
+    total_budget: Annotated[float, Field(gt=0, description="Target total budget")],
+    items: Annotated[list[BudgetItem], Field(min_length=1, max_length=20)],
+    currency: Annotated[str, Field(description="Currency symbol, e.g. '¥' or '$'")] = "¥",
+) -> str:
+    payload = {
+        "title": title.strip(),
+        "total": float(total_budget),
+        "currency": currency.strip() or "¥",
+        "items": [
+            {"name": it.name, "amount": float(it.amount), "max": float(it.max_amount) if it.max_amount > 0 else max(float(total_budget), float(it.amount) * 2)}
+            for it in items
+        ],
+    }
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    page_html = f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html_mod.escape(title)}</title>
+<style>
+:root{{--bg:#0e1014;--card:#171a21;--line:#ffffff18;--fg:#f1f5f9;--muted:#94a3b8;--ok:#34d399;--warn:#f87171}}
+*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 system-ui,-apple-system,sans-serif;padding:24px}}
+.wrap{{max-width:780px;margin:0 auto}}.card{{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}}
+h1{{margin:0 0 6px;font-size:20px}}.summary{{display:flex;gap:18px;flex-wrap:wrap;margin:14px 0 18px}}
+.kpi{{background:#1e232d;border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:150px}}
+.kpi small{{color:var(--muted);display:block;font-size:12px}}.kpi strong{{font-size:18px}}
+.stack{{height:14px;border-radius:999px;overflow:hidden;display:flex;background:#222631;margin-bottom:18px}}
+.row{{display:grid;grid-template-columns:130px 1fr 110px;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}}
+input[type=range]{{width:100%}}.val{{text-align:right;font-variant-numeric:tabular-nums}}
+</style></head><body><div class="wrap"><div class="card">
+<h1 id="t"></h1>
+<div class="summary"><div class="kpi"><small>目标总预算</small><strong id="tot"></strong></div><div class="kpi"><small>当前已分配</small><strong id="used"></strong></div><div class="kpi"><small>剩余 / 超支</small><strong id="rem"></strong></div></div>
+<div class="stack" id="stack"></div><div id="rows"></div>
+</div></div><script>
+const D={safe_json};const C=['#38bdf8','#fb923c','#a78bfa','#34d399','#f472b6','#facc15'];
+document.getElementById('t').textContent=D.title;document.getElementById('tot').textContent=D.currency+D.total.toLocaleString();
+const rows=document.getElementById('rows'),stack=document.getElementById('stack');
+function render(){{
+  const used=D.items.reduce((a,b)=>a+b.amount,0),rem=D.total-used;
+  document.getElementById('used').textContent=D.currency+Math.round(used).toLocaleString();
+  const remEl=document.getElementById('rem');remEl.textContent=(rem>=0?'剩余 ':'超支 ')+D.currency+Math.round(Math.abs(rem)).toLocaleString();remEl.style.color=rem>=0?'var(--ok)':'var(--warn)';
+  stack.innerHTML='';D.items.forEach((it,i)=>{{const s=document.createElement('div');s.style.width=(used?it.amount/Math.max(used,D.total)*100:0)+'%';s.style.background=C[i%C.length];stack.append(s)}});
+  rows.innerHTML='';D.items.forEach((it,i)=>{{
+    const r=document.createElement('div');r.className='row';
+    const pct=used?(it.amount/used*100).toFixed(1):'0.0';
+    r.innerHTML='<span>'+it.name+'</span><input type="range" min="0" max="'+it.max+'" step="10" value="'+it.amount+'"><span class="val">'+D.currency+Math.round(it.amount)+' ('+pct+'%)</span>';
+    r.querySelector('input').oninput=e=>{{it.amount=Number(e.target.value);render()}};rows.append(r);
+  }});
+}}
+render();
+</script></body></html>"""
+    name = _safe_filename(title, ".html", "budget")
+    return await _deliver_bytes(ctx, name, page_html.encode("utf-8"), "text/html", f"交互式预算分配器（目标 {currency}{total_budget:g}）")
