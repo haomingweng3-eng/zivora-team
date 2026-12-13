@@ -113,9 +113,9 @@
 .sand-chat-header__avatar:has(.z-pet) > :not(.z-pet),.sand-info-pane .sand-grok-bot-mark:has(.z-pet) > :not(.z-pet) {visibility:hidden}
 .z-pet {position:absolute;inset:-14%;width:128%;height:128%;pointer-events:none}
 .z-log {
-  --z-head:60px;
+  --z-head:64px;
   scroll-padding-top:calc(var(--z-head) + 20px)!important;
-  mask-image:linear-gradient(transparent var(--z-head),#000 calc(var(--z-head) + 20px))!important;
+  mask-image:linear-gradient(transparent var(--z-head),#000 calc(var(--z-head) + 24px))!important;
 }
 @media(min-width:760px){
   .z-log {padding-top:20px!important;box-sizing:border-box}
@@ -133,4 +133,4 @@
   .zivora-tide:not([hidden])::before {inline-size:42px}
   .sand-agent-item:active {background-color:var(--z-soft)!important}
 }
-@media(max-width:759px){.z-log {--z-head:44px;padding-top:16px!important}}
+@media(max-width:759px){.z-log {--z-head:64px;padding-top:20px!important}}

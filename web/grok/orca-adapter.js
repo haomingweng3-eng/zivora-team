@@ -826,8 +826,8 @@
   // Zivora IP silhouettes in the shared 100x100 ZivoraSpec coordinate system (Mini, Tako, Jelly).
   const seaLife = [
     ['#6c7a89', 'M9 78 C12 60 24 40 38 34 C38 26 34 23 31 19 C27 14 46 9 65 28 C85 28 95 47 89 66 C86 83 64 91 45 86 C32 83 23 73 12 81 Q8 83 9 78 Z', 73, 49, 6],
-    ['#ff957b', 'M18 56 C13 26 34 13 50 13 S87 26 82 56 Q98 83 73 76 Q63 93 50 78 Q36 93 27 76 Q2 83 18 56 Z', 50, 44, 8],
-    ['#b7a3ff', 'M10 53 C10 29 28 12 50 12 S90 29 90 53 Q90 62 77 62 V76 Q77 90 65 81 L61 64 H57 V84 Q50 95 43 84 V64 H39 L35 81 Q23 90 23 76 V62 Q10 62 10 53 Z', 50, 40, 8.5],
+    ['#ffa68a', 'M18 56 C13 26 34 13 50 13 S87 26 82 56 Q98 83 73 76 Q63 93 50 78 Q36 93 27 76 Q2 83 18 56 Z', 50, 44, 8],
+    ['#baacf9', 'M10 53 C10 29 28 12 50 12 S90 29 90 53 Q90 62 77 62 V76 Q77 90 65 81 L61 64 H57 V84 Q50 95 43 84 V64 H39 L35 81 Q23 90 23 76 V62 Q10 62 10 53 Z', 50, 40, 8.5],
   ];
   function seaSpecies(id) {
     const bot = agents.get(id)?.bot;
@@ -840,7 +840,7 @@
     const bot = agents.get(id)?.bot;
     const {key, species} = seaSpecies(id);
     const [shade, path, x, y, halfGap] = seaLife[species];
-    const color = bot?.color && !['#76A9FA','#0E9886','#14B8A6','#1CC3B0'].includes(bot.color.toUpperCase()) ? bot.color : shade;
+    const color = shade;
     const signature = path + color;
     if (!mark.dataset.seaKey) {
       mark.style.setProperty('--z-delay', -((key % 49) / 10) + 's');
