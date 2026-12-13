@@ -8,7 +8,7 @@
 header{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap;margin-bottom:14px}
 h1{margin:0;font-size:21px;font-weight:600}.sub{color:var(--muted);font-size:13px;margin-top:4px}
 .kpis{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
-.kpi{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:7px 12px;font-size:12.5px;display:flex;align-items:center;gap:6px;cursor:pointer}
+.kpi{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:7px 12px;font-size:12.5px;display:flex;align-items:center;gap:6px;cursor:pointer}
 .kpi[aria-pressed="true"]{border-color:#38bdf8;background:#38bdf81c}
 .dot{width:9px;height:9px;border-radius:999px;display:inline-block}
 .warn{background:#ef444424;border:1px solid #ef444466;color:#fca5a5;border-radius:12px;padding:9px 13px;margin-bottom:14px;font-size:13px;display:none}
@@ -64,7 +64,7 @@ function render(){
       const el=document.createElement('article');el.className='blk'+(b._conflict?' conflict':'');
       el.style.setProperty('--c',COLORS[b.category]||'#38bdf8');
       el.innerHTML='<div class="tm">'+b.start+' – '+b.end+' · '+b.category+'</div><div class="bt"></div>'+(b.note?'<div class="nt"></div>':'')+
-        '<div class="acts"><button data-act="prev">← 前一天</button><button data-act="next">后一天 →</button><button data-act="later">+1h</button></div>';
+        '<div class="acts"><button data-act="prev" title="移到前一天">←</button><button data-act="next" title="移到后一天">→</button><button data-act="later" title="顺延1小时">+1h</button></div>';
       el.querySelector('.bt').textContent=b.title;
       if(b.note) el.querySelector('.nt').textContent=b.note;
       el.querySelector('[data-act=prev]').onclick=()=>{const i=D.days.indexOf(b.day);b.day=D.days[(i+6)%7];render()};
