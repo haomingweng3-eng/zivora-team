@@ -41,6 +41,17 @@ def _text_of(message: dict[str, Any]) -> str:
     return ""
 
 
+_PARROTING_MARKERS = ("来源：", "历史工作记录", "记录显示", "之前经手", "之前处理过的", "查到了")
+
+
+def _is_parroting(text: str) -> bool:
+    return "来源：" in text or any(marker in text for marker in _PARROTING_MARKERS)
+
+
+def _has_entity(query: str) -> bool:
+    return bool(re.search(r"[\w.+-]+@[\w-]+\.[\w.]+|https?://|\d{6,}", query or ""))
+
+
 def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = "") -> list[dict[str, str]]:
     db_path, _ = _paths()
     if not os.path.exists(db_path):
@@ -50,44 +61,58 @@ def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = ""
     if not titles:
         return []
     allowed = json.dumps(list(titles))
-    words = _keywords(query)[:4]
+    words = _keywords(query)[:6]
     if not words:
         return []
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
-    hits: list[dict[str, str]] = []
-    seen: set[str] = set()
     try:
-        for word in words:
-            rows = con.execute(
-                "SELECT session_id, ts, data FROM events WHERE type='message_completed' AND session_id IN (SELECT value FROM json_each(?)) AND data LIKE ? "
-                "ORDER BY ts DESC LIMIT 40",
-                (allowed, f"%{word}%"),
-            ).fetchall()
-            for row in rows:
-                try:
-                    message = json.loads(row["data"]).get("message") or {}
-                except Exception:
-                    continue
-                if message.get("role") not in ("user", "assistant"):
-                    continue
-                text = _text_of(message).strip()
-                if not text or word not in text:
-                    continue
-                snippet = re.sub(r"\s+", " ", text)[:220]
-                entities = sorted(set(re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", text)))[:3]
-                if snippet in seen:
-                    continue
-                seen.add(snippet)
-                when = time.strftime("%m-%d %H:%M", time.localtime(row["ts"] or 0))
-                hits.append({"chat": titles.get(row["session_id"], row["session_id"][:8]),
-                             "when": when, "text": snippet,
-                             "entities": entities})
-                if len(hits) >= limit:
-                    return hits
+        like_clause = " OR ".join("data LIKE ?" for _ in words)
+        params = [allowed, *(f"%{w}%" for w in words)]
+        rows = con.execute(
+            f"SELECT session_id, ts, data FROM events WHERE type='message_completed' "
+            f"AND session_id IN (SELECT value FROM json_each(?)) AND ({like_clause}) "
+            f"ORDER BY ts DESC LIMIT 120",
+            params,
+        ).fetchall()
+        candidates: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for row in rows:
+            try:
+                message = json.loads(row["data"]).get("message") or {}
+            except Exception:
+                continue
+            if message.get("role") not in ("user", "assistant"):
+                continue
+            text = _text_of(message).strip()
+            if not text or _is_parroting(text):
+                continue
+            score = sum(1 for w in words if w in text)
+            if not score:
+                continue
+            snippet = re.sub(r"\s+", " ", text)[:220]
+            if snippet in seen:
+                continue
+            seen.add(snippet)
+            candidates.append({
+                "score": score,
+                "ts": row["ts"] or 0,
+                "chat": titles.get(row["session_id"], row["session_id"][:8]),
+                "when": time.strftime("%m-%d %H:%M", time.localtime(row["ts"] or 0)),
+                "text": snippet,
+                "entities": summary_entities(text),
+            })
+        has_entity = _has_entity(query)
+        candidates.sort(
+            key=(lambda item: (item["score"], item["ts"])) if has_entity else (lambda item: item["ts"]),
+            reverse=True,
+        )
+        return [
+            {"chat": c["chat"], "when": c["when"], "text": c["text"], "entities": c["entities"]}
+            for c in candidates[:limit]
+        ]
     finally:
         con.close()
-    return hits
 
 
 def _keywords(query: str) -> list[str]:
@@ -150,7 +175,7 @@ def record_memory(chat_id: str, bot_name: str, text: str) -> None:
     if len(clean) < 8:
         return
     # 不把「复述历史」的回答写成新记忆，否则回忆结果会反过来污染后续检索
-    if "来源：" in clean or clean.startswith(("记录显示", "查到了", "根据记录", "之前经手")):
+    if _is_parroting(clean):
         return
     entities = sorted(set(re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", clean)))[:5]
     con = _memory_db()
@@ -187,22 +212,24 @@ def search_memories(user_id: int, query: str, limit: int = 6, exclude_chat: str 
     con = _memory_db()
     candidates: dict[int, dict] = {}
     try:
-        for word in words:
-            rows = con.execute(
-                "SELECT id, chat_id, bot_name, summary, created_at FROM chat_memories "
-                "WHERE chat_id IN (SELECT value FROM json_each(?)) AND (summary LIKE ? OR entities LIKE ?) ORDER BY created_at DESC LIMIT 40",
-                (allowed, f"%{word}%", f"%{word}%"),
-            ).fetchall()
-            for row in rows:
-                summary = row["summary"] or ""
-                # 过滤掉「复述历史」型记忆：它们不是新事实，会把真正的原始记录挤下去
-                if any(marker in summary for marker in ("经手", "历史工作记录", "记录显示", "之前处理过的", "你说")):
-                    continue
-                entry = candidates.setdefault(row["id"], {"row": row, "score": 0})
-                entry["score"] += 1
-        # 查询里没有具体实体（邮箱/URL/订单号）时，用户通常指「最近那件事」：
-        # 此时按时间新近排序，避免更早的相似记录因命中词多而排到前面。
-        has_entity = bool(re.search(r"[\w.+-]+@[\w-]+\.[\w.]+|https?://|\d{6,}", query))
+        like_clause = " OR ".join("(m.summary LIKE ? OR m.entities LIKE ? OR e.value LIKE ?)" for _ in words)
+        params = [allowed, *(v for w in words for v in (f"%{w}%", f"%{w}%", f"%{w}%"))]
+        rows = con.execute(
+            "SELECT DISTINCT m.id, m.chat_id, m.bot_name, m.summary, m.entities, m.created_at "
+            "FROM chat_memories m LEFT JOIN memory_entities e ON e.memory_id = m.id "
+            f"WHERE m.chat_id IN (SELECT value FROM json_each(?)) AND ({like_clause}) "
+            "ORDER BY m.created_at DESC LIMIT 120",
+            params,
+        ).fetchall()
+        for row in rows:
+            summary = row["summary"] or ""
+            if _is_parroting(summary) or "你说" in summary:
+                continue
+            haystack = summary + " " + (row["entities"] or "")
+            score = sum(1 for w in words if w in haystack)
+            if score:
+                candidates[row["id"]] = {"row": row, "score": score}
+        has_entity = _has_entity(query)
         ranked = sorted(candidates.values(),
                         key=(lambda item: (item["score"], item["row"]["created_at"])) if has_entity
                         else (lambda item: item["row"]["created_at"]),

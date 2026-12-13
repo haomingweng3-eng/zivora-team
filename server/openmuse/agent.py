@@ -684,9 +684,20 @@ async def recall_past(
     chat = app_state().db.chat(ctx.root_id)
     if chat is None:
         raise ToolError("无法确定对话归属", code="missing_chat")
-    hits = await asyncio.to_thread(search_past, chat.user_id, query, limit=limit, exclude_chat=chat.id)
-    if not hits:
-        hits = await asyncio.to_thread(search_memories, chat.user_id, query, limit=limit, exclude_chat=chat.id)
+    mem_hits, past_hits = await asyncio.gather(
+        asyncio.to_thread(search_memories, chat.user_id, query, limit=limit, exclude_chat=chat.id),
+        asyncio.to_thread(search_past, chat.user_id, query, limit=limit, exclude_chat=chat.id),
+    )
+    hits: list[dict[str, Any]] = []
+    seen_texts: set[str] = set()
+    for hit in [*mem_hits, *past_hits]:
+        key = hit["text"][:80]
+        if key in seen_texts:
+            continue
+        seen_texts.add(key)
+        hits.append(hit)
+        if len(hits) >= limit:
+            break
     if not hits:
         return f"没有在任何历史对话里找到「{query}」。"
     lines = [f"在 {len(hits)} 条历史对话记录里找到「{query}」："]
