@@ -172,6 +172,16 @@ def activity_label(name: str, args: dict[str, Any]) -> str:
 
     if name == "set_status":
         return " ".join(str(args.get("text") or "").split())[:60]
+    if name.startswith(("mcp__", "plugin__")):
+        return "正在使用 " + name.split("__", 2)[1][:48]
+    if name == "call_dynamic_tool":
+        return "正在使用 " + (field("namespace").partition(":")[2] or field("tool_name"))
+    if name == "manage_mcp_servers":
+        return "正在连接 " + (field("name") or "MCP 服务")
+    if name == "list_persistent_pages":
+        return "正在读取页面"
+    if name == "upsert_persistent_page":
+        return "正在保存页面"
     if name == "export_calendar_file":
         action = "更新" if args.get("revises") else "生成"
         title = field("title")

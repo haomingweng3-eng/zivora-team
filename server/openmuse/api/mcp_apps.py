@@ -60,13 +60,19 @@ async def upsert_mcp_server(body: McpServerIn, user: User = CurrentUser):
         )
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
+    if server["enabled"]:
+        try:
+            full = mcp_registry.get_owned_server(user.id, server["id"])
+            server["cached_tools"] = await mcp_bridge.list_server_tools(full, user.id)
+        except Exception as err:
+            return {"server": server, "inspect_warning": f"连接未完成，稍后可刷新（{type(err).__name__}）"}
     return {"server": server}
 
 
 @router.post("/mcp/servers/{server_id}/refresh")
 async def refresh_mcp_server(server_id: str, user: User = CurrentUser):
-    server = mcp_registry.get_server(user.id, server_id, include_secrets=True)
-    if server is None:
+    server = mcp_registry.get_owned_server(user.id, server_id)
+    if server is None or not server["enabled"]:
         raise HTTPException(404, "MCP server not found")
     try:
         tools = await mcp_bridge.list_server_tools(server, user.id)
@@ -85,7 +91,7 @@ async def delete_mcp_server(server_id: str, user: User = CurrentUser):
 
 @router.post("/mcp-apps/{server_id}/tools/call")
 async def mcp_app_call_tool(server_id: str, body: McpToolCallIn, user: User = CurrentUser):
-    server = mcp_registry.get_server(user.id, server_id, include_secrets=True)
+    server = mcp_registry.get_owned_server(user.id, server_id)
     if server is None or not server.get("enabled"):
         raise HTTPException(404, "MCP server not found or disabled")
     action, reason, _ = await policy.verdict(
@@ -95,7 +101,7 @@ async def mcp_app_call_tool(server_id: str, body: McpToolCallIn, user: User = Cu
     if action == "deny":
         raise HTTPException(403, f"Blocked by policy: {reason}" if reason else "Blocked by policy")
     try:
-        return await mcp_bridge.call_server_tool(server, user.id, body.tool, body.arguments)
+        return await mcp_bridge.call_server_tool(server, user.id, body.tool, body.arguments, audience="app")
     except PermissionError as err:
         raise HTTPException(403, str(err)) from None
     except Exception as err:  # noqa: BLE001
@@ -104,7 +110,7 @@ async def mcp_app_call_tool(server_id: str, body: McpToolCallIn, user: User = Cu
 
 @router.post("/mcp-apps/{server_id}/resources/read")
 async def mcp_app_read_resource(server_id: str, body: McpResourceReadIn, user: User = CurrentUser):
-    server = mcp_registry.get_server(user.id, server_id, include_secrets=True)
+    server = mcp_registry.get_owned_server(user.id, server_id)
     if server is None or not server.get("enabled"):
         raise HTTPException(404, "MCP server not found or disabled")
     try:

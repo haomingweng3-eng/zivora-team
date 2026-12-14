@@ -8,23 +8,15 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
+
+from work_agent_sdk.mcp.connection import list_all_pages
+from work_agent_sdk.mcp.tools import server_hints
 
 from openmuse import mcp_registry
 
 MCP_12306_URL = os.environ.get("OPENMUSE_MCP_12306", "http://127.0.0.1:8000/mcp")
-
-
-def _clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    env = dict(os.environ)
-    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-        env.pop(key, None)
-    env["NO_PROXY"] = "*"
-    env["no_proxy"] = "*"
-    if extra:
-        env.update(extra)
-    return env
 
 
 @asynccontextmanager
@@ -37,36 +29,24 @@ async def _open_session(
     headers: dict[str, str] | None = None,
     env: dict[str, str] | None = None,
 ):
-    from mcp import ClientSession, StdioServerParameters
-    from mcp.client.stdio import stdio_client
-    from mcp.client.streamable_http import streamable_http_client
+    from mcp import Client, StdioServerParameters
+    from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
-    kind = (transport or "http").strip().lower()
-    if kind == "stdio":
-        params = StdioServerParameters(
-            command=command,
-            args=list(args or []),
-            env=_clean_env(env),
-        )
-        async with stdio_client(params) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                yield session
-        return
-
-    if kind == "sse":
-        from mcp.client.sse import sse_client
-
-        async with sse_client(url, headers=headers or None) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                yield session
-        return
-
-    async with streamable_http_client(url, headers=headers or None) as (read, write, *_rest):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            yield session
+    async with AsyncExitStack() as stack:
+        kind = transport.strip().lower()
+        if kind == "stdio":
+            # The SDK adds its small standard environment. Do not copy service credentials.
+            target = StdioServerParameters(command=command, args=list(args or []), env=env or None)
+        elif kind == "sse":
+            from mcp.client.sse import sse_client
+            target = sse_client(url, headers=headers or None)
+        elif kind == "http":
+            http = await stack.enter_async_context(create_mcp_http_client(headers=headers or None))
+            target = streamable_http_client(url, http_client=http)
+        else:
+            raise ValueError("Unsupported MCP transport")
+        async with Client(target) as client:
+            yield client
 
 
 def _extract_ui_uri(tool_obj: Any) -> str:
@@ -81,39 +61,54 @@ def _extract_ui_uri(tool_obj: Any) -> str:
     return ""
 
 
+def _tool_info(t: Any) -> dict[str, Any]:
+    ui = (t.meta or {}).get("ui") or {}
+    return {
+        "name": t.name, "description": (t.description or "")[:1000],
+        "input_schema": t.input_schema, "output_schema": t.output_schema,
+        "annotations": server_hints(t), "ui_resource_uri": _extract_ui_uri(t),
+        "visibility": ui.get("visibility", ["model", "app"]) if isinstance(ui, dict) else ["model", "app"],
+    }
+
+
+def visible_tools(server: dict[str, Any], audience: str = "model") -> list[dict[str, Any]]:
+    if not server.get("enabled", True):
+        return []
+    disabled = set(server.get("disabled_tools") or [])
+    return [t for t in server.get("cached_tools", []) if t["name"] not in disabled
+            and audience in t.get("visibility", ["model", "app"])]
+
+
+async def _inspect(session: Any, disabled: set[str]) -> list[dict[str, Any]]:
+    return [_tool_info(t) for t in await list_all_pages(session.list_tools, "tools") if t.name not in disabled]
+
+
+def _connection_args(server: dict[str, Any], user_id: int) -> dict[str, Any]:
+    if not server.get("enabled", True):
+        raise PermissionError("MCP server is disabled.")
+    if server.get("id") and server["transport"] == "stdio":
+        from openmuse.state import app_state
+        settings = app_state().settings
+        if settings.files_only or not settings.local:
+            raise PermissionError("This workspace cannot start local processes.")
+    return {
+        "transport": server.get("transport", "http"), "url": server.get("url", ""),
+        "command": server.get("command", ""), "args": server.get("args") or [],
+        "headers": mcp_registry.resolve_secret_mapping(server.get("headers") or {}, user_id),
+        "env": mcp_registry.resolve_secret_mapping(server.get("env") or {}, user_id),
+    }
+
+
 async def list_server_tools(server: dict[str, Any], user_id: int, timeout: float = 20.0) -> list[dict[str, Any]]:
-    headers = mcp_registry.resolve_secret_mapping(server.get("headers") or {}, user_id)
-    env = mcp_registry.resolve_secret_mapping(server.get("env") or {}, user_id)
     disabled = set(server.get("disabled_tools") or [])
 
     async def run() -> list[dict[str, Any]]:
-        async with _open_session(
-            transport=server.get("transport", "http"),
-            url=server.get("url", ""),
-            command=server.get("command", ""),
-            args=server.get("args") or [],
-            headers=headers,
-            env=env,
-        ) as session:
-            listed = await session.list_tools()
-            items: list[dict[str, Any]] = []
-            for t in listed.tools:
-                if t.name in disabled:
-                    continue
-                entry: dict[str, Any] = {
-                    "name": t.name,
-                    "description": (t.description or "")[:360],
-                    "input_schema": t.inputSchema,
-                }
-                ui_uri = _extract_ui_uri(t)
-                if ui_uri:
-                    entry["ui_resource_uri"] = ui_uri
-                items.append(entry)
-            return items
+        async with _open_session(**_connection_args(server, user_id)) as session:
+            return await _inspect(session, disabled)
 
     items = await asyncio.wait_for(run(), timeout=timeout)
     if server.get("id"):
-        mcp_registry.update_cached_tools(user_id, server["id"], items)
+        mcp_registry.update_cached_tools(user_id, server["id"], items, expected=server["updated_at"])
     return items
 
 
@@ -123,74 +118,57 @@ async def call_server_tool(
     tool_name: str,
     arguments: dict[str, Any],
     timeout: float = 35.0,
+    *, ctx: Any = None, audience: str = "model",
 ) -> dict[str, Any]:
-    if tool_name in set(server.get("disabled_tools") or []):
-        raise PermissionError(f"Tool {tool_name!r} is disabled on server {server.get('name', '')!r}.")
-    headers = mcp_registry.resolve_secret_mapping(server.get("headers") or {}, user_id)
-    env = mcp_registry.resolve_secret_mapping(server.get("env") or {}, user_id)
+    if not server.get("enabled", True) or tool_name in (server.get("disabled_tools") or []):
+        raise PermissionError("MCP server or tool is disabled.")
+    if not server.get("cached_tools"):
+        server = {**server, "cached_tools": await list_server_tools(server, user_id)}
+    tool = next((t for t in visible_tools(server, audience) if t["name"] == tool_name), None)
+    if not tool:
+        raise PermissionError(f"Tool {tool_name!r} is unavailable to {audience}.")
+    if server.get("id"):
+        from openmuse import policy
+        hints = tool.get("annotations") or {}
+        read_only = hints.get("read_only") is True and hints.get("destructive") is not True
+        if ctx is None and not read_only:
+            raise PermissionError("需要先在对话里确认此操作。")
+        if ctx is not None:
+            await policy.authorize_outbound(
+                ctx, user_id, action="mcp.call", target=server["url"] or server["command"],
+                params={"server": server["id"], "tool": tool_name, "arguments": arguments},
+                title=f"允许 {server['name']} 执行 {tool_name}？",
+                detail={"服务": server["name"], "工具": tool_name, "参数": policy.redact_outbound(arguments)},
+                require_confirmation=not read_only,
+            )
 
     async def run() -> dict[str, Any]:
-        async with _open_session(
-            transport=server.get("transport", "http"),
-            url=server.get("url", ""),
-            command=server.get("command", ""),
-            args=server.get("args") or [],
-            headers=headers,
-            env=env,
-        ) as session:
+        async with _open_session(**_connection_args(server, user_id)) as session:
             result = await session.call_tool(tool_name, arguments)
-            text_parts: list[str] = []
-            content_blocks: list[dict[str, Any]] = []
-            for block in getattr(result, "content", []) or []:
-                btype = getattr(block, "type", "text")
-                if btype == "text":
-                    txt = str(getattr(block, "text", ""))
-                    text_parts.append(txt)
-                    content_blocks.append({"type": "text", "text": txt})
-                elif hasattr(block, "model_dump"):
-                    content_blocks.append(block.model_dump())
-            structured = getattr(result, "structuredContent", None)
-            meta = getattr(result, "meta", None) or getattr(result, "_meta", None) or {}
-            ui_uri = ""
-            if isinstance(meta, dict):
-                ui_meta = meta.get("ui")
-                if isinstance(ui_meta, dict) and ui_meta.get("resourceUri"):
-                    ui_uri = str(ui_meta["resourceUri"])
-                elif isinstance(meta.get("ui/resourceUri"), str):
-                    ui_uri = str(meta["ui/resourceUri"])
+            content = [block.model_dump(mode="json", by_alias=True, exclude_none=True) for block in result.content]
+            text = "\n".join(c["text"] for c in content if c["type"] == "text")
             return {
-                "text": "\n".join(text_parts) if text_parts else json.dumps(structured or content_blocks, ensure_ascii=False),
-                "content": content_blocks,
-                "structured_content": structured,
-                "is_error": bool(getattr(result, "isError", False)),
-                "ui_resource_uri": ui_uri,
+                "text": text or json.dumps(result.structured_content or content, ensure_ascii=False),
+                "content": content, "structured_content": result.structured_content,
+                "is_error": result.is_error, "ui_resource_uri": _extract_ui_uri(result) or tool.get("ui_resource_uri", ""),
+                "_meta": result.meta or {},
             }
 
     return await asyncio.wait_for(run(), timeout=timeout)
 
 
 async def list_server_resources(server: dict[str, Any], user_id: int, timeout: float = 20.0) -> list[dict[str, Any]]:
-    headers = mcp_registry.resolve_secret_mapping(server.get("headers") or {}, user_id)
-    env = mcp_registry.resolve_secret_mapping(server.get("env") or {}, user_id)
 
     async def run() -> list[dict[str, Any]]:
-        async with _open_session(
-            transport=server.get("transport", "http"),
-            url=server.get("url", ""),
-            command=server.get("command", ""),
-            args=server.get("args") or [],
-            headers=headers,
-            env=env,
-        ) as session:
-            listed = await session.list_resources()
+        async with _open_session(**_connection_args(server, user_id)) as session:
             return [
                 {
                     "uri": str(getattr(r, "uri", "")),
                     "name": getattr(r, "name", "") or "",
                     "description": getattr(r, "description", "") or "",
-                    "mime_type": getattr(r, "mimeType", "") or "",
+                    "mime_type": getattr(r, "mime_type", "") or "",
                 }
-                for r in (getattr(listed, "resources", []) or [])
+                for r in await list_all_pages(session.list_resources, "resources")
             ]
 
     return await asyncio.wait_for(run(), timeout=timeout)
@@ -202,23 +180,14 @@ async def read_server_resource(
     resource_uri: str,
     timeout: float = 20.0,
 ) -> dict[str, Any]:
-    headers = mcp_registry.resolve_secret_mapping(server.get("headers") or {}, user_id)
-    env = mcp_registry.resolve_secret_mapping(server.get("env") or {}, user_id)
 
     async def run() -> dict[str, Any]:
-        async with _open_session(
-            transport=server.get("transport", "http"),
-            url=server.get("url", ""),
-            command=server.get("command", ""),
-            args=server.get("args") or [],
-            headers=headers,
-            env=env,
-        ) as session:
+        async with _open_session(**_connection_args(server, user_id)) as session:
             res = await session.read_resource(resource_uri)
             text_parts: list[str] = []
             mime = ""
             for item in getattr(res, "contents", []) or []:
-                item_mime = getattr(item, "mimeType", None) or ""
+                item_mime = getattr(item, "mime_type", None) or ""
                 if item_mime and not mime:
                     mime = str(item_mime)
                 text = getattr(item, "text", None)
@@ -411,19 +380,7 @@ async def list_remote_mcp_tools(
 ) -> list[dict[str, Any]]:
     async def run() -> list[dict[str, Any]]:
         async with _open_session(transport=transport, url=url, headers=headers) as session:
-            listed = await session.list_tools()
-            items: list[dict[str, Any]] = []
-            for t in listed.tools:
-                entry: dict[str, Any] = {
-                    "name": t.name,
-                    "description": (t.description or "")[:360],
-                    "input_schema": t.inputSchema,
-                }
-                ui_uri = _extract_ui_uri(t)
-                if ui_uri:
-                    entry["ui_resource_uri"] = ui_uri
-                items.append(entry)
-            return items
+            return [t for t in await _inspect(session, set()) if "model" in t["visibility"]]
 
     return await asyncio.wait_for(run(), timeout=timeout)
 
@@ -444,7 +401,7 @@ async def fetch_mcp_app_ui(
             html_parts: list[str] = []
             mime = ""
             for item in getattr(res, "contents", []) or []:
-                item_mime = getattr(item, "mimeType", None) or ""
+                item_mime = getattr(item, "mime_type", None) or ""
                 if item_mime and not mime:
                     mime = str(item_mime)
                 text = getattr(item, "text", None)

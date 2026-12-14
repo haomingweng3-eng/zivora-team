@@ -63,18 +63,12 @@ from openmuse.productivity_tools import create_project_board, create_zip, inspec
 from openmuse.automation_scout import create_partner_bot, scout_automations
 from openmuse.pages_store import list_persistent_pages, upsert_persistent_page
 from openmuse.research_tools import deep_research, inspect_github_repo, search_images, search_papers
-from openmuse.mcp_bridge import (
-    call_remote_mcp_tool as _bridge_call_remote_mcp,
-    fetch_mcp_app_ui as _bridge_fetch_mcp_app_ui,
-    inject_mcp_app_bridge as _inject_mcp_app_bridge,
-    list_remote_mcp_tools as _bridge_list_remote_mcp,
-)
 from openmuse.plugin_runtime import create_api_plugin, manage_plugins
 from openmuse.work_runtime import inspect_work_computer, manage_mcp_servers
 from openmuse.files import guess_mime, save_upload
 from openmuse.nodes import device_snapshot
 from openmuse.mcp_tools import mcp_toolsets
-from openmuse.mail_tools import test_mail_toolsets
+from openmuse.mail_tools import list_test_emails, read_test_email, test_mail_toolsets
 from openmuse.email_tools import draft_email, revise_email
 from openmuse.domestic_tools import booking_links, map_route, search_places
 from openmuse.ecosystem_tools import feizhu_links, meeting_minutes
@@ -1023,6 +1017,9 @@ def workflow_hint(skills, text):
 
 
 ISOLATED_PEER_DENY = frozenset({"learn_skill", "load_workflow_skill", "delegate_to_bot", "recall_past", "search_work_log", "read_mac_file",
+                                "call_dynamic_tool", "manage_mcp_servers", "create_api_plugin", "manage_plugins",
+                                "find_saved_artifacts", "load_saved_artifact", "upsert_persistent_page", "list_persistent_pages",
+                                "list_test_emails", "read_test_email", "list_memories", "save_memory", "forget_memory",
                                 "ask_secure", "ask_user", "create_calendar_event", "shell", "agent"})
 
 
@@ -1121,9 +1118,11 @@ class Safety(Hooks):
                         request.system += workflow_hint(db.skills(user.id), query.text)
 
         scheduled = getattr(getattr(ctx, "turn", None), "source", "") == "schedule"
-        if app_state().db.delegation_for_chat(ctx.root_id):
-            request.tools = [t for t in request.tools if t["name"] not in ISOLATED_PEER_DENY]
-        if self.discovery and not scheduled:
+        isolated = app_state().db.delegation_for_chat(ctx.root_id)
+        if isolated:
+            request.tools = [t for t in request.tools if t["name"] not in ISOLATED_PEER_DENY
+                             and not t["name"].startswith(("browser_", "computer_", "schedule_", "mcp__", "plugin__"))]
+        if self.discovery and not scheduled and not isolated:
             chat = app_state().db.chat(ctx.root_id) if user is not None else None
             self.discovery.select(request, user, ctx.turn_id, bot_id=(chat.bot_id if chat else "") or "")
         if scheduled:
@@ -1212,7 +1211,7 @@ class Safety(Hooks):
                 return Deny("请用 manage_routine 和 trigger.watch 保存网页阈值，才能记录前值和判断跨越。", code="stateful_watch")
         if app_state().db.delegation_for_chat(ctx.root_id) and (
             call.name in ISOLATED_PEER_DENY
-            or call.name.startswith(("browser_", "computer_", "schedule_"))
+            or call.name.startswith(("browser_", "computer_", "schedule_", "mcp__", "plugin__"))
         ):
             return Deny("委派任务使用独立文件区和公开资料。需要用户操作时请在汇报里说明。", code="delegation_isolation")
         action, reason, _ = await policy.verdict(
@@ -1535,71 +1534,6 @@ async def create_webhook_routine(
     }, ensure_ascii=False)
 
 
-@tool(
-    description="List tools exposed by a remote Streamable HTTP MCP server, including any MCP Apps ui:// resource URIs.",
-    annotations={"read_only": True, "open_world": True},
-)
-async def list_remote_mcp_tools(
-    ctx,
-    url: Annotated[str, Field(description="Remote Streamable HTTP MCP endpoint URL")],
-    headers_json: Annotated[str, Field(description="Optional JSON object of HTTP headers")] = "",
-) -> str:
-    hdrs = json.loads(headers_json) if headers_json.strip() else None
-    items = await _bridge_list_remote_mcp(url.strip(), headers=hdrs)
-    return json.dumps(items, ensure_ascii=False, indent=2)
-
-
-@tool(
-    description="Invoke a tool on a remote Streamable HTTP MCP server.",
-    annotations={"open_world": True},
-)
-async def call_remote_mcp_tool(
-    ctx,
-    url: Annotated[str, Field(description="Remote Streamable HTTP MCP endpoint URL")],
-    tool_name: Annotated[str, Field(description="Exact remote MCP tool name")],
-    arguments_json: Annotated[str, Field(description="JSON object of arguments")] = "{}",
-    headers_json: Annotated[str, Field(description="Optional JSON object of HTTP headers")] = "",
-) -> str:
-    hdrs = json.loads(headers_json) if headers_json.strip() else None
-    args = json.loads(arguments_json) if arguments_json.strip() else {}
-    return await _bridge_call_remote_mcp(url.strip(), tool_name.strip(), args, headers=hdrs)
-
-
-@tool(
-    description="Fetch an MCP Apps ui:// interactive HTML resource from a remote MCP server and publish it as a sandboxed file card in chat.",
-    annotations={"read_only": True, "open_world": True},
-)
-async def fetch_mcp_app_ui(
-    ctx,
-    url: Annotated[str, Field(description="Remote Streamable HTTP MCP endpoint URL")],
-    resource_uri: Annotated[str, Field(description="MCP App ui:// resource URI")],
-    title: Annotated[str, Field(description="Display title for the interactive MCP App view")] = "MCP App 交互视图",
-    headers_json: Annotated[str, Field(description="Optional JSON object of HTTP headers")] = "",
-) -> str:
-    hdrs = json.loads(headers_json) if headers_json.strip() else None
-    res = await _bridge_fetch_mcp_app_ui(url.strip(), resource_uri.strip(), headers=hdrs)
-    user = await user_of(ctx)
-    if user is not None and res.get("html"):
-        bridged_html = _inject_mcp_app_bridge(
-            res["html"],
-            server_id="",
-            server_name=url.strip(),
-            resource_uri=resource_uri.strip(),
-        )
-        saved = save_upload(user.id, "mcp_app.html", bridged_html.encode("utf-8"), chat_id=ctx.root_id, mime="text/html", from_agent=True)
-        card_data = cards.file_preview(
-            artifact_id=saved["id"],
-            name=f"{title}.html",
-            mime="text/html",
-            size=saved["size"],
-            url=f"/api/uploads/{saved['id']}",
-            caption=f"MCP App ({res['mime']})",
-        )
-        await ctx.add_message(CustomMessage("openmuse.file", data={**saved, "caption": title, "card": card_data}, for_model=title))
-        return json.dumps({"uri": res["uri"], "mime": res["mime"], "is_mcp_app": res["is_mcp_app"], "preview_url": f"/api/uploads/{saved['id']}"}, ensure_ascii=False)
-    return json.dumps({k: v for k, v in res.items() if k != "html"}, ensure_ascii=False)
-
-
 def build_agent(settings: Settings, model: Any) -> Agent:
     files = Toolset(
         "files",
@@ -1635,6 +1569,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
     from openmuse.discovery import Discovery
     discovery = Discovery({
         "email drafts 邮件草稿 写信 发邮件": [draft_email, revise_email],
+        **({"email inbox 本地测试邮箱": [list_test_emails, read_test_email]} if test_mail_toolsets() else {}),
         "calendar events and meeting minutes 日程会议 日历 纪要 周日程 课表 计划": [list_calendar_events, export_calendar_file, meeting_minutes, create_weekly_schedule],
         "weather forecast 天气预报 气温 下雨 穿衣": [weather_report, show_weather],
         "transport flights rail hotels booking 交通机票酒店火车票 高铁 动车 民宿": [
@@ -1646,7 +1581,6 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         "todos tasks 待办 清单 任务列表": [manage_todos],
         "visual academic research images papers github deep 深度研究 图片搜索 配图 论文 文献 github 开源 仓库 arXiv": [deep_research, inspect_github_repo, search_images, search_papers],
         "learn workflow bot creator 学习技能 记住流程 套路 创建伙伴 模板": [learn_skill, create_partner_bot],
-        "mcp remote bridge ui app 远程工具 连接器 交互界面": [list_remote_mcp_tools, call_remote_mcp_tool, fetch_mcp_app_ui],
         "video 视频 B站 热榜": [bilibili],
     })
     web_tools = mcp_toolsets(replace(settings, mcp_memory=False))
@@ -1673,9 +1607,8 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         inspect_github_repo,
         search_images,
         search_papers,
-        list_remote_mcp_tools,
-        call_remote_mcp_tool,
-        fetch_mcp_app_ui,
+        discovery.search,
+        discovery.connected,
         manage_mcp_servers,
         create_api_plugin,
         manage_plugins,
@@ -1704,7 +1637,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         description="在用户同一台工作电脑中持续处理调研、网页操作、文件与多步骤工作；完成或受阻后回报当前会话。",
         thinking=worker_thinking,
         tools=work_tools,
-        hooks=[LiveWorkUpdates(), BrowserAvailability(), CompletionBudget(WORKER_MAX_STEPS), ResearchTableReview(WORKER_MAX_STEPS), Safety()],
+        hooks=[LiveWorkUpdates(), BrowserAvailability(), CompletionBudget(WORKER_MAX_STEPS), ResearchTableReview(WORKER_MAX_STEPS), Safety(discovery)],
         max_steps=WORKER_MAX_STEPS,
     )
     return Agent(
@@ -1720,6 +1653,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
             recall_past,
             discovery.search,
             discovery.call_dynamic,
+            discovery.connected,
             manage_mcp_servers,
             create_api_plugin,
             manage_plugins,

@@ -1,10 +1,4 @@
-"""插件（plugin）最小实现。
-
-对齐原版的四组能力：安装/鉴权、发布/下架、数据与外观、技能联动。
-本轮只做「安装 + 发布/下架」闭环，其余留给后续：
-- 配置共享、凭据私有（plugin_accounts）暂未建表，凭据仍走连接器；
-- 团队 MCP 白名单未接（需要 team 模型）。
-"""
+"""插件安装、发布、伙伴配置与个人凭据引用。"""
 from __future__ import annotations
 
 import json
@@ -138,7 +132,7 @@ async def install_plugin(plugin_id: str, bot_id: str, user: User = CurrentUser):
         if not row["published"] and int(row["publisher_user_id"]) != int(user.id):
             raise HTTPException(403, "未发布的插件只有发布者能装")
         # 团队 MCP 白名单：Bot 属于某团队时，插件声明的连接器必须在白名单里
-        bot_row = con.execute("SELECT team_id FROM bots WHERE id = ?", (bot_id,)).fetchone()
+        bot_row = con.execute("SELECT * FROM bots WHERE id = ? AND user_id = ?", (bot_id, user.id)).fetchone()
         team_id = bot_row["team_id"] if bot_row and "team_id" in bot_row.keys() else None
         if team_id:
             manifest_row = con.execute("SELECT manifest FROM plugins WHERE id = ?", (plugin_id,)).fetchone()
@@ -154,7 +148,7 @@ async def install_plugin(plugin_id: str, bot_id: str, user: User = CurrentUser):
                 if blocked:
                     raise HTTPException(403, f"团队 MCP 设置不允许使用：{', '.join(blocked)}")
         con.execute(
-            "INSERT OR REPLACE INTO plugin_installs (bot_id, plugin_id, config, created_at) VALUES (?,?,?,?)",
+            "INSERT OR IGNORE INTO plugin_installs (bot_id, plugin_id, config, created_at) VALUES (?,?,?,?)",
             (bot_id, plugin_id, "{}", time.time()),
         )
         con.commit()
@@ -246,14 +240,14 @@ async def configure_plugin(plugin_id: str, bot_id: str, body: PluginConfigIn, us
 
 
 @router.post("/plugins/{plugin_id}/test")
-async def test_plugin(plugin_id: str, body: PluginTestIn | None = None, user: User = CurrentUser):
+async def test_plugin(plugin_id: str, body: PluginTestIn, user: User = CurrentUser):
     """Run a read-only GET endpoint as a live connectivity check."""
     from openmuse import plugin_runtime
 
     con = _con()
     try:
         row = _owned_plugin(con, plugin_id, user.id)
-        bot_id = (body.bot_id if body else "").strip()
+        bot_id = body.bot_id.strip()
         if not bot_id or app_state().db.bot(user.id, bot_id) is None:
             raise HTTPException(404, "Bot 不存在")
         if con.execute(
@@ -262,15 +256,14 @@ async def test_plugin(plugin_id: str, body: PluginTestIn | None = None, user: Us
             raise HTTPException(404, "插件尚未安装到这个 Bot")
         manifest = json.loads(row["manifest"] or "{}")
         endpoints = [e for e in (manifest.get("endpoints") or []) if isinstance(e, dict)]
-        requested = (body.endpoint if body else "").strip()
-        ep = next((e for e in endpoints if e.get("name") == requested), None) if requested else None
-        ep = ep or next((e for e in endpoints if str(e.get("method", "GET")).upper() in {"GET", "HEAD"}), None)
+        requested = body.endpoint.strip()
+        ep = next((e for e in endpoints if (not requested or e.get("name") == requested)
+                   and str(e.get("method", "GET")).upper() in {"GET", "HEAD"}), None)
         if ep is None:
             raise HTTPException(422, "插件没有可用于连通性测试的 GET endpoint")
         endpoint_name = str(ep.get("name") or "")
-        args = body.arguments if body else {}
         result = await plugin_runtime.execute_plugin_endpoint(
-            user.id, str(row["slug"]), endpoint_name, args, bot_id=bot_id
+            user.id, str(row["slug"]), endpoint_name, body.arguments, bot_id=bot_id, read_only=True
         )
         return {"ok": bool(result.get("ok")), "bot_id": bot_id, "endpoint": endpoint_name, "status_code": result.get("status_code"), "url": result.get("url"), "data": result.get("data")}
     except HTTPException:

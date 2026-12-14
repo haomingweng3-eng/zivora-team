@@ -7,16 +7,31 @@ Consolidates:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Annotated, Any
 
 from pydantic import Field
 from work_agent_sdk import CustomMessage, ToolError, tool
 
-from openmuse import cards, mcp_bridge, mcp_registry
+from openmuse import cards, mcp_bridge, mcp_registry, policy
 from openmuse.files import save_upload
 from openmuse.nodes import device_snapshot
 from openmuse.state import app_state
+from openmuse.web_search_tools import _assert_public_url
+
+
+async def invoke_mcp(ctx, server, user_id, name, arguments):
+    """One execution path for registered names, dynamic fallback and explicit calls."""
+    try:
+        result = await mcp_bridge.call_server_tool(server, user_id, name, arguments, ctx=ctx)
+    except PermissionError as exc:
+        raise ToolError(str(exc), code="forbidden") from None
+    if result["is_error"]:
+        raise ToolError(result["text"][:4000], code="mcp_tool_error")
+    # _meta belongs to the app only. Avoid sending both text and a second copy of the same payload.
+    content = result["structured_content"]
+    return json.dumps(content, ensure_ascii=False) if content is not None else result["text"]
 
 
 @tool(
@@ -35,7 +50,7 @@ async def manage_mcp_servers(
     url: Annotated[str, Field(description="Server URL for http/sse transport")] = "",
     command: Annotated[str, Field(description="Command for stdio transport")] = "",
     args_json: Annotated[str, Field(description="JSON array of command args for stdio")] = "[]",
-    headers_json: Annotated[str, Field(description="JSON object of HTTP headers (supports vault:<field>)")] = "{}",
+    headers_json: Annotated[str, Field(description="Leave empty. Configure credentials in connector settings only.")] = "{}",
     custom_instructions: Annotated[str, Field(description="Usage guidance for this MCP server")] = "",
     tool_name: Annotated[str, Field(description="Tool name for 'call' or 'open_app'")] = "",
     arguments_json: Annotated[str, Field(description="JSON object of tool arguments for 'call' or 'open_app'")] = "{}",
@@ -60,8 +75,8 @@ async def manage_mcp_servers(
                 "transport": s["transport"],
                 "url": s["url"],
                 "enabled": s["enabled"],
-                "tool_count": len(s.get("cached_tools") or []),
-                "tools": [t.get("name") for t in (s.get("cached_tools") or [])[:20]],
+                "tool_count": len(mcp_bridge.visible_tools(s)),
+                "tools": [t["name"] for t in mcp_bridge.visible_tools(s)[:20]],
             }
             for s in servers
         ]
@@ -70,13 +85,21 @@ async def manage_mcp_servers(
     if act == "add":
         if not name.strip():
             raise ToolError("Server name is required.", code="invalid_arguments")
-        if transport.strip().lower() == "stdio" and getattr(app_state().settings, "files_only", False):
-            raise ToolError("Current files-only workspace does not permit stdio MCP processes; use http/sse.", code="forbidden")
+        if transport.strip().lower() == "stdio":
+            raise ToolError("本地进程仅可由用户在桌面连接设置中注册。", code="forbidden")
+        await asyncio.to_thread(_assert_public_url, url.strip())
         try:
             args_list = json.loads(args_json) if args_json.strip() else []
             headers_dict = json.loads(headers_json) if headers_json.strip() else {}
         except json.JSONDecodeError as err:
             raise ToolError(f"Invalid JSON config: {err}", code="invalid_arguments") from None
+        if not isinstance(headers_dict, dict) or not isinstance(args_list, list):
+            raise ToolError("Invalid headers or arguments.", code="invalid_arguments")
+        if headers_dict:
+            raise ToolError("认证信息须由用户在连接设置里绑定，不可在对话中传递。", code="auth_required")
+        existing = mcp_registry.get_server(user.id, name.strip(), bot_id=bot_id)
+        if existing and existing["bot_id"] == bot_id:
+            raise ToolError("该服务已经存在。可用 inspect 刷新，修改连接请用设置。", code="conflict")
         try:
             srv = mcp_registry.upsert_server(
                 user.id,
@@ -87,17 +110,17 @@ async def manage_mcp_servers(
                 args=args_list if isinstance(args_list, list) else [],
                 headers=headers_dict if isinstance(headers_dict, dict) else {},
                 custom_instructions=custom_instructions,
-                bot_id="",
+                bot_id=bot_id or "",
             )
         except ValueError as err:
             raise ToolError(str(err), code="invalid_arguments") from None
-        full_srv = mcp_registry.get_server(user.id, srv["id"], include_secrets=True) or srv
+        full_srv = mcp_registry.get_server(user.id, srv["id"], bot_id=bot_id, include_secrets=True) or srv
         inspect_err = ""
         tools: list[dict[str, Any]] = []
         try:
-            tools = await mcp_bridge.list_server_tools(full_srv, user.id)
+            tools = [t for t in await mcp_bridge.list_server_tools(full_srv, user.id) if "model" in t["visibility"]]
         except Exception as err:  # noqa: BLE001
-            inspect_err = str(err)
+            inspect_err = type(err).__name__
         return json.dumps(
             {
                 "ok": True,
@@ -110,16 +133,23 @@ async def manage_mcp_servers(
         )
 
     if act == "remove":
-        if not mcp_registry.remove_server(user.id, name):
+        srv = mcp_registry.get_server(user.id, name, bot_id=bot_id)
+        if not srv or srv["bot_id"] != bot_id:
+            raise ToolError("只能移除当前伙伴专属的连接。", code="forbidden")
+        await policy.authorize_outbound(
+            ctx, user.id, action="mcp.remove", target=srv["name"], params={"id": srv["id"]},
+            title=f"断开 {srv['name']}？", detail={"服务": srv["name"]},
+        )
+        if not mcp_registry.remove_server(user.id, srv["id"]):
             raise ToolError(f"MCP server {name!r} not found.", code="not_found")
         return json.dumps({"ok": True, "removed": name}, ensure_ascii=False)
 
     server = mcp_registry.get_server(user.id, name, bot_id=bot_id, include_secrets=True)
-    if server is None:
+    if server is None or not server["enabled"]:
         raise ToolError(f"MCP server {name!r} not found.", code="not_found")
 
     if act == "inspect":
-        tools = await mcp_bridge.list_server_tools(server, user.id)
+        tools = [t for t in await mcp_bridge.list_server_tools(server, user.id) if "model" in t["visibility"]]
         resources: list[dict[str, Any]] = []
         try:
             resources = await mcp_bridge.list_server_resources(server, user.id)
@@ -134,8 +164,9 @@ async def manage_mcp_servers(
             args = json.loads(arguments_json) if arguments_json.strip() else {}
         except json.JSONDecodeError as err:
             raise ToolError(f"Invalid arguments_json: {err}", code="invalid_arguments") from None
-        res = await mcp_bridge.call_server_tool(server, user.id, tool_name.strip(), args if isinstance(args, dict) else {})
-        return json.dumps(res, ensure_ascii=False)
+        if not isinstance(args, dict):
+            raise ToolError("Tool arguments must be an object.", code="invalid_arguments")
+        return await invoke_mcp(ctx, server, user.id, tool_name.strip(), args)
 
     if act == "read_resource":
         if not resource_uri.strip():
@@ -154,7 +185,7 @@ async def manage_mcp_servers(
                 parsed_args = {}
         if tool_name.strip():
             tool_result_payload = await mcp_bridge.call_server_tool(
-                server, user.id, tool_name.strip(), parsed_args if isinstance(parsed_args, dict) else {}
+                server, user.id, tool_name.strip(), parsed_args if isinstance(parsed_args, dict) else {}, ctx=ctx
             )
             if not uri:
                 uri = str(tool_result_payload.get("ui_resource_uri") or "")

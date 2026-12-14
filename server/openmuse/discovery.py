@@ -10,12 +10,15 @@ Replaces keyword/regex intent pre-warming with:
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from typing import Annotated, Any
 
 from pydantic import Field
 from work_agent_sdk import ToolError, tool
-from work_agent_sdk.core.messages import ToolResultMessage
+from work_agent_sdk.core.messages import ToolCall, ToolResultMessage
+from work_agent_sdk.core.tool import Tool, Toolset
 from work_agent_sdk.runtime.turn.catalog import schema_of
 from work_agent_sdk.runtime.turn.tool_search import ToolSearch
 from openmuse import mcp_bridge, mcp_registry, plugin_runtime, policy
@@ -26,6 +29,58 @@ from openmuse.state import app_state
 def enabled(name: str, user: Any) -> bool:
     connector = tool_connector(name)
     return not connector or bool(user and user.settings.get(connector, True))
+
+
+class ExternalTool(Tool):
+    """An SDK tool with a server-owned schema. Resolve access again at execution time."""
+
+    def __init__(self, dispatcher: Tool, namespace: str, command: str, description: str, schema: dict):
+        self.dispatcher = dispatcher
+        self.namespace = namespace
+        self.command = command
+        kind, provider = namespace.split(":", 1)
+        name = f"{kind}__{provider}__{command}"
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) or "__" in provider or "__" in command:
+            digest = hashlib.sha256(json.dumps([namespace, command]).encode()).hexdigest()[:12]
+            name = re.sub("[^A-Za-z0-9_-]", "_", name[:50]) + "__" + digest
+        super().__init__(name=name, description=f"{namespace} · {command}. {description}"[:1200],
+                         input_schema=schema or {"type": "object", "properties": {}},
+                         annotations={"open_world": True})
+
+    async def run(self, ctx, args):
+        return await self.dispatcher.run(ctx, {
+            "namespace": self.namespace, "tool_name": self.command, "arguments_json": json.dumps(args, ensure_ascii=False)
+        })
+
+
+class ConnectedTools(Toolset):
+    name = "connected_tools"
+
+    def __init__(self, dispatcher: Tool):
+        super().__init__()
+        self.dispatcher = dispatcher
+
+    def groups(self, user: Any, bot_id: str):
+        for srv in mcp_registry.list_servers(user.id, bot_id=bot_id, enabled_only=True):
+            namespace = "mcp:" + srv["name"]
+            tools = [ExternalTool(self.dispatcher, namespace, t["name"], t.get("description", ""), t.get("input_schema"))
+                     for t in mcp_bridge.visible_tools(srv)]
+            yield namespace, srv.get("custom_instructions") or srv["name"], tools
+        for plugin in plugin_runtime.list_bot_plugins(user.id, bot_id=bot_id):
+            manifest = plugin.get("manifest") or {}
+            namespace = "plugin:" + plugin["slug"]
+            tools = [ExternalTool(self.dispatcher, namespace, ep["name"], ep.get("description", ""), ep.get("parameters"))
+                     for ep in manifest.get("endpoints", []) if isinstance(ep, dict) and ep.get("name")]
+            yield namespace, manifest.get("description") or plugin["name"], tools
+
+    async def tools(self, ctx):
+        from openmuse.agent import user_of
+        db = app_state().db
+        user = await user_of(ctx)
+        chat = db.chat(ctx.root_id)
+        if not user or not chat or db.delegation_for_chat(ctx.root_id):
+            return []
+        return [t for _, _, group in self.groups(user, chat.bot_id or "") for t in group]
 
 
 class Discovery:
@@ -39,10 +94,11 @@ class Discovery:
         self.search.description = (
             "Search or browse all specialized built-in tools, connected MCP servers, and API plugins "
             "by capability (English or Chinese), or pass query='*' to list categories & namespaces. "
-            "Matching built-in tools become directly callable on the next step; MCP and plugin tools "
+            "All matches become directly callable on the next step. MCP and plugin tools "
             "can also be invoked directly via call_dynamic_tool."
         )
         self.call_dynamic = self._build_dynamic_caller()
+        self.connected = ConnectedTools(self.call_dynamic)
 
     def _build_dynamic_caller(self):
         discovery = self
@@ -92,12 +148,12 @@ class Discovery:
                 server = mcp_registry.get_server(user.id, server_ident, bot_id=bot_id, include_secrets=True)
                 if server is None or not server.get("enabled"):
                     raise ToolError(f"MCP server {server_ident!r} not found or disabled.", code="not_found")
-                res = await mcp_bridge.call_server_tool(server, user.id, tname, args)
-                return json.dumps(res, ensure_ascii=False)
+                from openmuse.work_runtime import invoke_mcp
+                return await invoke_mcp(ctx, server, user.id, tname, args)
 
             if ns.startswith("plugin:"):
                 slug = ns.removeprefix("plugin:").strip()
-                res = await plugin_runtime.execute_plugin_endpoint(user.id, slug, tname, args, bot_id=bot_id)
+                res = await plugin_runtime.execute_plugin_endpoint(user.id, slug, tname, args, bot_id=bot_id, ctx=ctx)
                 return json.dumps(res, ensure_ascii=False)
 
             if ns in {"builtin", ""}:
@@ -109,10 +165,12 @@ class Discovery:
                 for req in getattr(target, "requires", ()) or ():
                     if not ctx.has_resource(req):
                         raise ToolError(f"Missing required runtime resource: {req}", code="resource_unavailable")
-                out = await target.run(ctx, args)
-                if hasattr(out, "text") and out.text:
-                    return out.text
-                return str(out)
+                # A fallback call must obey the same policy as the native tool.
+                from openmuse.agent import Safety
+                denied = await Safety().before_tool(ctx, ToolCall(id=ctx.call.id, name=tname, args=args))
+                if denied:
+                    raise ToolError(denied.message, code=denied.code or "policy_denied")
+                return await target.invoke(ctx, args)
 
             raise ToolError(f"Unknown namespace {ns!r}; use 'builtin', 'mcp:<server>', or 'plugin:<slug>'.", code="invalid_arguments")
 
@@ -136,35 +194,10 @@ class Discovery:
             chat = app_state().db.chat(ctx.root_id)
             bot_id = chat.bot_id if chat else ""
 
-            for srv in mcp_registry.list_servers(user.id, bot_id=bot_id, enabled_only=True):
-                disabled = set(srv.get("disabled_tools") or [])
-                srv_schemas = []
-                for t in srv.get("cached_tools") or []:
-                    tname = t.get("name")
-                    if not tname or tname in disabled:
-                        continue
-                    srv_schemas.append({
-                        "name": f"mcp:{srv['name']}/{tname}",
-                        "description": f"[call_dynamic_tool namespace='mcp:{srv['name']}' tool_name='{tname}'] " + str(t.get("description") or ""),
-                        "parameters": t.get("input_schema") or {"type": "object", "properties": {}},
-                    })
-                if srv_schemas:
-                    sources.append((f"MCP:{srv['name']}", srv.get("custom_instructions") or srv["name"], srv_schemas))
-
-            for plg in plugin_runtime.list_bot_plugins(user.id, bot_id=bot_id):
-                manifest = plg.get("manifest") or {}
-                eps = manifest.get("endpoints") or []
-                plg_schemas = []
-                for ep in eps:
-                    if not isinstance(ep, dict) or not ep.get("name"):
-                        continue
-                    plg_schemas.append({
-                        "name": f"plugin:{plg['slug']}/{ep['name']}",
-                        "description": f"[call_dynamic_tool namespace='plugin:{plg['slug']}' tool_name='{ep['name']}'] " + str(ep.get("description") or ""),
-                        "parameters": ep.get("parameters") or {"type": "object", "properties": {}},
-                    })
-                if plg_schemas:
-                    sources.append((f"Plugin:{plg['slug']}", str(manifest.get("description") or plg["name"]), plg_schemas))
+            if not app_state().db.delegation_for_chat(ctx.root_id):
+                for name, hint, tools in self.connected.groups(user, bot_id):
+                    if tools:
+                        sources.append((name, hint, [await schema_of(t, ctx) for t in tools]))
 
         return sources, []
 
@@ -175,20 +208,12 @@ class Discovery:
             "可用能力域（按需用 tool_search 检索或 call_dynamic_tool 调用）：" + "、".join(builtin_cats)
         ]
         if user is not None:
-            servers = mcp_registry.list_servers(user.id, bot_id=bot_id, enabled_only=True)
-            if servers:
-                srv_notes = []
-                for s in servers:
-                    hint = f"（{s['custom_instructions'][:60]}）" if s.get("custom_instructions") else ""
-                    srv_notes.append(f"mcp:{s['name']}[{len(s.get('cached_tools') or [])} tools]{hint}")
-                lines.append("已连接 MCP 服务：" + "；".join(srv_notes))
-            plugins = plugin_runtime.list_bot_plugins(user.id, bot_id=bot_id)
-            if plugins:
-                plg_notes = [
-                    f"plugin:{p['slug']}({len((p.get('manifest') or {}).get('endpoints') or [])} actions)"
-                    for p in plugins
-                ]
-                lines.append("已安装 API 插件：" + "；".join(plg_notes))
+            for name, hint, tools in self.connected.groups(user, bot_id):
+                names = [t.command for t in tools]
+                actions = ", ".join(names[:6]) or "inspect to refresh"
+                if len(names) > 6:
+                    actions += f" (+{len(names)-6})"
+                lines.append(f"{name} · {hint[:100]} · {actions}")
         return "\n" + "\n".join(lines)
 
     def select(self, request: Any, user: Any, turn_id: str, bot_id: str = "") -> None:
@@ -206,6 +231,8 @@ class Discovery:
         request.tools = [
             t
             for t in request.tools
-            if enabled(t["name"], user) and (t["name"] not in self.names or t["name"] in loaded)
+            if enabled(t["name"], user) and (
+                t["name"] in loaded or (t["name"] not in self.names and not t["name"].startswith(("mcp__", "plugin__")))
+            )
         ]
         request.system += self.capability_directory(user, bot_id=bot_id)

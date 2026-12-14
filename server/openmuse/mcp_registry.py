@@ -5,6 +5,7 @@ resolved via `openmuse.vault.load(user_id)` only at invocation time.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -152,11 +153,23 @@ def list_servers(user_id: int, bot_id: str = "", *, enabled_only: bool = False) 
     try:
         sql = "SELECT * FROM mcp_servers WHERE user_id = ? AND (bot_id = '' OR bot_id = ?)"
         params: list[Any] = [user_id, bot_id or ""]
-        if enabled_only:
-            sql += " AND enabled = 1"
-        sql += " ORDER BY updated_at DESC"
+        sql += " ORDER BY (bot_id <> '') DESC, updated_at DESC"
         rows = con.execute(sql, params).fetchall()
-        return [_row_to_dict(r) for r in rows]
+        # A disabled local override must not fall back to the global account.
+        scoped = {}
+        for row in rows:
+            scoped.setdefault(row["name"], row)
+        return [_row_to_dict(r) for r in scoped.values() if not enabled_only or r["enabled"]]
+    finally:
+        con.close()
+
+
+def get_owned_server(user_id: int, server_id: str) -> dict[str, Any] | None:
+    """Owner settings use the exact ID, regardless of which bot is active."""
+    con = _con()
+    try:
+        row = con.execute("SELECT * FROM mcp_servers WHERE user_id=? AND id=?", (user_id, server_id)).fetchone()
+        return _row_to_dict(row, include_secrets=True) if row else None
     finally:
         con.close()
 
@@ -168,9 +181,11 @@ def get_server(user_id: int, identifier: str, bot_id: str = "", *, include_secre
     con = _con()
     try:
         row = con.execute(
-            "SELECT * FROM mcp_servers WHERE user_id = ? AND (id = ? OR name = ?) "
-            "AND (bot_id = '' OR bot_id = ?) ORDER BY CASE WHEN bot_id = ? THEN 0 ELSE 1 END LIMIT 1",
-            (user_id, ident, ident, bot_id or "", bot_id or ""),
+            "SELECT * FROM mcp_servers s WHERE user_id=? AND (id=? OR name=?) "
+            "AND (bot_id=? OR (bot_id='' AND NOT EXISTS ("
+            "SELECT 1 FROM mcp_servers b WHERE b.user_id=s.user_id AND b.name=s.name AND b.bot_id=?))) "
+            "ORDER BY id=? DESC LIMIT 1",
+            (user_id, ident, ident, bot_id or "", bot_id or "", ident),
         ).fetchone()
         return _row_to_dict(row, include_secrets=include_secrets) if row else None
     finally:
@@ -196,6 +211,11 @@ def upsert_server(
     clean_name, clean_transport = validate_server_config(
         name=name, transport=transport, url=url, command=command,
     )
+    if bot_id and app_state().db.bot(user_id, bot_id) is None:
+        raise ValueError("Bot not found")
+    if clean_transport == "stdio" and (app_state().settings.files_only or not app_state().settings.local):
+        raise ValueError("Only the local desktop with process access can register stdio servers.")
+    scope = hashlib.sha256(f"{bot_id}:{clean_name}".encode()).hexdigest()[:16]
     now = time.time()
     # Store raw sensitive header values directly in vault so DB only holds vault:<field> refs
     stored_headers: dict[str, str] = {}
@@ -203,7 +223,7 @@ def upsert_server(
     for k, v in (headers or {}).items():
         val = str(v).strip()
         if val and "vault:" not in val and any(tok in k.lower() for tok in ("auth", "token", "key", "secret", "pass", "cookie")):
-            field = f"mcp_{clean_name}_{re.sub(r'[^a-zA-Z0-9_]', '_', k.lower())}"
+            field = f"mcp_{scope}_header_{re.sub(r'[^a-zA-Z0-9_]', '_', k.lower())}"
             vault_updates[field] = val
             stored_headers[k] = f"vault:{field}"
         else:
@@ -213,7 +233,7 @@ def upsert_server(
     for k, v in (env or {}).items():
         val = str(v).strip()
         if val and "vault:" not in val and any(tok in k.lower() for tok in ("auth", "token", "key", "secret", "pass")):
-            field = f"mcp_{clean_name}_{re.sub(r'[^a-zA-Z0-9_]', '_', k.lower())}"
+            field = f"mcp_{scope}_env_{re.sub(r'[^a-zA-Z0-9_]', '_', k.lower())}"
             vault_updates[field] = val
             stored_env[k] = f"vault:{field}"
         else:
@@ -225,13 +245,11 @@ def upsert_server(
     con = _con()
     try:
         existing = con.execute(
-            "SELECT id, cached_tools_json FROM mcp_servers WHERE user_id = ? AND bot_id = ? AND name = ?",
+            "SELECT id FROM mcp_servers WHERE user_id = ? AND bot_id = ? AND name = ?",
             (user_id, bot_id or "", clean_name),
         ).fetchone()
         server_id = existing["id"] if existing else f"mcp_{secrets.token_hex(6)}"
-        tools_json = json.dumps(cached_tools, ensure_ascii=False) if cached_tools is not None else (
-            existing["cached_tools_json"] if existing else "[]"
-        )
+        tools_json = json.dumps(cached_tools or [], ensure_ascii=False)
         con.execute(
             """
             INSERT INTO mcp_servers (
@@ -278,12 +296,12 @@ def upsert_server(
         con.close()
 
 
-def update_cached_tools(user_id: int, server_id: str, tools: list[dict[str, Any]]) -> None:
+def update_cached_tools(user_id: int, server_id: str, tools: list[dict[str, Any]], *, expected: float) -> None:
     con = _con()
     try:
         con.execute(
-            "UPDATE mcp_servers SET cached_tools_json = ?, updated_at = ? WHERE user_id = ? AND id = ?",
-            (json.dumps(tools, ensure_ascii=False), time.time(), user_id, server_id),
+            "UPDATE mcp_servers SET cached_tools_json=? WHERE user_id=? AND id=? AND updated_at=?",
+            (json.dumps(tools, ensure_ascii=False), user_id, server_id, expected),
         )
         con.commit()
     finally:
@@ -297,8 +315,8 @@ def remove_server(user_id: int, identifier: str) -> bool:
     con = _con()
     try:
         cur = con.execute(
-            "DELETE FROM mcp_servers WHERE user_id = ? AND (id = ? OR name = ?)",
-            (user_id, ident, ident),
+            "DELETE FROM mcp_servers WHERE user_id=? AND id=?",
+            (user_id, ident),
         )
         con.commit()
         return cur.rowcount > 0

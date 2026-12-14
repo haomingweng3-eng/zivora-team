@@ -6,6 +6,8 @@ new third-party services at runtime instead of hardcoding one-off tools.
 """
 from __future__ import annotations
 
+import asyncio
+import datetime
 import ipaddress
 import json
 import re
@@ -65,10 +67,11 @@ def list_bot_plugins(user_id: int, bot_id: str = "") -> list[dict[str, Any]]:
                 """
                 SELECT p.* FROM plugins p
                 JOIN plugin_installs pi ON pi.plugin_id = p.id
-                WHERE pi.bot_id = ? AND (p.published = 1 OR p.publisher_user_id = ?)
+                JOIN bots b ON b.id = pi.bot_id
+                WHERE pi.bot_id = ? AND b.user_id = ? AND (p.published = 1 OR p.publisher_user_id = ?)
                 ORDER BY pi.created_at DESC
                 """,
-                (bot_id, user_id),
+                (bot_id, user_id, user_id),
             ).fetchall()
         else:
             rows = con.execute(
@@ -114,6 +117,9 @@ async def execute_plugin_endpoint(
     arguments: dict[str, Any] | None = None,
     bot_id: str = "",
     timeout: float = 25.0,
+    *,
+    read_only: bool = False,
+    ctx: Any = None,
 ) -> dict[str, Any]:
     plugin = get_plugin_by_slug(user_id, plugin_slug)
     if plugin is None:
@@ -125,27 +131,24 @@ async def execute_plugin_endpoint(
     if ep is None:
         raise ToolError(f"Endpoint {endpoint_name!r} not found in plugin {plugin_slug!r}.", code="not_found")
 
-    args = dict(arguments or {})
-    # Bot-level configuration supplies defaults while explicit call arguments win.
-    # This makes the install/configure/test lifecycle useful without ever placing
-    # credentials in the shared plugin manifest.
-    if bot_id:
-        con = _con()
-        try:
-            install = con.execute(
-                "SELECT config FROM plugin_installs WHERE bot_id = ? AND plugin_id = ?",
-                (bot_id, plugin["id"]),
-            ).fetchone()
-        finally:
-            con.close()
-        if install:
-            try:
-                configured = json.loads(install["config"] or "{}")
-            except (TypeError, json.JSONDecodeError):
-                configured = {}
-            if isinstance(configured, dict):
-                defaults = {str(k): v for k, v in configured.items() if str(k) not in args}
-                args = {**defaults, **args}
+    method = str(ep.get("method") or "GET").upper()
+    if read_only and method not in {"GET", "HEAD"}:
+        raise ToolError("连通性检查只允许 GET 或 HEAD。", code="forbidden")
+    if not bot_id:
+        raise ToolError("请在已安装该插件的 Bot 内调用。", code="not_installed")
+    con = _con()
+    try:
+        install = con.execute(
+            "SELECT pi.config, pa.credential_ref FROM plugin_installs pi JOIN bots b ON b.id = pi.bot_id "
+            "LEFT JOIN plugin_accounts pa ON pa.plugin_id = pi.plugin_id AND pa.user_id = b.user_id "
+            "WHERE pi.bot_id = ? AND pi.plugin_id = ? AND b.user_id = ?",
+            (bot_id, plugin["id"], user_id),
+        ).fetchone()
+    finally:
+        con.close()
+    if install is None:
+        raise ToolError("该 Bot 尚未安装此插件，或插件已被卸载。", code="not_installed")
+    args = {**json.loads(install["config"] or "{}"), **(arguments or {})}
     raw_path = str(ep.get("path") or "/")
     used_keys: set[str] = set()
 
@@ -167,7 +170,9 @@ async def execute_plugin_endpoint(
     params: dict[str, Any] = {}
     auth = manifest.get("auth") or {}
     if isinstance(auth, dict) and auth.get("vault_field"):
-        vault_field = str(auth["vault_field"])
+        vault_field = str(install["credential_ref"] or "").removeprefix("vault:")
+        if not vault_field:
+            raise ToolError("请先在插件账号设置中绑定凭据。", code="auth_required")
         secret_val = vault.load(user_id).get(vault_field, "")
         if not secret_val:
             raise ToolError(
@@ -182,7 +187,6 @@ async def execute_plugin_endpoint(
         else:
             headers[str(auth.get("header") or "Authorization")] = str(auth.get("prefix") or "Bearer ") + secret_val
 
-    method = str(ep.get("method") or "GET").upper()
     remaining = {k: v for k, v in args.items() if k not in used_keys}
     req_kwargs: dict[str, Any] = {"headers": headers, "params": params}
     if method in {"GET", "DELETE", "HEAD"}:
@@ -190,14 +194,26 @@ async def execute_plugin_endpoint(
     else:
         req_kwargs["json"] = remaining
 
+    if method not in {"GET", "HEAD"}:
+        from openmuse import policy
+
+        if ctx is None:
+            raise ToolError("请通过对话确认写入操作。", code="approval_required")
+        await policy.authorize_outbound(
+            ctx, user_id, action="plugin.call", target=url, params={"method": method, "arguments": args},
+            title=f"允许 {plugin['name']} 执行 {endpoint_name}？",
+            detail={"目标": f"{method} {url}", "参数": policy.redact_outbound(args)},
+        )
+    from openmuse.web_search_tools import _assert_public_url
+    await asyncio.to_thread(_assert_public_url, url)
     async with httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False) as client:
         resp = await client.request(method, url, **req_kwargs)
     ctype = resp.headers.get("content-type", "")
     text = resp.text
-    if len(text) > 16000:
+    if ctx is None and len(text) > 16000:
         text = text[:16000] + "\n...[truncated]"
     parsed_body: Any = None
-    if "json" in ctype:
+    if "json" in ctype and (ctx is not None or len(resp.content) <= 16000):
         try:
             parsed_body = resp.json()
         except Exception:  # noqa: BLE001
@@ -206,6 +222,7 @@ async def execute_plugin_endpoint(
         "status_code": resp.status_code,
         "ok": 200 <= resp.status_code < 300,
         "url": url,
+        "retrieved_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "data": parsed_body if parsed_body is not None else text,
     }
 
@@ -288,13 +305,16 @@ async def create_api_plugin(
     con = _con()
     now = time.time()
     try:
-        existing = con.execute(
-            "SELECT id, publisher_user_id FROM plugins WHERE slug = ?", (clean_slug,)
-        ).fetchone()
+        existing = con.execute("SELECT * FROM plugins WHERE slug = ?", (clean_slug,)).fetchone()
         if existing is not None:
             if int(existing["publisher_user_id"]) != int(user.id):
                 raise ToolError(f"Plugin slug {clean_slug!r} is owned by another publisher.", code="conflict")
             pid = existing["id"]
+            if existing["published"]:
+                raise ToolError("已发布的插件请在设置中先下架再修改。", code="forbidden")
+            old = json.loads(existing["manifest"])
+            if old.get("base_url") != clean_base or old.get("auth") != auth_cfg:
+                con.execute("DELETE FROM plugin_accounts WHERE plugin_id=?", (pid,))
             con.execute(
                 "UPDATE plugins SET name = ?, manifest = ? WHERE id = ?",
                 (name.strip(), json.dumps(manifest, ensure_ascii=False), pid),
@@ -308,7 +328,7 @@ async def create_api_plugin(
         chat = app_state().db.chat(ctx.root_id)
         if chat and chat.bot_id:
             con.execute(
-                "INSERT OR REPLACE INTO plugin_installs (bot_id, plugin_id, config, created_at) VALUES (?,?,?,?)",
+                "INSERT OR IGNORE INTO plugin_installs (bot_id, plugin_id, config, created_at) VALUES (?,?,?,?)",
                 (chat.bot_id, pid, "{}", now),
             )
         con.commit()
@@ -387,11 +407,13 @@ async def manage_plugins(
             chat = app_state().db.chat(ctx.root_id)
             if not chat or not chat.bot_id:
                 raise ToolError("No active assistant in this chat.", code="not_found")
-            con.execute(
-                "INSERT OR REPLACE INTO plugin_installs (bot_id, plugin_id, config, created_at) VALUES (?,?,?,?)",
-                (chat.bot_id, row["id"], "{}", time.time()),
-            )
-            con.commit()
+            from openmuse.api.plugins import install_plugin
+            from fastapi import HTTPException
+
+            try:
+                await install_plugin(row["id"], chat.bot_id, user)
+            except HTTPException as error:
+                raise ToolError(str(error.detail), code="forbidden") from None
             return json.dumps({"ok": True, "installed": row["slug"], "bot_id": chat.bot_id}, ensure_ascii=False)
 
         raise ToolError("action must be 'list' or 'install'.", code="invalid_arguments")
