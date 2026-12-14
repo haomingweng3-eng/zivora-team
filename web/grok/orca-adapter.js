@@ -2366,7 +2366,39 @@
     close.onclick = () => sheet.close();
     sheet.onclose = () => sheet.remove();
     sheet.onclick = e => { if (e.target === sheet) sheet.close(); };
-    if (!routines.length) add(sheet,'p','暂无例行任务');
+    let events = [], pages = [];
+    try {
+      const [activity, library] = await Promise.all([json('/api/activity'),json('/api/pages')]);
+      events = activity.scheduled.filter(r=>r.kind==='event' && (!chatId || r.chat_id===chatId));
+      pages = library.pages;
+    } catch { add(sheet,'p','事件连接读取失败'); }
+    if (!routines.length && !events.length) add(sheet,'p','暂无例行任务');
+    for (const event of events) {
+      const section=add(sheet,'section','');
+      const top=add(section,'div','','routine-line');
+      add(top,'strong',event.chat_title+' · '+event.event_type);
+      const endpoint='/api/schedules/'+encodeURIComponent(event.id);
+      const toggle=add(top,'button',event.paused?'恢复':'暂停');
+      toggle.onclick=async()=>{
+        try {await json(endpoint+(event.paused?'/resume':'/pause'),'POST');await openRoutineSheet(chatId)}
+        catch {add(section,'p','操作未完成')}
+      };
+      add(section,'p',event.prompt,'routine-meta');
+      const label=add(section,'label','允许事件更新本对话中的记录　');
+      const select=add(label,'select','');
+      select.add(new Option('只读，不修改',''));
+      for (const page of pages.filter(p=>p.chat_id===event.chat_id))
+        select.add(new Option(page.title,page.id));
+      if(event.page_id && !pages.some(p=>p.id===event.page_id))
+        select.add(new Option('已授权的记录',event.page_id));
+      select.value=event.page_id;
+      select.onchange=async()=>{
+        select.disabled=true;
+        try {event.page_id=(await json(endpoint+'/page','PUT',{page_id:select.value})).page_id}
+        catch {select.value=event.page_id;add(section,'p','保存失败，请刷新重试')}
+        finally {select.disabled=false}
+      };
+    }
     for (const routine of routines) {
       const section = add(sheet, 'section', '');
       const top = add(section, 'div', '', 'routine-line');
