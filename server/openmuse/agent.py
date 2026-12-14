@@ -1586,7 +1586,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
             train_price_live, search_flights, show_flights, search_trains, search_hotels, booking_links, feizhu_links],
         "maps routes places 地图路线地点 附近 餐厅 景点 导航 交互地图": [map_route, search_places, create_interactive_map],
         "routines reminders webhooks 定时提醒网页监控 每天 每周 自动化侦察": [manage_routine, create_webhook_routine, watch_page, scout_automations],
-        "canvas interactive page web app private saved progress 可点击 交互页面 应用 画布互动页面 看板 仪表盘 图表 可视化 预算 持久化主页 高清图 走势图": [create_canvas_page, upsert_persistent_page, list_persistent_pages, create_interactive_chart, render_data_chart, create_project_board, create_budget_planner],
+        "canvas interactive page web app private saved progress steps quiz 可点击 分步 练习 交互页面 应用 画布互动页面 看板 仪表盘 图表 可视化 预算 持久化主页 高清图 走势图": [create_canvas_page, upsert_persistent_page, list_persistent_pages, create_interactive_chart, render_data_chart, create_project_board, create_budget_planner],
         "office documents pptx xlsx docx pdf zip 办公文档 演示文稿 幻灯片 表格 报告 压缩包": [create_pptx, create_xlsx, create_docx, create_pdf, inspect_zip, create_zip],
         "todos tasks 待办 清单 任务列表": [manage_todos],
         "visual academic research images papers github deep 深度研究 图片搜索 配图 论文 文献 github 开源 仓库 arXiv": [deep_research, inspect_github_repo, search_images, search_papers],

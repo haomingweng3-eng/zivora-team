@@ -52,6 +52,7 @@ a { color:var(--sea) }
 'use strict';
 let page = __PAGE__;
 const runtime = __RUNTIME__;
+const stepsView = __STEPS_VIEW__;
 const main = document.querySelector('main'), notice = document.querySelector('[role=status]');
 const date = ts => new Date(ts*1000).toLocaleString('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 function el(parent,tag,text) {
@@ -197,7 +198,8 @@ function render() {
   if (page.subtitle) el(header,'p',page.subtitle);
   for (const s of page.sections) {
     const sect = el(main,'section');
-    if (s.app_html) mountApp(sect,s.app_html);
+    if (s.steps?.length) mountApp(sect,stepsView.replace('__STEPS__',()=>JSON.stringify(s.steps).replaceAll('<','\\u003c')));
+    else if (s.app_html) mountApp(sect,s.app_html);
     else el(sect,'h2',s.heading);
     if (s.summary) el(sect,'p',s.summary);
     if (s.columns?.length || s.rows?.length) {

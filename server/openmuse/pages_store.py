@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from work_agent_sdk import CustomMessage, ToolError, tool
 
 from openmuse import cards
@@ -150,7 +150,7 @@ def save_progress(page_id: str, user_id: int, revision: int, version: int, data:
             "LEFT JOIN page_progress s ON s.page_id=p.id "
             "WHERE p.id=? AND p.user_id=? AND COALESCE(c.hidden,0)=0", (page_id, user_id)
         ).fetchone()
-        if not row or not any(s.get("app_html") for s in json.loads(row["sections_json"])):
+        if not row or not any(s.get("app_html") or s.get("steps") for s in json.loads(row["sections_json"])):
             raise LookupError("没有可保存进度的页面")
         if row["revision"] != revision or row["version"] != version:
             raise StalePage("其他窗口已保存进度。请先重新打开页面。")
@@ -321,7 +321,10 @@ def render_page_html(page: dict[str, Any] | None = None) -> str:
     payload = json.dumps(page, ensure_ascii=False, allow_nan=False).replace("<", r"\u003c")
     template = Path(__file__).with_name("page_view.html").read_text("utf-8")
     runtime = Path(__file__).with_name("page_runtime.js").read_text("utf-8")
-    return template.replace("__RUNTIME__", json.dumps(runtime)).replace("__PAGE__", payload)
+    steps_view = Path(__file__).with_name("page_steps.html").read_text("utf-8")
+    return (template.replace("__RUNTIME__", json.dumps(runtime))
+            .replace("__STEPS_VIEW__", json.dumps(steps_view, ensure_ascii=False).replace("<", r"\u003c"))
+            .replace("__PAGE__", payload))
 
 
 class PageSectionIn(BaseModel):
@@ -391,19 +394,45 @@ class PageEdit(BaseModel):
     after: str
 
 
+class PageStep(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    prompt: str = Field(min_length=1, max_length=1600)
+    example: str = Field(default="", max_length=1200, description="Optional code or text sample shown verbatim")
+    options: list[str] = Field(min_length=2, max_length=8, description="Distinct choices")
+    correct_index: int | None = Field(default=None, ge=0, description="Zero-based correct answer, omit for an ungraded decision")
+    explanation: str = Field(default="", max_length=1600, description="Shown after answering")
+    sources: list[str] = Field(default_factory=list, max_length=5, description="Original https URLs, ideally with #section")
+
+    @model_validator(mode="after")
+    def validate_choices(self) -> "PageStep":
+        from urllib.parse import urlsplit
+        labels = {v.strip() for v in self.options}
+        if "" in labels or len(labels) != len(self.options) or any(len(v)>600 for v in labels):
+            raise ValueError("Use distinct nonempty options of at most 600 characters.")
+        if self.correct_index is not None and self.correct_index >= len(labels):
+            raise ValueError("correct_index must be a zero-based option index.")
+        for value in self.sources:
+            url = urlsplit(value)
+            if url.scheme != "https" or not url.hostname or url.username is not None:
+                raise ValueError("Sources must be public HTTPS URLs without credentials.")
+        return self
+
+
 @tool(description=(
     "Build an interactive private Page inside chat, with a stable card and saved progress. Use for custom "
-    "interactions, practice, simulators, calculators, or filters. Supply complete self-contained responsive "
+    "interactions, practice, simulators, calculators, or filters. For step-by-step guides, choices or quizzes "
+    "use steps (built-in progress, feedback, source links and retries). For other designs supply self-contained "
     "HTML with inline CSS and JS. The shell shows page_title. No imports, network, localStorage or forms. "
     "Read Zivora.state (initially {}), call Zivora.save({ ... }) with a complete small JSON object after "
     "each change to resume on reopen. Use ordinary https anchors for sources. Automatically previewed and "
     "delivered to the owner only. To revise an app, read list_persistent_pages(page_id), pass page_id and "
-    "expected_revision and send unique before/after edits instead of recreating unchanged work."
+    "expected_revision, then supply the updated steps or unique before/after edits to the HTML."
 ))
 async def create_canvas_page(
     ctx,
     page_title: Annotated[str, Field(min_length=1, max_length=120)],
     html: Annotated[str, Field(max_length=240000)] = "",
+    steps: Annotated[list[PageStep], Field(min_length=1, max_length=60)] | None = None,
     page_id: str = "",
     expected_revision: int | None = None,
     edits: list[PageEdit] | None = None,
@@ -414,32 +443,44 @@ async def create_canvas_page(
     user_id = await _resolve_user_id(ctx)
     chat = app_state().db.chat(ctx.root_id)
     existing = get_page(page_id, user_id, bot_id=chat.bot_id) if page_id else None
-    if not page_title.strip() or bool(html) == bool(edits):
-        raise ToolError("Provide a title and either full html or edits.", code="invalid_page")
+    if not page_title.strip() or sum(map(bool, (html, edits, steps))) != 1:
+        raise ToolError("Provide a title and one of steps, html or edits.", code="invalid_page")
     if page_id and (not existing or existing["revision"] != expected_revision):
         raise ToolError("Read the current page and its revision first.", code="stale_page")
     sections = existing["sections"] if existing else []
-    app = next((s for s in sections if "app_html" in s), None)
+    app = next((s for s in sections if "app_html" in s or "steps" in s), None)
     if edits:
-        if not app:
+        if not app or not app.get("app_html"):
             raise ToolError("Read a Page containing app_html before editing.", code="missing_app")
         html = app["app_html"]
         for edit in edits:
             if html.count(edit.before) != 1:
-                raise ToolError("Each edit must match exactly once in app_html.", code="ambiguous_edit")
+                raise ToolError("Each edit must match once. Use list_persistent_pages(page_id, find) for raw source.", code="ambiguous_edit")
             html = html.replace(edit.before, edit.after, 1)
-    if not html.strip() or len(html) > 240000:
-        raise ToolError("Provide a nonempty HTML document up to 240000 characters.", code="invalid_page")
-    runtime = Path(__file__).with_name("page_runtime.js").read_text("utf-8").replace("__INITIAL__", "{}")
-    views = await asyncio.wait_for(review_page("<!doctype html><script>" + runtime + "</script>" + html,
-                                                interactive=True), timeout=25)
+    views = []
+    if not steps:
+        if not html.strip() or len(html) > 240000:
+            raise ToolError("Provide a nonempty HTML document up to 240000 characters.", code="invalid_page")
+        runtime = Path(__file__).with_name("page_runtime.js").read_text("utf-8").replace("__INITIAL__", "{}")
+        try:
+            views = await asyncio.wait_for(review_page("<!doctype html><script>" + runtime + "</script>" + html,
+                                                       interactive=True), timeout=25)
+        except ToolError as exc:
+            raise ToolError(f"{exc} For guided interactions switch to steps. For custom apps fix the cause "
+                            "in one complete HTML document instead of probing an unchanged failing version.",
+                            code=exc.code) from exc
     if app is None:
         heading = "交互区"
         while any(s["heading"] == heading for s in sections):
             heading += " ·"
         app = {"heading": heading}
         sections.append(app)
-    app["app_html"] = html
+    if steps:
+        app.pop("app_html", None)
+        app["steps"] = [s.model_dump(exclude_defaults=True) for s in steps]
+    else:
+        app.pop("steps", None)
+        app["app_html"] = html
     try:
         page = await ctx.step("save_app", lambda: upsert_page(
             user_id, title=page_title, sections=sections, page_id=page_id,
