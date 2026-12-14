@@ -149,29 +149,28 @@
 .zivora-handoff form button:last-child *{color:#aaa!important}
 .zivora-handoff form button:hover{filter:brightness(.88)}
 
-/* The tide follows the composer, without covering the editor or receiving clicks. */
-.zivora-tide:not([hidden]) {
-  display:flex; align-items:center; gap:6px; min-inline-size:0;
-  padding-inline:18px; block-size:28px; pointer-events:none; user-select:none;
-  color:light-dark(#216a68,#9bd6cd); font:500 12px/1.4 system-ui;
+/* One transient indicator, independent of the historical step count. */
+.zivora-tide:not([hidden]){
+  display:flex;align-items:center;gap:8px;min-width:0;height:28px;padding-inline:12px;
+  pointer-events:none;color:var(--z-muted);font:13px/20px system-ui;
 }
-.zivora-tide::before {
-  content:""; inline-size:64px; block-size:10px; flex:none;
-  background:linear-gradient(90deg,transparent,currentColor 28% 74%,transparent);
-  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 10'%3E%3Cpath d='M0 5H10C17 5 18 1.5 24 1.5S33 8.5 40 8.5S49 5 55 5H64' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") center/contain no-repeat;
-}
-.zivora-tide > span:empty {display:none}
-.zivora-tide > span:last-child {font-variant-numeric:tabular-nums}
-.zivora-tide[data-mode=waiting] {color:light-dark(#925022,#ffc69b)}
-.zivora-tide[data-mode=working] {block-size:0; position:relative; z-index:1}
-.zivora-tide[data-mode=working]::before {margin-block-end:5px}
-@media(prefers-reduced-motion:no-preference) {
-  .zivora-tide:not([hidden])::before {animation:zivora-swell 2.4s ease-in-out infinite alternate}
-  @keyframes zivora-swell {
-    from {transform:translateX(-6px) scaleY(.15); opacity:.25}
-    55% {transform:translateX(2px) scaleY(1.18)}
-    to {transform:none; opacity:1}
-  }
+.zivora-tide>i{display:flex;align-items:center;justify-content:center;gap:3px;width:19px;height:16px;flex:none}
+.zivora-tide>i>i{width:4px;height:4px;background:currentColor;border-radius:4px}
+.zivora-tide:is([data-mode=working],[data-mode=background])>i>i{height:12px;width:3px}
+.zivora-tide[data-mode=waiting]{color:light-dark(#935013,#f0bb77)}
+.zivora-tide[data-mode=waiting]>i>i{display:none}
+.zivora-tide[data-mode=waiting]>i:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.zivora-tide[data-mode=streaming]>i>i{display:none}
+.zivora-tide[data-mode=streaming]>i:before{content:"";height:12px;width:2px;background:currentColor}
+@media(prefers-reduced-motion:no-preference){
+  .zivora-tide[data-mode=thinking]>i>i{animation:z-think 1.55s ease-in-out infinite}
+  .zivora-tide:is([data-mode=working],[data-mode=background])>i>i{animation:z-work .82s ease-in-out infinite}
+  .zivora-tide[data-mode]>i>i:nth-child(2){animation-delay:.14s}
+  .zivora-tide[data-mode]>i>i:last-child{animation-delay:.28s}
+  .zivora-tide[data-mode=streaming]>i:before{animation:z-caret 1s steps(2,end) infinite}
+  @keyframes z-think{0%,55%,100%{opacity:.4;translate:0 1px}27%{opacity:1;translate:0 -3px}}
+  @keyframes z-work{0%,100%{transform:scaleY(.34)}50%{transform:scaleY(1)}}
+  @keyframes z-caret{50%{opacity:.2}}
 }
 .zivora-viewer button,.zivora-gallery button {
   pointer-events:auto;cursor:pointer;color:inherit;font:inherit;background:none;border:0;padding:0;
@@ -194,3 +193,9 @@
 .zivora-revision {display:block;margin:5px 0 0 9px;background:none;border:0;padding:0;font:12px/1.6 system-ui;color:light-dark(#197065,#8ac9bf)}
 button.zivora-revision {cursor:pointer;color:light-dark(#606768,#aaa)}
 button.zivora-revision:hover {text-decoration:underline}
+/* The native transcript supplies the visible label. Keep its live region accessible. */
+.sand-chat:has(.sand-activity-mark[data-in-view]) .zivora-tide:not([hidden]){
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0;
+}
+.sand-activity-mark [data-swim]>.z-actor{visibility:visible!important;inset:0;width:100%;height:100%}
+.sand-activity-mark:has(.z-actor){translate:0 -5px}
