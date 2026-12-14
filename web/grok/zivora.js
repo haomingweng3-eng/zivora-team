@@ -70,7 +70,7 @@
       return [{name,unit:cells[0][2],values:cells.map(c=>Number(c[1].replaceAll(',','')))}];
     });
     if(series.length && options.length>1 && options.length<=20) {
-      import('./viz/plot.js').then(({plot})=>{
+      import('./viz/plot.js?v=2').then(({plot})=>{
         if(card.isConnected)plot(card,{title,series,labels:options.map(o=>o.name)},i=>buttons[i].click());
       }).catch(()=>{});
     }
@@ -140,14 +140,6 @@
     const asset = species || ZivoraSpec.mini;
     pet = mountPet(pet, document.querySelector('.sand-chat-header__avatar'), face, asset);
     drawerPet = mountPet(drawerPet, document.querySelector('.sand-info-pane .sand-grok-bot-mark.sand-agent-avatar'), face, asset);
-    if(drawerPet) {
-      const host=drawerPet.parentElement;
-      if(!host.querySelector('.z-pencil')){
-        const button=el('span','✎','z-pencil');
-        button.title='装扮伙伴';button.setAttribute('aria-label',button.title);
-        host.append(button);
-      }
-    }
     aim(target);
   }
 
@@ -341,7 +333,7 @@
     document.body.append(dialog);dialog.showModal();
   }
   document.addEventListener('click',e=>{
-    if(e.target.closest('.sand-info-pane [aria-label="编辑 Bot 头像"],.sand-info-pane .z-pencil')) {
+    if(e.target.closest('.sand-info-pane .sand-avatar-trigger__button')) {
       e.preventDefault();e.stopPropagation();edit();
     }
   },true);

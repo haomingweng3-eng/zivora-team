@@ -43,7 +43,7 @@ export function plot(host,data,onSelect) {
       plugins:{legend:{position:'bottom',labels:{usePointStyle:true,pointStyle:'circle',boxHeight:7,padding:16}},
         tooltip:{backgroundColor:'#161616f5',borderColor:'#ffffff22',borderWidth:1,cornerRadius:12,padding:14,boxWidth:8,boxHeight:8,usePointStyle:true,bodySpacing:7,bodyFont:{size:13},titleMarginBottom:10,callbacks:{label:c=>c.dataset.label+'  '+c.formattedValue+unit.value}}},
       scales:{x:{grid:{display:false},border:{display:false},ticks:{color:ink}},
-        y:{beginAtZero:true,border:{display:false},grid:{color:'#9992'},ticks:{color:'#92969c',maxTicksLimit:6,callback:v=>v+unit.value}}}
+        y:{beginAtZero:true,border:{display:false},grid:{color:'rgba(140,140,140,.22)'},ticks:{color:ink,maxTicksLimit:6,callback:v=>v+unit.value}}}
     }});
   }
   display('bar');

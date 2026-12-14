@@ -2243,10 +2243,12 @@
     if (!target || document.getElementById('orca-routine-button')) return;
     const button = document.createElement('button');
     button.id = 'orca-routine-button';
-    button.textContent = '例行任务';
+    target.title='连接应用';
+    button.title='例行任务';
+    button.innerHTML='<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8a9 9 0 1 1-.6 6M4 3v5h5M12 7v5l3 2"/></svg>';
     button.setAttribute('aria-label', '例行任务');
     button.className = target.className;
-    Object.assign(button.style, { marginLeft: '6px' });
+
     button.onclick = () => openRoutineSheet();
     target.insertAdjacentElement('afterend', button);
   }
