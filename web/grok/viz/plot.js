@@ -17,14 +17,14 @@ export function plot(host,data,onSelect) {
   for(const name of units) unit.add(new Option(name||'数值',name));
   if(units.length>1)controls.append(unit);
   const modes=[['bar','柱状'],['line','折线'],['table','表格']];
-  const buttons=modes.map(([id,name])=>{
-    const b=document.createElement('button');b.textContent=name;
-    b.onclick=()=>display(id);
-    controls.append(b);return b;
-  });
+  const view=document.createElement('select');
+  view.ariaLabel='显示方式';
+  for(const [id,label] of modes)view.add(new Option(label,id));
+  view.onchange=()=>display(view.value);
+  controls.append(view);
   function display(mode) {
     graph?.destroy();
-    buttons.forEach((b,i)=>b.setAttribute('aria-pressed',modes[i][0]===mode));
+    view.value=mode;
     unit.hidden=mode==='table';
     area.hidden=mode==='table';table.hidden=!area.hidden;
     const filter=host.querySelector('header>button');

@@ -501,9 +501,9 @@
     panel.className='z-workspace';
     panel.setAttribute('aria-label','工作电脑预览');
     panel.innerHTML=`<header><span>工作电脑</span><button aria-label="关闭预览" title="关闭预览">×</button></header>
-      <section><div class="z-window"><div class="z-window-title"><i></i><span>连接中</span></div>
+      <section><div class="z-window"><div class="z-window-title"><i></i><span>浏览器</span></div>
       <webview></webview></div>
-      <footer><span role="status">正在连接</span><button>展开工作电脑</button></footer></section>`;
+      <footer><span role="status">正在连接</span><button>展开</button></footer></section>`;
     const screen=panel.querySelector('webview');
     const name=panel.querySelector('.z-window-title span');
     const status=panel.querySelector('[role=status]');
@@ -517,8 +517,8 @@
       const live=phase==='rfb_connect';
       panel.classList.toggle('live',live);
       status.textContent=live?'仅查看':'连接已中断';
-      if(!live)name.textContent='工作电脑';
-      action.textContent=live?'展开工作电脑':'重新连接';
+      if(!live)name.textContent='浏览器';
+      action.textContent=live?'展开':'重新连接';
       action.onclick=()=>{closePreview();if(live)expand();else button.click()};
     });
     new MutationObserver(()=>{
@@ -547,10 +547,11 @@
       sources.append(anchor);
     }
     if(unique.size){
-      const heading=document.createElement('h3');
-      heading.textContent='对话中的网页';
-      sources.prepend(heading);
-      panel.append(sources);
+      const links=document.createElement('details');
+      const heading=document.createElement('summary');
+      heading.textContent='相关网页（'+unique.size+'）';
+      links.append(heading,sources);
+      panel.append(links);
     }
     screen.setAttribute('src',url);
     button.setAttribute('aria-expanded','true');
@@ -574,7 +575,7 @@
     const panel=document.createElement('aside');
     panel.className='z-device';
     panel.popover='auto';
-    panel.innerHTML='<canvas aria-hidden="true"></canvas><strong>正在连接工作电脑</strong><p role="status"></p><button>重新连接</button>';
+    panel.innerHTML='<canvas aria-hidden="true"></canvas><strong>连接中</strong><p role="status"></p><button>重新连接</button>';
     const heading=panel.querySelector('strong'), note=panel.querySelector('p'), retry=panel.querySelector('button');
     const {asset,style}=seaSpecies(agentId);
     const draw=state=>ZivoraMotion.bind(panel.firstChild,state,null,asset,ZivoraSpec.palette[asset.id],false,style);
@@ -582,7 +583,7 @@
     panel.addEventListener('toggle',e=>{if(e.newState==='closed')panel.remove()});
     retry.onclick=async()=>{
       retry.hidden=true;
-      heading.textContent='正在连接工作电脑';
+      heading.textContent='连接中';
       note.textContent='';
       const timer=setTimeout(()=>{
         if (panel.isConnected && !panel.matches(':popover-open')) {panel.showPopover();draw('working')}
@@ -1231,6 +1232,7 @@
   }
 
   function syncSidebarSleeping() {
+    mountTools();
     if(preview && (!preview.button.isConnected || preview.agentId!==(watched?.agentId ?? selectedAgentId))) closePreview();
     syncSteps();
     syncRevisions();
@@ -1258,7 +1260,7 @@
         greeting.className = 'zivora-welcome';
         const friend = document.createElement('i');
         oceanMark(friend, 'ocean', 'idle');
-        greeting.append(friend, '今天，想一起做点什么？');
+        greeting.append(friend);
         chat.append(greeting);
       }
     }
@@ -2277,14 +2279,14 @@
   // 例行任务面板：原版「例行任务」走 GetGrokBotAgentRoutines；这里用 /api/routines 渲染，
   // 入口挂在侧栏底部「连接应用」按钮旁边。
   function renderRoutineSummary() {
-    const summary = watched?.routineSummary;
+    const summary = watched?.routineSummary ?? '例行任务';
     const slot = [...document.querySelectorAll('p')].find(el => el.textContent.startsWith('例行任务是此 Bot'));
     const old = document.getElementById('orca-current-routines');
     if (old && (!summary || !slot || old.previousElementSibling !== slot)) {
       if (old.previousElementSibling) old.previousElementSibling.hidden = false;
       old.remove();
     }
-    if (!summary || !slot) return;
+    if (!slot) return;
     slot.hidden = true;
     let button = document.getElementById('orca-current-routines');
     if (!button) {
@@ -2303,7 +2305,7 @@
       const list = rows.filter(r => r.chat_id === current.chatId);
       const active = list.filter(r => r.enabled);
       current.routineSummary = list.length ? (active.length ? active.length + ' 项例行任务运行中' : '例行任务已暂停') +
-        '\n' + (active[0] ?? list[0]).name : '';
+        '\n' + (active[0] ?? list[0]).name : '例行任务';
       renderRoutineSummary();
     } catch { /* The main panel can retry independently. */ }
   }
@@ -2337,7 +2339,7 @@
     close.onclick = () => sheet.close();
     sheet.onclose = () => sheet.remove();
     sheet.onclick = e => { if (e.target === sheet) sheet.close(); };
-    if (!routines.length) add(sheet,'p','在对话里告诉我想持续关注什么。');
+    if (!routines.length) add(sheet,'p','暂无例行任务');
     for (const routine of routines) {
       const section = add(sheet, 'section', '');
       const top = add(section, 'div', '', 'routine-line');
@@ -2459,114 +2461,46 @@
     return { outcome: () => outcome, cause: () => cause, startedAt };
   })();
 
-  // 左下角附加入口统一容器：避免与官方自带的「连接应用」「例行任务」按钮重叠
-  (() => {
-    const ensureDock = () => {
-      let dock = document.getElementById('orca-dock');
-      if (dock) return dock;
-      dock = document.createElement('div');
-      dock.id = 'orca-dock';
-      const menu = document.createElement('details');
-      const toggle = document.createElement('summary');
-      toggle.textContent = '•••';
-      toggle.setAttribute('aria-label', '更多工具');
-      menu.id = 'orca-tools';
-      const style = document.createElement('style');
-      style.textContent = `
-        #orca-tools {position:fixed;top:14px;left:12px;z-index:1000}
-        #orca-tools summary {cursor:pointer;list-style:none;text-align:center;width:32px;line-height:32px;border-radius:50%;background:light-dark(#eee,#242424)}
-        #orca-tools summary::-webkit-details-marker {display:none}
-        #orca-tools #orca-dock {display:grid;gap:4px;margin-top:6px;padding:6px;border-radius:14px;background:light-dark(#fff,#242424);box-shadow:0 4px 24px #0003}
-        #orca-tools #orca-dock a {position:static!important;color:inherit!important;border:none!important;background:transparent!important}
-        #orca-tools #orca-dock a:hover {background:#8883!important}
-        @media(max-width:800px){#orca-tools{left:54px;top:12px}}
-      `;
-      menu.append(toggle, dock);
-      document.addEventListener('click', event => {
-        if (!toggle.contains(event.target)) menu.open = false;
-      });
-      document.head.appendChild(style);
-      document.body.appendChild(menu);
-      return dock;
+  // One disclosure in the sidebar, anchored outside the virtual conversation list.
+  function mountTools() {
+    const header=document.querySelector('.sand-agents-sidebar__header');
+    if(!header || header.querySelector('#orca-tools')) return;
+    const menu=document.createElement('div');
+    menu.id='orca-tools';
+    const toggle=document.createElement('button');
+    toggle.textContent='Zivora';
+    toggle.setAttribute('aria-label','Zivora 菜单');
+    const dock=document.createElement('nav');
+    dock.id='orca-dock';
+    dock.popover='auto';
+    toggle.type='button';
+    toggle.popoverTargetElement=dock;
+    dock.addEventListener('beforetoggle',event=>{
+      if(event.newState==='open'){
+        const rect=toggle.getBoundingClientRect();
+        dock.style.left=Math.max(6,rect.left-5)+'px';
+        dock.style.top=rect.bottom+5+'px';
+      }
+    });
+    dock.addEventListener('click',()=>dock.hidePopover());
+    const add=(label,file,blank=false)=>{
+      const link=document.createElement('a');
+      link.href=new URL(file,document.baseURI).href;
+      link.textContent=label;
+      if(blank){link.target='_blank';link.rel='noopener'}
+      dock.append(link);
+      return link;
     };
-    window.__orcaDock = ensureDock;
-    if (document.body) ensureDock();
-    else document.addEventListener('DOMContentLoaded', ensureDock, { once: true });
-  })();
-
-  // 自研前端原型入口（虚拟滚动 + 扁平消息块 + GFM 渲染，见 ORCA_FRONTEND_SPEC.md）
-  (() => {
-    const mount = () => {
-      if (document.getElementById('orca-proto-entry')) return;
-      const link = document.createElement('a');
-      link.id = 'orca-proto-entry';
-      Object.assign(link.style, { padding: '6px 12px', borderRadius: '8px', fontSize: '12px',
-        color: '#f5f5f5', background: 'rgba(255,255,255,.1)',
-        border: '1px solid rgba(255,255,255,.16)', textDecoration: 'none' });
-      link.href = new URL('./chat-proto.html', location.href).href;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.textContent = '原型';
-      (window.__orcaDock ? window.__orcaDock() : document.body).appendChild(link);
-    };
-    if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount, { once: true });
-  })();
-
-  // 设置入口（汇总电脑状态/用量/通知/团队/插件/画面权限）
-  (() => {
-    const mount = () => {
-      if (document.getElementById('orca-settings-entry')) return;
-      const link = document.createElement('a');
-      link.id = 'orca-settings-entry';
-      Object.assign(link.style, { padding: '6px 12px', borderRadius: '8px', fontSize: '12px',
-        color: '#f5f5f5', background: 'rgba(255,255,255,.1)',
-        border: '1px solid rgba(255,255,255,.16)', textDecoration: 'none' });
-      link.href = new URL('./settings.html', document.baseURI).href;
-      link.textContent = '设置';
-      (window.__orcaDock ? window.__orcaDock() : document.body).appendChild(link);
-    };
-    if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount, { once: true });
-  })();
-
-  // 实时画面入口：noVNC 连接到工作电脑（链路见 GROK_VNC_LIVE.md）。
-  (() => {
-    const mount = () => {
-      if (document.getElementById('orca-screen-entry')) return;
-      const link = document.createElement('a');
-      link.id = 'orca-screen-entry';
-      Object.assign(link.style, { padding: '6px 12px', borderRadius: '8px', fontSize: '12px',
-        color: '#f5f5f5', background: 'rgba(255,255,255,.1)',
-        border: '1px solid rgba(255,255,255,.16)', textDecoration: 'none' });
-      link.href = new URL('./screen.html', location.href).href + '?ws=' + encodeURIComponent(location.origin.replace(/^http/, 'ws').replace(/:(\d+)$/, ':6081'));
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.textContent = '画面';
-      (window.__orcaDock ? window.__orcaDock() : document.body).appendChild(link);
-    };
-    if (document.body) mount();
-    else document.addEventListener('DOMContentLoaded', mount, { once: true });
-  })();
-
-  // 资料库入口：官方渲染器的侧栏不便改，这里在左下角挂一个轻量入口。
-  (() => {
-    const mount = () => {
-      if (document.getElementById('orca-library-entry')) return;
-      const link = document.createElement('a');
-      link.id = 'orca-library-entry';
-      link.href = new URL('./library.html', location.href).href;
-      link.textContent = '资料库';
-      Object.assign(link.style, {
-        position: 'fixed', left: '12px', bottom: '12px', zIndex: '999998',
-        padding: '6px 12px', borderRadius: '8px', fontSize: '12px',
-        color: '#f5f5f5', background: 'rgba(255,255,255,.1)',
-        border: '1px solid rgba(255,255,255,.16)', textDecoration: 'none',
-      });
-      (window.__orcaDock ? window.__orcaDock() : document.body).appendChild(link);
-    };
-    if (document.body) mount();
-    else document.addEventListener('DOMContentLoaded', mount, { once: true });
-  })();
-
+    add('资料库','library.html');
+    const screen=add('实时画面','screen.html',true);
+    const url=new URL(screen.href);
+    url.searchParams.set('ws',location.origin.replace(/^http/,'ws').replace(/:\d+$/,':6081'));
+    screen.href=url.href;
+    add('设置','settings.html');
+    if(new URLSearchParams(location.search).has('debug'))add('原型','chat-proto.html',true);
+    menu.append(toggle,dock);
+    header.prepend(menu);
+  }
   // 主动预热登录：官方渲染器首帧就要账户信息，等业务请求触发 session() 已经太晚。
   // 这里先跑一次（内部有 getSession 缓存，不会重复登录），拿到 token 后写 localStorage。
   session().catch(() => {});

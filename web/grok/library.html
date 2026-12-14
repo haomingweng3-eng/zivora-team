@@ -27,11 +27,11 @@
   .pin[aria-pressed=true]{color:#f5c451}
   .empty{padding:56px 0;text-align:center;color:rgba(255,255,255,.42)}
 </style>
-<link rel="stylesheet" href="./zivora.css"></head>
+<link rel="stylesheet" href="./zivora.css?v=14"></head>
 <body class="z-panel z-library">
 <header>
-  <h1>资料库</h1>
-  <div class="row"><input id="q" type="search" placeholder="搜索页面、文件、文档"></div>
+  <h1><a class="z-back" href="./index.html" aria-label="返回对话" title="返回对话"></a>资料库</h1>
+  <div class="row"><input id="q" type="search" placeholder="搜索资料"></div>
   <div class="tabs" id="tabs"></div>
 </header>
 <main id="list"></main>
@@ -41,7 +41,6 @@
   const tabs = document.getElementById('tabs');
   const q = document.getElementById('q');
   let kind = '';
-  const ICON = { page: '◫', doc: '▤', image: '◨', file: '◧' };
   const LABEL = { page: '页面', doc: '文档', image: '媒体', file: '文件' };
 
   const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
@@ -85,7 +84,7 @@
       const b = document.createElement('button');
       b.className = 'tab';
       b.setAttribute('aria-selected', String(d.key === kind));
-      b.textContent = d.n ? d.label + ' ' + d.n : d.label;
+      b.textContent = d.label;
       b.onclick = () => { kind = d.key; load(); };
       tabs.appendChild(b);
     }
@@ -94,7 +93,7 @@
   function renderList(data) {
     const items = data.items || [];
     if (!items.length) {
-      list.innerHTML = '<div class="empty">' + (q.value.trim() ? '没有匹配的东西' : '还没有产物') + '</div>';
+      list.innerHTML = '<div class="empty">' + (q.value.trim() ? '没有找到相关资料' : '暂无资料') + '</div>';
       return;
     }
     list.innerHTML = '';
@@ -103,25 +102,34 @@
       row.className = 'item';
       const ico = document.createElement('div');
       ico.className = 'ico';
-      ico.textContent = ICON[item.kind] || '◧';
-      const body = document.createElement('div');
+      const ext=item.title.match(/\.([a-z0-9]{1,4})$/i)?.[1]?.toUpperCase();
+      ico.textContent=item.kind==='page'?'页面':ext||LABEL[item.kind];
+      ico.dataset.format=ext||item.kind;
+      ico.setAttribute('aria-hidden','true');
+      const body = document.createElement('button');
+      body.title=item.kind==='page'?'打开页面':'下载文件';
+      body.onclick=async()=>{
+        if(item.kind==='page'){location.href=item.url||'./canvas-share.html?store='+encodeURIComponent(item.id);return}
+        try {
+          const response=await fetch('/api/uploads/'+encodeURIComponent(item.id),{headers:{Authorization:'Bearer '+token}});
+          if(!response.ok)throw Error();
+          const a=document.createElement('a');
+          a.download=item.title;a.href=URL.createObjectURL(await response.blob());
+          a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+        } catch {meta.textContent='下载失败，点击重试'}
+      };
       body.className = 'body';
-      const title = document.createElement(item.url ? 'a' : 'div');
-      if (item.url) {
-        title.href = item.url;
-        title.target = '_blank';
-        title.rel = 'noopener';
-        title.style.color = 'inherit';
-      }
+      const title = document.createElement('span');
       title.className = 'title';
       title.textContent = item.title;
-      const meta = document.createElement('div');
+      const meta = document.createElement('span');
       meta.className = 'meta';
-      meta.textContent = [LABEL[item.kind] || item.kind, item.kind === 'page' && item.rev ? 'rev ' + item.rev : fmtSize(item.size || 0), fmtTime(item.created_at)].filter(Boolean).join(' · ');
+      meta.textContent = [LABEL[item.kind] || item.kind, item.kind === 'page' && item.rev ? '版本 ' + item.rev : fmtSize(item.size || 0), fmtTime(item.created_at)].filter(Boolean).join(' · ');
       body.append(title, meta);
       const pin = document.createElement('button');
       pin.className = 'pin';
       pin.type = 'button';
+      pin.setAttribute('aria-label',(item.pinned?'取消星标':'加星标')+' '+item.title);
       pin.setAttribute('aria-pressed', String(!!item.pinned));
       pin.textContent = item.pinned ? '★' : '☆';
       pin.onclick = async (event) => {
