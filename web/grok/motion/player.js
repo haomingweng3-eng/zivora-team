@@ -138,6 +138,49 @@
     }
   }
 
+  // Keep secondary gestures in screen space so they remain legible during turns.
+  function gesture(ctx,action,t,color,small) {
+    ctx.save();
+    ctx.lineCap='round';ctx.lineJoin='round';ctx.lineWidth=small?4:2.6;
+    ctx.strokeStyle=ctx.fillStyle=color;
+    const line=(...points)=>{
+      ctx.beginPath();ctx.moveTo(...points[0]);
+      for(const pt of points.slice(1))ctx.lineTo(...pt);
+      ctx.stroke();
+    };
+    const pulse=(speed,i=0)=>Math.sin(t*speed-i);
+    if(action==='thinking'){
+      for(let i=0;i<3;i++){
+        ctx.beginPath();ctx.arc(10+i*9,22-i*5-2*pulse(5,i),2.8+.85*pulse(5,i),0,Math.PI*2);ctx.fill();
+      }
+    }else if(action==='listening'){
+      for(let i=0;i<2;i++){
+        ctx.globalAlpha=.7+.3*pulse(6,i*2);
+        ctx.beginPath();ctx.arc(75,29,12+i*7+pulse(6)*2,-1.05,.15);ctx.stroke();
+      }
+    }else if(action==='working'){
+      for(let i=0;i<3;i++){
+        const x=4+4*(1+pulse(8,i));
+        line([x,32+i*7],[x+(i===1?16:10),32+i*7]);
+      }
+    }else if(action==='waiting'){
+      ctx.translate(84,15+2*pulse(3));ctx.rotate(.12*pulse(3));
+      ctx.beginPath();ctx.moveTo(-5,-3);ctx.bezierCurveTo(-5,-11,7,-10,5,-4);
+      ctx.bezierCurveTo(5,0,0,-1,0,3);ctx.stroke();line([0,8],[0,8.2]);
+    }else if(action==='blocked'){
+      ctx.strokeStyle='#f47a54';line([84,10],[84,20]);line([84,26],[84,26.3]);
+    }else if(action==='sleep'){
+      ctx.translate(80,18-3*pulse(2));line([-5,-5],[5,-5],[-5,5],[5,5]);
+    }else if(action==='done'){
+      ctx.strokeStyle='#ffa923';
+      for(const [x,y] of [[14,24],[86,16]]){
+        const r=5+2*pulse(7,x);
+        line([x-r,y],[x+r,y]);line([x,y-r],[x,y+r]);
+      }
+    }
+    ctx.restore();
+  }
+
   // Opt-in frame counter for the studio and standalone preview.
   const measure = new URLSearchParams(location.search).has('fps') && /\/(studio|pet)\.html$/.test(location.pathname);
   const title = document.title;
@@ -174,7 +217,7 @@
       }};
     }
     const slices = new Map();
-    const periods={working:.86,done:.64,listening:1.24,thinking:2.4,sleep:5};
+    const periods={working:.48,done:.59,listening:1.24,thinking:3.2,sleep:6,waiting:1.8,blocked:5};
     let phase=0, previousTime;
     const driver = OpenBot.createAnimator(), ctx = canvas.getContext('2d');
 
@@ -192,7 +235,7 @@
       now *= style.speed || 1;
       const state = clips[action] || clips.idle;
       const mood = action === 'done' ? 'happy' : 'neutral';
-      const step = driver.step({now, target:style.follow===false?null:target, state, mood, reducedMotion});
+      const step = driver.step({now, target:style.follow===false||!['idle','listening','waiting'].includes(action)?null:target, state, mood, reducedMotion});
       const frame = OpenBot.avatarFrame(asset, {time:now/1000, state, mood, ...step,
         color,eyeColor:ink,depth:spec.depth, reducedMotion, ...inspect});
       const size = Math.max(1,Math.min(1024,Math.round(canvas.clientWidth * devicePixelRatio)));
@@ -200,6 +243,13 @@
       ctx.setTransform(1,0,0,1,0,0);
       ctx.clearRect(0,0,size,size);
       ctx.scale(size/100,size/100);
+      const age=reducedMotion?0:step.stateAge;
+      const emphasis=action!=='idle';
+      if(emphasis){
+        gesture(ctx,action,age,color,canvas.clientWidth<48);
+        const glide=action==='working'?4*Math.sin(age*7):action==='listening'?3:0;
+        ctx.translate(50+glide,55);ctx.scale(.88,.88);ctx.translate(-50,-50);
+      }
       ctx.transform(...frame.root);
       // Keep the projected side wall visible in profile and during turns.
       if (frame.surface.view.facing < .94) {
@@ -212,7 +262,7 @@
       ctx.save();
       ctx.transform(...OpenBot.planeMatrix(frame.surface.view,0,[50,50]));
       const period=periods[action]||3.1;
-      phase+=(now-(previousTime??0))*Math.PI*2/(period*1000);
+      phase+=(now-(previousTime??now))*Math.PI*2/(period*1000);
       previousTime=now;
       creature(ctx,asset,color,reducedMotion?0:phase,ink,pale,shadow);
       ctx.restore();

@@ -27,15 +27,15 @@ window.ZivoraSpec = {
   labels:{sleep:'休息',idle:'待命',listening:'聆听',thinking:'思考',working:'工作',waiting:'等待',blocked:'受阻',done:'完成'},
   // Seconds since entry keep the recoil and the double hop in phase with the event.
   clips:{
-    sleep(p) {p.eyes={arc:0,slit:1};p.sy=.9;p.roll=8},
+    sleep(p) {p.eyes={arc:0,slit:1};p.sy=.8;p.lift=9;p.roll=14},
     idle(p,{wave},species) {
       const drift = wave(species === 'jelly' ? 2.8 : 4.2);
       p.lift -= drift * (species === 'jelly' ? 3 : 1.35);
       p.roll += 2*wave(5);
     },
-    listening(p,{wave}) {p.roll=9+2*wave(2);p.lift=-3;p.sy=1.05;p.gazeY=-.35},
+    listening(p,{wave}) {p.roll=14+4*wave(2);p.lift=-4;p.sy=1.09;p.gazeY=-.35;p.yaw+=.18},
     thinking(p,{wave}) {
-      p.roll -= 8 + 3*wave(4);
+      p.roll = -14 + 5*wave(3);p.lift=-4*wave(3);p.gazeY=-.85;
       p.pitch += .12;
       p.gazeX = .8*Math.tanh(3*wave(4.6));
       p.squintL = .48;
@@ -44,8 +44,8 @@ window.ZivoraSpec = {
     working(p,{wave}) {
       const beat = wave(.62);
       p.sweep = 0;
-      p.roll += 5 + 4*beat;
-      p.lift += 2*beat;
+      p.roll = 9 + 6*beat;p.yaw+=.18;p.pitch-=.16;
+      p.lift = 5*beat;
       p.sy -= .06 + .045*beat;
       p.sx += .035 + .025*beat;
       p.gazeX = .75*Math.tanh(3*wave(1.24));
@@ -55,22 +55,22 @@ window.ZivoraSpec = {
     waiting(p,{wave}) {
       const listen = Math.max(0,wave(3.4))**4;
       p.eyes = {arc:0,slit:0};
-      p.roll += 4 + 6*listen;
-      p.lift -= 3*listen;
+      p.roll = 13*wave(3.4);p.sy+=.08*listen;
+      p.lift -= 7*listen;
       p.yaw += .25;
       p.gazeY = -.35;
     },
     blocked(p,{wave},species,age) {
-      p.roll = -8 + 12*Math.exp(-4*age)*Math.sin(28*age);
+      p.roll = -10 + 18*Math.exp(-3*age)*Math.sin(28*age);p.lift=8;p.yaw+=.35*wave(.6);
       p.sy = .76 + .02*wave(3);
       p.sx = 1.09;
       p.eyes = {arc:0,slit:1};
       p.gazeY = .7;
     },
     done(p,ctx,species,age) {
-      const hop = Math.max(0,Math.sin(8*age))*Math.exp(-1.65*age);
+      const hop = Math.abs(Math.sin(6*age))*Math.exp(-.68*age);
       p.eyes = {arc:1,slit:0};
-      p.lift -= 10*hop;
+      p.lift -= 17*hop;
       p.roll -= 14*hop;
       p.sy += .09*hop;
       p.sx -= .06*hop;

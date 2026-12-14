@@ -1019,9 +1019,10 @@
       dock.prepend(line);
     }
     const count = watched.requests.size || watched.workers.size;
-    let label = mode === 'background' ? '后台处理中' : watched.phase === 'thinking' ? '思考中' : '处理中';
+    let label = mode === 'background' ? '后台处理中' : watched.phase === 'thinking' ? '思考中' :
+      watched.phase === 'streaming' ? '正在回复' : watched.activity?.text || '正在执行';
     if (mode === 'waiting') {
-      const type = count === 1 ? watched.requests.values().next().value.type : null;
+      const type = watched.requests.size === 1 ? watched.requests.values().next().value.type : null;
       label = tideLabels.get(type) ?? '等你处理';
     }
     const extra = count > 1 ? '· ' + count + ' 项' : '';
@@ -1187,9 +1188,12 @@
     syncSteps();
     syncRevisions();
     syncCollection();
-    const mode = tideMode(watched);
+    const selected = document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId
+      ?? watched?.agentId ?? selectedAgentId;
+    const active = selected && selected===watched?.agentId ? watched : null;
+    const mode = tideMode(active);
     const face = mode === 'waiting' ? 'waiting' :
-      mode ? (watched.phase === 'thinking' ? 'thinking' : 'working') : watched?.reaction || 'idle';
+      mode ? (mode==='working' && active.phase==='thinking' ? 'thinking' : 'working') : active?.reaction || 'idle';
     syncTide(mode);
     for (const request of watched?.requests.values() ?? []) {
       if (request.type !== 'Takeover' || request.data?.target !== 'browser') continue;
@@ -1212,12 +1216,10 @@
       }
     }
     // A virtualized sidebar row can disappear or be reused while the chat stays open.
-    const selected = document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId
-      ?? watched?.agentId ?? selectedAgentId;
     if (selected && agents.has(selected)) {
       window.zivoraAgentId = selected;
       const {pet,style,botId}=seaSpecies(selected);
-      window.zivoraDesktop?.sync(watched, insertDraft, {face,speciesId:pet,style,botId});
+      window.zivoraDesktop?.sync(watched, insertDraft, {face,speciesId:pet,style,botId,live:active?.source?.readyState===EventSource.OPEN});
     }
     for (const button of document.querySelectorAll('[data-shell-region="sidebar"] button[aria-label], nav button[aria-label], aside button[aria-label]')) {
       const label = (button.getAttribute('aria-label') || '').trim();
@@ -1230,10 +1232,10 @@
       const isActive = (!!chat?.id && watched?.chatId === chat.id) || button.getAttribute('aria-current') === 'page';
       if (isActive && id) sleepingAgents.delete(id);
       const hasUnreadDot = !!button.querySelector('[aria-label*="未读"], [title*="未读"]') || chat?.proactive_unread === true;
-      const isRunning = !!id && watched?.agentId === id && face !== 'idle';
+      const seaId = button.dataset.agentId || id;
+      const isRunning = !!seaId && selected===seaId && face!=='idle';
       const isSleeping = !isActive && !isRunning && ((!!id && sleepingAgents.has(id)) || hasUnreadDot);
       const mark = button.querySelector('.sand-grok-bot-mark');
-      const seaId = button.dataset.agentId || id;
       oceanMark(mark, seaId, isRunning ? face : isActive ? 'active' : isSleeping ? 'sleep' : 'idle');
       if (isSleeping) {
         button.setAttribute('data-orca-sleeping', 'true');

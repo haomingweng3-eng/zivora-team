@@ -224,8 +224,11 @@
   window.addEventListener('storage',e=>{if(e.key?.startsWith(prefix)) refresh()});
 
   function sendLook() {
-    if(document.hidden||!lastPet.style||socket?.readyState!==1) return;
-    const msg=JSON.stringify({chat:window.zivoraAgentId,look:creation||preview?.look||lastPet.style,preview:!!(creation||preview)});
+    if(!lastPet.style||socket?.readyState!==1) return;
+    if(document.hidden){if(sent){socket.send('{"release":true}');sent=null}return}
+    const trial=document.querySelector('.z-ocean-picker')?.trial;
+    const msg=JSON.stringify({chat:window.zivoraAgentId,look:creation||preview?.look||lastPet.style,
+      preview:!!(creation||preview),trial,face:lastPet.live?lastPet.face:null});
     if(msg!==sent) {socket.send(msg);sent=msg}
   }
   function connect() {
@@ -234,7 +237,7 @@
     socket.onopen=()=>{sent=null;sendLook()};
     socket.onclose=()=>{socket=null;setTimeout(connect,8000)};
   }
-  document.addEventListener('visibilitychange',connect);
+  document.addEventListener('visibilitychange',()=>{connect();sendLook()});
   window.addEventListener('focus',()=>{connect();sent=null;sendLook()});
   connect();
 
@@ -279,18 +282,19 @@
     controls.append(button('恢复默认配色',()=>{Object.assign(look,ZivoraSpec.defaultLook(look.avatar_id));update()}));
     const states=el('div','','z-poses');
     for(const [k,v] of Object.entries(ZivoraSpec.labels)) {
-      const b=button(v,()=>{pose=k;for(const item of states.children)item.setAttribute('aria-pressed',item===b);draw()});
+      const b=button(v,()=>{pose=k;root.trial=k;sendLook();for(const item of states.children)item.setAttribute('aria-pressed',item===b);draw()});
       b.setAttribute('aria-pressed',k===pose);states.append(b);
     }
+    const note=el('div','动作试演 · 不会启动任务','z-audition');
     const settings=el('div','','z-settings');
     settings.append(title,select('神态',{plain:'自然',smile:'微笑',wink:'眨眼'},look.expression,v=>{look.expression=v;update()}),
       select('节奏',{'0.7':'沉静',1:'自在','1.25':'活泼'},look.speed,v=>{look.speed=look.energy=Number(v);update()}));
-    info.append(settings,states);top.append(stage,info);root.append(top,grid);
-    root.onpointermove=e=>{
+    info.append(settings,note,states);top.append(stage,info);root.append(top,grid);
+    stage.onpointermove=e=>{
       const r=stage.getBoundingClientRect();
       gaze={x:Math.tanh((e.clientX-r.left-r.width/2)/80),y:Math.tanh((e.clientY-r.top-r.height/2)/80)};draw();
     };
-    root.onpointerleave=()=>{gaze=null;draw()};
+    stage.onpointerleave=()=>{gaze=null;draw()};
     const looks=new Map();
     for(const a of ZivoraSpec.all) {
       const b=button('',()=>{

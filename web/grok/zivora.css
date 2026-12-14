@@ -259,7 +259,7 @@ dialog.z-character{position:fixed;inset:0;margin:auto;padding:22px 24px;color:va
 .z-preview>div{flex:1;min-width:0}
 .z-settings strong{font-size:16px;margin-right:auto}
 .z-settings select{padding:5px 8px}
-.z-poses{margin-top:12px;gap:2px;color:var(--z-muted)}
+.z-audition{margin-top:9px;font-size:11px;color:var(--z-muted)}.z-poses{margin-top:3px;gap:2px;color:var(--z-muted)}
 .z-poses button{flex:1;font-size:12px;padding:6px 0}
 .z-poses button[aria-pressed=true],.z-school button[aria-pressed=true]{background:var(--z-soft);color:var(--z-tint)}
 .z-school{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;padding:10px 0;border-block:1px solid var(--z-line);margin-bottom:4px}
@@ -282,3 +282,4 @@ dialog.z-character{position:fixed;inset:0;margin:auto;padding:22px 24px;color:va
 .z-character footer button{font:500 14px system-ui;padding:9px 20px;border-radius:24px}
 .z-character footer button:last-child{background:var(--z-ink);color:var(--z-paper)}
 @media(max-height:740px){.z-ocean-picker{gap:8px}.z-preview>canvas{width:96px}.z-school{padding:5px 0}}
+.zivora-tide [role=status]{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

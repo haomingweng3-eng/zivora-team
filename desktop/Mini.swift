@@ -13,13 +13,19 @@ final class Activity {
         sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil)
     }
     deinit { sqlite3_close(db) }
+    var chat = "" {
+        didSet {
+            if oldValue != chat { lastTurn=""; mode="idle"; until = .distantPast; refresh() }
+        }
+    }
     func refresh() {
         var q: OpaquePointer?
         guard sqlite3_prepare_v2(db, """
             SELECT turn_id,status,steps FROM runs
-            ORDER BY (status='running') DESC, (status='waiting') DESC, started_at DESC LIMIT 1
+            WHERE chat_id=? ORDER BY started_at DESC LIMIT 1
             """, -1, &q, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(q) }
+        sqlite3_bind_text(q,1,chat,-1,unsafeBitCast(-1,to:sqlite3_destructor_type.self))
         guard sqlite3_step(q) == SQLITE_ROW else { return }
         let turn = String(cString: sqlite3_column_text(q,0))
         let state = String(cString: sqlite3_column_text(q,1))
@@ -49,9 +55,13 @@ final class Whale: NSView {
     private var listener: NWListener?
     private var current: NWConnection?
     private var pet: [String:Any] = [:]
-    private var chat = ""
+    private var chat = "" { didSet { activity.chat=chat } }
+    private var liveFace: String?
+    private var trial: String?
+    private var face: String { trial ?? liveFace ?? activity.mode }
     private var key: String { "ocean.v2.\(port)" }
     private func restore() {
+        trial=nil;liveFace=nil
         let data = UserDefaults.standard.dictionary(forKey:key)
         pet = data?["look"] as? [String:Any] ?? ["avatar_id":UserDefaults.standard.string(forKey:"oceanPet") ?? "mini"]
         chat = data?["chat"] as? String ?? ""
@@ -64,13 +74,19 @@ final class Whale: NSView {
                 connection.cancel()
                 return
             }
-            if let packet = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+            let packet = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
+            if packet?["release"] as? Bool == true, self.current === connection {
+                self.current=nil; self.restore()
+            }
+            if let packet,
                let look = packet["look"] as? [String:Any],
                let chat = packet["chat"] as? String, look["avatar_id"] is String,
                PropertyListSerialization.propertyList(look,isValidFor:.binary) {
                 self.current=connection
                 self.chat=chat
                 self.pet=look
+                self.trial=packet["trial"] as? String
+                self.liveFace=packet["face"] as? String
                 if packet["preview"] as? Bool != true {
                     UserDefaults.standard.set(["chat":chat,"look":look],forKey:self.key)
                 }
@@ -119,11 +135,11 @@ final class Whale: NSView {
         let pt = window.mouseLocationOutsideOfEventStream
         let x = pt.x - bounds.midX, y = bounds.midY - pt.y
         let near = hypot(x,y) < 280
-        let stamp = activity.mode + (near ? "_\(Int(x))_\(Int(y))" : "")
+        let stamp = face + (near ? "_\(Int(x))_\(Int(y))" : "")
         guard previous != stamp else { return }
         previous = stamp
         let gaze: Any = near ? ["x": tanh(x/90),"y": tanh(y/90)] as Any : NSNull()
-        surface.callAsyncJavaScript("window.pose(state, target, pet)",arguments:["pet":pet,"state":activity.mode,"target":gaze],in:nil,in:.page) { result in
+        surface.callAsyncJavaScript("window.pose(state, target, pet)",arguments:["pet":pet,"state":face,"target":gaze],in:nil,in:.page) { result in
             if case .failure = result { self.previous = "" }
         }
     }
@@ -153,8 +169,8 @@ final class Whale: NSView {
     }
     override func rightMouseDown(with event:NSEvent) {
         let menu = NSMenu()
-        let label = ["thinking":"思考中","working":"正在执行","waiting":"等待你确认","done":"已完成","blocked":"任务受阻"][activity.mode] ?? "待命"
-        menu.addItem(withTitle:"知意而行 · "+label,action:nil,keyEquivalent:"")
+        let label = ["sleep":"休息","listening":"聆听","thinking":"思考中","working":"正在执行","waiting":"等待你确认","done":"已完成","blocked":"任务受阻"][face] ?? "待命"
+        menu.addItem(withTitle:(trial == nil ? "知意而行 · " : "动作试演 · ")+label,action:nil,keyEquivalent:"")
         menu.addItem(.separator())
         menu.addItem(withTitle:"装扮当前伙伴…",action:#selector(customize),keyEquivalent:"").target=self
         menu.addItem(.separator())
