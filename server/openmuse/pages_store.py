@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS persistent_page_revisions (
     sections_json TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS persistent_page_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    page_id TEXT NOT NULL,
+    section_heading TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
 """
 
 
@@ -92,6 +99,10 @@ def get_page(page_id: str, user_id: int | None = None) -> dict[str, Any] | None:
             "SELECT revision, note, created_at FROM persistent_page_revisions WHERE page_id = ? ORDER BY revision DESC LIMIT 20",
             (page_id,),
         ).fetchall()
+        comments = con.execute(
+            "SELECT id, section_heading, body, created_at FROM persistent_page_comments WHERE page_id = ? ORDER BY id DESC LIMIT 30",
+            (page_id,),
+        ).fetchall()
         return {
             "id": row["id"],
             "user_id": row["user_id"],
@@ -102,6 +113,7 @@ def get_page(page_id: str, user_id: int | None = None) -> dict[str, Any] | None:
             "url": f"/api/pages/{row['id']}/view",
             "updated_at": row["updated_at"],
             "revisions": [dict(rv) for rv in revs],
+            "comments": [dict(cm) for cm in comments],
         }
     finally:
         con.close()
@@ -181,6 +193,64 @@ def upsert_page(
         con.close()
 
 
+def add_page_comment(page_id: str, section_heading: str, body: str) -> dict[str, Any] | None:
+    page = get_page(page_id)
+    if page is None:
+        return None
+    clean = (body or "").strip()
+    if not clean:
+        return page
+    con = _connect()
+    try:
+        con.execute(
+            "INSERT INTO persistent_page_comments (page_id, section_heading, body, created_at) VALUES (?, ?, ?, ?)",
+            (page_id, (section_heading or "").strip()[:120], clean[:500], time.time()),
+        )
+        con.commit()
+    finally:
+        con.close()
+    return get_page(page_id)
+
+
+def apply_page_action(page_id: str, action: str, section_heading: str = "", text: str = "") -> dict[str, Any] | None:
+    """Execute an interactive in-page action (append_item, toggle_item) and record a new revision."""
+    page = get_page(page_id)
+    if page is None:
+        return None
+    sections = [dict(s) for s in page["sections"]]
+    heading = (section_heading or "").strip()
+    item_text = (text or "").strip()
+    note = ""
+    if action == "append_item" and heading and item_text:
+        for sec in sections:
+            if sec.get("heading") == heading:
+                sec.setdefault("items", []).insert(0, item_text)
+                note = f"页内新增「{heading}」条目"
+                break
+    elif action == "toggle_item" and heading and item_text:
+        for sec in sections:
+            if sec.get("heading") == heading:
+                items = list(sec.get("items") or [])
+                for idx, val in enumerate(items):
+                    if val == item_text:
+                        items[idx] = val[2:].strip() if val.startswith("✅ ") else "✅ " + val
+                        note = f"页内切换完成态：{item_text[:24]}"
+                        break
+                sec["items"] = items
+                break
+    if not note:
+        return page
+    return upsert_page(
+        page["user_id"],
+        title=page["title"],
+        sections=sections,
+        subtitle=page["subtitle"],
+        page_id=page["id"],
+        note=note,
+        merge_sections=False,
+    )
+
+
 def render_page_html(page: dict[str, Any]) -> str:
     safe_json = json.dumps(page, ensure_ascii=False).replace("</", "<\\/")
     return f"""<!doctype html>
@@ -189,41 +259,64 @@ def render_page_html(page: dict[str, Any]) -> str:
 <style>
 :root{{--bg:#0e1014;--panel:#161920;--card:#1d222b;--line:#ffffff18;--fg:#f1f5f9;--muted:#94a3b8;--accent:#38bdf8;--ok:#34d399}}
 *{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--fg);font:14px/1.65 system-ui,-apple-system,sans-serif;padding:28px 22px}}
-.wrap{{max-width:980px;margin:0 auto}}
+.wrap{{max-width:1020px;margin:0 auto}}
 header{{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:20px;display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}}
 h1{{margin:0 0 4px;font-size:24px;font-weight:600}}.sub{{color:var(--muted);font-size:13.5px}}
 .pill{{background:#38bdf81c;border:1px solid #38bdf855;color:#7dd3fc;border-radius:999px;padding:4px 12px;font-size:12px}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}}
-.sec{{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}}
-.sec h2{{margin:0 0 10px;font-size:15.5px;color:#e2e8f0;display:flex;justify-content:space-between}}
+.sec{{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;display:flex;flex-direction:column}}
+.sec h2{{margin:0 0 10px;font-size:15.5px;color:#e2e8f0;display:flex;justify-content:space-between;align-items:center}}
 .sec p{{margin:0 0 8px;color:#cbd5e1}}
-.sec ul{{margin:0;padding-left:18px;color:#cbd5e1}}.sec li{{margin-bottom:6px}}
-.sec a{{color:var(--accent);text-decoration:none}}
-.revs{{margin-top:22px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 18px;font-size:12.5px;color:var(--muted)}}
+.sec ul{{margin:0 0 10px;padding-left:18px;color:#cbd5e1}}.sec li{{margin-bottom:6px;cursor:pointer}}.sec li:hover{{color:#fff}}
+.sec-act{{margin-top:auto;display:flex;gap:6px;padding-top:8px;border-top:1px solid var(--line)}}
+.sec-act input{{flex:1;background:#0e1014;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font-size:12px}}
+.sec-act button{{background:#222834;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:11.5px;cursor:pointer}}
+.sec-act button:hover{{border-color:var(--accent);color:#7dd3fc}}
+.revs{{margin-top:20px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 18px;font-size:12.5px;color:var(--muted)}}
 .revs strong{{color:var(--fg)}}
 </style></head><body><div class="wrap">
 <header><div><h1 id="t"></h1><div class="sub" id="sub"></div></div><span class="pill" id="rev"></span></header>
 <main class="grid" id="grid"></main>
 <footer class="revs" id="revs"></footer>
 </div><script>
-const P={safe_json};
-document.getElementById('t').textContent=P.title;
-document.getElementById('sub').textContent=P.subtitle||'Zivora 持久化工作页面 · 原址持续更新';
-document.getElementById('rev').textContent='v'+P.revision+' · ID: '+P.id;
-const g=document.getElementById('grid');
-for(const s of P.sections||[]){{
-  const el=document.createElement('section');el.className='sec';
-  const h=document.createElement('h2');h.textContent=s.heading||'模块';el.append(h);
-  if(s.summary){{const p=document.createElement('p');p.textContent=s.summary;el.append(p)}}
-  if(s.items&&s.items.length){{
-    const ul=document.createElement('ul');
-    for(const it of s.items){{const li=document.createElement('li');li.textContent=String(it);ul.append(li)}}
-    el.append(ul);
-  }}
-  g.append(el);
+let P={safe_json};
+async function post(path, body){{
+  const r=await fetch('/api/pages/'+P.id+path,{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(body)}});
+  if(r.ok){{const d=await r.json();if(d.page){{P=d.page;render()}}}}
 }}
-const rv=document.getElementById('revs');
-rv.innerHTML='<strong>版本历史（固定入口 '+P.url+'）：</strong> '+(P.revisions||[]).map(r=>'v'+r.revision+' '+r.note).join(' · ');
+function render(){{
+  document.getElementById('t').textContent=P.title;
+  document.getElementById('sub').textContent=P.subtitle||'Zivora 持久化工作页面 · 点击条目可标记完成，下方可直接追加内容或留评';
+  document.getElementById('rev').textContent='v'+P.revision+' · ID: '+P.id;
+  const g=document.getElementById('grid');g.innerHTML='';
+  for(const s of P.sections||[]){{
+    const el=document.createElement('section');el.className='sec';
+    const h=document.createElement('h2');h.textContent=s.heading||'模块';el.append(h);
+    if(s.summary){{const p=document.createElement('p');p.textContent=s.summary;el.append(p)}}
+    if(s.items&&s.items.length){{
+      const ul=document.createElement('ul');
+      for(const it of s.items){{
+        const li=document.createElement('li');li.textContent=String(it);li.title='点击切换完成状态';
+        li.onclick=()=>post('/action',{{action:'toggle_item',section_heading:s.heading,text:String(it)}});
+        ul.append(li);
+      }}
+      el.append(ul);
+    }}
+    const bar=document.createElement('div');bar.className='sec-act';
+    const inp=document.createElement('input');inp.placeholder='新增条目或评论…';
+    const bAdd=document.createElement('button');bAdd.textContent='+ 新增';
+    bAdd.onclick=()=>{{if(inp.value.trim())post('/action',{{action:'append_item',section_heading:s.heading,text:inp.value.trim()}})}};
+    const bCmt=document.createElement('button');bCmt.textContent='评论';
+    bCmt.onclick=()=>{{if(inp.value.trim())post('/comment',{{section_heading:s.heading,body:inp.value.trim()}})}};
+    bar.append(inp,bAdd,bCmt);el.append(bar);
+    g.append(el);
+  }}
+  const rv=document.getElementById('revs');
+  const cmts=(P.comments||[]).slice(0,5).map(c=>'['+c.section_heading+'] '+c.body).join(' · ');
+  rv.innerHTML='<strong>版本历史（固定入口 '+P.url+'）：</strong> '+(P.revisions||[]).map(r=>'v'+r.revision+' '+r.note).join(' · ')
+    +(cmts?'<br><strong>局部评论：</strong> '+cmts:'');
+}}
+render();
 </script></body></html>"""
 
 

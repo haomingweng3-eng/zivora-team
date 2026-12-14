@@ -16,7 +16,7 @@ _INTENT_HINTS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("canvas", re.compile(r"画布|看板|互动页|页面|主页|持久化|仪表盘|图表|可视化|柱状图|折线图|饼图|预算|分配|canvas|page|board|chart|budget", re.I)),
     ("office", re.compile(r"ppt|pptx|幻灯片|演示文稿|excel|xlsx|电子表格|word|docx|pdf|zip|压缩|打包|文档|报告", re.I)),
     ("todos", re.compile(r"待办|清单|todo|任务列表|记一下要做", re.I)),
-    ("visual", re.compile(r"深度研究|调研|对比分析|找图|搜图|配图|图片|照片|实拍|论文|文献|arxiv|paper|image|research", re.I)),
+    ("visual", re.compile(r"深度研究|调研|对比分析|选购|推荐|路线|行程|周末|旅游|找图|搜图|配图|图片|照片|实拍|论文|文献|arxiv|paper|image|research", re.I)),
     ("learn", re.compile(r"学习技能|记住流程|沉淀技能|新技能|创建伙伴|新建伙伴|创建bot|模板|skill|partner", re.I)),
     ("video", re.compile(r"b站|bilibili|视频|热榜|up主", re.I)),
 )

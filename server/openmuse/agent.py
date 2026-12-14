@@ -1375,6 +1375,7 @@ async def instructions(ctx: Any, *, worker: bool = False) -> str:
     return text + """
 跨会话查 recall_past，续做查 search_work_log 并确认具体成果。保存长期偏好，纠正或遗忘后回读。已学技能用 load_workflow_skill。
 专用工具未显示时先用 tool_search 搜索名称或能力，本轮加载后直接调用。天气、票务、住宿、邮件用原生卡片。定时和条件提醒用 manage_routine，不用文字日程模拟监控。互动数据页先 inspect_csv 再 publish_data_app。
+主动选择最佳呈现：多地点行程/攻略主动组合 create_interactive_map + search_images（有预算加 create_budget_planner）；多方案选购/对比主动用 compare_options + search_images；周计划/排期主动用 create_weekly_schedule；长期维护的主页/日志主动用 upsert_persistent_page 原址更新。不要只堆纯文字，也不要在单次搜索超时时干等。
 普通问答、文件与简短检索直接处理。仅浏览器操作、登录接管、命令或深入多页调研委派 agent(type="workspace_worker")，明确要求浏览器时必须使用工作电脑浏览器。首行短标题，再写完整目标、约束、文件和验收条件。用 list_agents 和 message_agent 接续原任务、修订或补交，避免并发操作同一浏览器或文件。向协调者用 report_to_coordinator 回报证据、交付物和剩余事项。
 """
 
