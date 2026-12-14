@@ -1025,6 +1025,11 @@ class Safety(Hooks):
         # long-term context, scoped to this session and its current turn.
         self._memory_cache: OrderedDict[tuple, tuple[int, str]] = OrderedDict()
 
+    async def routine_names(self, ctx):
+        if not self.discovery:
+            return ROUTINE_TOOLS
+        return ROUTINE_TOOLS.union(t.name for t in await self.discovery.connected.tools(ctx))
+
     async def before_turn(self, ctx, message):
         if ctx.turn and ctx.turn.source == "schedule":
             remaining, _, _ = await policy.execution_budget(ctx)
@@ -1122,7 +1127,8 @@ class Safety(Hooks):
             chat = app_state().db.chat(ctx.root_id) if user is not None else None
             self.discovery.select(request, user, ctx.turn_id, bot_id=(chat.bot_id if chat else "") or "")
         if scheduled:
-            request.tools = [tool for tool in request.tools if tool["name"] in ROUTINE_TOOLS]
+            allowed = await self.routine_names(ctx)
+            request.tools = [tool for tool in request.tools if tool["name"] in allowed]
             request.system += (
                 "\n这是一次定时巡检：直接在本轮用只读工具完成检查并给出结论，不要委派子任务，也不要发起新的等待。"
                 "没有实质变化时只输出 [quiet]；有变化时第一句说清具体改动，保留关键时间和原文链接。"
@@ -1233,7 +1239,7 @@ class Safety(Hooks):
         if user is not None and connector and not user.settings.get(connector, True):
             return Deny("这项能力已关闭，请在「连接应用」里开启。", code="connector_disabled")
         if getattr(getattr(ctx, "turn", None), "source", "") == "schedule":
-            if call.name not in ROUTINE_TOOLS:
+            if call.name not in await self.routine_names(ctx):
                 return Deny("例行任务仅可读取信息。", code="routine_read_only")
         captures = requested_captures(call.name, call.args)
         if captures:
@@ -1593,6 +1599,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         "learn workflow bot creator 学习技能 记住流程 套路 创建伙伴 模板": [learn_skill, create_partner_bot],
         "video 视频 B站 热榜": [bilibili],
     })
+    discovery.tools_by_name.update({t.name: t for t in web_fallbacks})
     web_tools = mcp_toolsets(replace(settings, mcp_memory=False))
     work_tools = [
         find_saved_artifacts,

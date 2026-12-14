@@ -80,7 +80,7 @@ async def invoke_mcp(ctx, server, user_id, name, arguments, *, title="", uri="")
     content = result["structured_content"]
     text = json.dumps(content, ensure_ascii=False) if content is not None else result["text"]
     view = result["ui_resource_uri"] or uri
-    if view:
+    if view and getattr(getattr(ctx, "turn", None), "source", "") != "schedule":
         try:
             await deliver_app(ctx, server, user_id, view, title or f"{server['name']} · {name}", name, arguments, result)
         except Exception as exc:

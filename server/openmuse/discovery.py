@@ -60,12 +60,14 @@ class ConnectedTools(Toolset):
         super().__init__()
         self.dispatcher = dispatcher
 
-    def groups(self, user: Any, bot_id: str):
+    def groups(self, user: Any, bot_id: str, *, scheduled=False):
         for srv in mcp_registry.list_servers(user.id, bot_id=bot_id, enabled_only=True):
             namespace = "mcp:" + srv["name"]
             tools = [ExternalTool(self.dispatcher, namespace, t["name"], t.get("description", ""), t.get("input_schema"))
-                     for t in mcp_bridge.visible_tools(srv)]
+                     for t in (mcp_bridge.routine_tools(srv) if scheduled else mcp_bridge.visible_tools(srv))]
             yield namespace, srv.get("custom_instructions") or srv["name"], tools
+        if scheduled:
+            return
         for plugin in plugin_runtime.list_bot_plugins(user.id, bot_id=bot_id):
             manifest = plugin.get("manifest") or {}
             namespace = "plugin:" + plugin["slug"]
@@ -80,7 +82,8 @@ class ConnectedTools(Toolset):
         chat = db.chat(ctx.root_id)
         if not user or not chat or db.delegation_for_chat(ctx.root_id):
             return []
-        return [t for _, _, group in self.groups(user, chat.bot_id or "") for t in group]
+        scheduled = getattr(getattr(ctx, "turn", None), "source", "") == "schedule"
+        return [t for _, _, group in self.groups(user, chat.bot_id or "", scheduled=scheduled) for t in group]
 
 
 class Discovery:

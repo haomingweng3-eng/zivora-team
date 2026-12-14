@@ -26,7 +26,7 @@ async def submit_routine(session, con, row, evidence=None):
     handle = session.send(
         CustomMessage("schedule.fired", data=data, for_model=text, display=False),
         source="schedule", idempotency_key=key,
-        metadata={"schedule_id": row["id"], "routine_prompt": row["prompt"], "scheduled_at": now,
+        metadata={"schedule_id": row["id"], "watch_evidence": evidence is not None, "routine_prompt": row["prompt"], "scheduled_at": now,
                   "deadline": now + ROUTINE_WALL_SECONDS, "active_seconds": ROUTINE_ACTIVE_SECONDS,
                   "model_steps": ROUTINE_MODEL_STEPS, "routine_key": key},
     )
