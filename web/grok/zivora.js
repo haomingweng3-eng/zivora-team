@@ -23,7 +23,7 @@
     choices.set(message.id, state);
     if (choices.size > 100) choices.delete(choices.keys().next().value);
     const heads = table.createTHead().insertRow();
-    heads.append(el('th','方案'));
+    heads.append(el('th','指标'));
     const buttons = options.map((option, i) => {
       const cell = el('th');
       const button = el('button', option.name);
@@ -53,7 +53,7 @@
         for (const row of table.rows) row.cells[i+1].classList.toggle('chosen',state.selected.has(i));
       });
       action.disabled = !state.selected.size;
-      status.textContent = state.selected.size ? '已选 ' + state.selected.size + ' 个方案' : '点选方案，可继续追问';
+      status.textContent = state.selected.size ? '已选 ' + state.selected.size + ' 项 · '+[...state.selected].map(i=>options[i].name).join('、') : '选择一项继续追问';
     }
     filter.hidden = !body.querySelector('[data-same=true]') || !body.querySelector('[data-same=false]');
     filter.onclick = () => { state.diff = !state.diff; render(); };
@@ -63,6 +63,17 @@
     footer.append(status,action);
     scroll.append(table);
     card.append(header,scroll,footer);
+    // Only compare like units. Keep qualitative and mixed cells in the table.
+    const series=criteria.flatMap((name,i)=>{
+      const cells=options.map(o=>String(o.values[i]).trim().match(/^([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([%人次件元份台公里千克小时分钟天米个万亿度℃]*|[a-zA-Z]{1,4})$/));
+      if(cells.some(c=>!c || c[2]!==cells[0][2]))return [];
+      return [{name,unit:cells[0][2],values:cells.map(c=>Number(c[1].replaceAll(',','')))}];
+    });
+    if(series.length && options.length>1 && options.length<=20) {
+      import('./viz/plot.js?v=2').then(({plot})=>{
+        if(card.isConnected)plot(card,{title,series,labels:options.map(o=>o.name)},i=>buttons[i].click());
+      }).catch(()=>{});
+    }
     render();
     return card;
   }
@@ -85,7 +96,7 @@
   function aim(point) {
     target = point;
     for (const c of [pet, drawerPet]) {
-      if (c?.isConnected) ZivoraMotion.bind(c,c.dataset.pose,target,c.asset,ZivoraSpec.palette[c.asset.id]);
+      if (c?.isConnected) ZivoraMotion.bind(c,c.dataset.pose,target,c.asset,ZivoraSpec.palette[c.asset.id],false,lastPet.style);
     }
   }
   document.addEventListener('pointermove', e => {
@@ -118,9 +129,14 @@
   }
 
   function syncPet(next) {
-    if (next?.face) lastPet = { face: next.face, speciesId: next.speciesId || 'mini' };
+    if (next?.face) {
+      lastPet=next;sendLook();
+      if(requested!==null && (!requested||requested===window.zivoraAgentId) && document.querySelector('.sand-chat-header__avatar')) {
+        requested=null;history.replaceState(null,'',location.pathname);requestAnimationFrame(()=>edit());
+      }
+    }
     const { face, speciesId } = lastPet;
-    const species = [ZivoraSpec.mini,...ZivoraSpec.family].find(a=>a.id===speciesId);
+    const species = ZivoraSpec.all.find(a=>a.id===speciesId);
     const asset = species || ZivoraSpec.mini;
     pet = mountPet(pet, document.querySelector('.sand-chat-header__avatar'), face, asset);
     drawerPet = mountPet(drawerPet, document.querySelector('.sand-info-pane .sand-grok-bot-mark.sand-agent-avatar'), face, asset);
@@ -139,14 +155,38 @@
       }
     });
   }
+  function syncCreateDialog() {
+    const dialog = document.querySelector('.sand-create-bot-dialog');
+    if (!dialog) {
+      if(creation){creation=null;sendLook()}
+      return;
+    }
+    if(dialog.querySelector('.z-ocean-picker')) return;
+    const name=dialog.querySelector('input[aria-label="Bot 名称"]');
+    if(!name) return;
+    name.parentElement.classList.add('z-create');
+    name.after(picker({...ZivoraSpec.defaultLook('mini'),speed:1,energy:1,follow:true,expression:'plain'},look=>{creation=look;sendLook()}));
+  }
   new MutationObserver(schedulePetSync).observe(document.documentElement, { childList: true, subtree: true });
+  new MutationObserver(syncCreateDialog).observe(document.documentElement, { childList: true, subtree: true });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => syncPet());
   else syncPet();
 
   function sync(watched, insertDraft, avatar) {
     syncInsets();
     if (avatar?.face) syncPet(avatar);
-    else schedulePetSync();
+    const title=document.querySelector('.sand-chat-header__identity');
+    if (title && avatar?.face) {
+      const label=ZivoraSpec.labels[avatar.face]||'';
+      if(title.dataset.activity!==label)title.dataset.activity=label;
+    }
+    const log=document.querySelector('.sand-virtual-transcript__inner');
+    if (log && watched?.chatId && log.dataset.conversation!==watched.chatId) {
+      log.dataset.conversation=watched.chatId;
+      if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        log.animate([{opacity:.3,translate:'0 6px'},{opacity:1,translate:'0 0'}],{duration:220,easing:'ease-out'});
+    }
+    if(!avatar?.face) schedulePetSync();
     const header = document.querySelector('.sand-agents-sidebar__header');
     if (header && !header.querySelector('.z-brand')) {
       const brand = el('div','Zivora','z-brand');
@@ -161,5 +201,150 @@
       block.append(comparison(m,insertDraft));
     }
   }
-  window.zivoraDesktop = {sync};
+  const prefix='zivora.ocean.v2.';
+  let preview, creation, socket, sent, requested=new URLSearchParams(location.search).get('appearance');
+  function styleFor(botId,id,fallback) {
+    if(preview?.botId===botId) return preview.look;
+    function read(key) {
+      try {return JSON.parse(localStorage.getItem(key))} catch {return null}
+    }
+    const saved=read(prefix+botId);
+    if(saved) return saved;
+    const old=read('zivora.style.'+id)||{};
+    const look={...ZivoraSpec.defaultLook(old.pet||fallback),speed:old.speed||1,energy:old.energy||1,expression:old.expression||'plain',follow:true};
+    if(old.color) {
+      look.body_color=old.color;
+      look.eye_color=autoEye(old.color);
+    }
+    return look;
+  }
+  const autoEye=color=>OpenBot.toHex(OpenBot.autoEyeColor(OpenBot.parseHex(color)));
+  function save(botId,look) {localStorage.setItem(prefix+botId,JSON.stringify(look))}
+  const refresh=()=>document.dispatchEvent(new Event('zivora-pet'));
+  window.addEventListener('storage',e=>{if(e.key?.startsWith(prefix)) refresh()});
+
+  function sendLook() {
+    if(!lastPet.style||socket?.readyState!==1) return;
+    if(document.hidden){if(sent){socket.send('{"release":true}');sent=null}return}
+    const trial=document.querySelector('.z-ocean-picker')?.trial;
+    const msg=JSON.stringify({chat:window.zivoraAgentId,look:creation||preview?.look||lastPet.style,
+      preview:!!(creation||preview),trial,face:lastPet.live?lastPet.face:null});
+    if(msg!==sent) {socket.send(msg);sent=msg}
+  }
+  function connect() {
+    if(document.hidden||socket||!['127.0.0.1','localhost'].includes(location.hostname)) return;
+    socket=new WebSocket('ws://127.0.0.1:19863');
+    socket.onopen=()=>{sent=null;sendLook()};
+    socket.onclose=()=>{socket=null;setTimeout(connect,8000)};
+  }
+  document.addEventListener('visibilitychange',()=>{connect();sendLook()});
+  window.addEventListener('focus',()=>{connect();sent=null;sendLook()});
+  connect();
+
+  function button(label,fn) {
+    const b=el('button',label); b.type='button';b.onclick=fn;return b;
+  }
+  function picker(initial,change) {
+    const root=el('section','','z-ocean-picker'), look=root.look={...initial};
+    const top=el('div','','z-preview'),stage=el('canvas'),info=el('div'),title=el('strong');
+    const grid=el('div','','z-school'),controls=el('div','','z-controls');
+    let pose='idle', gaze=null;
+    const colors=new Map();
+    function draw() {
+      const a=ZivoraSpec.all.find(x=>x.id===look.avatar_id);
+      ZivoraMotion.bind(stage,pose,gaze,a,look.body_color,false,look);
+    }
+    function update() {
+      if(look.auto_eyes) look.eye_color=autoEye(look.body_color);
+      title.textContent=ZivoraSpec.all.find(a=>a.id===look.avatar_id).name;
+      for(const b of grid.children) {
+        b.setAttribute('aria-pressed',b.value===look.avatar_id);
+        b.show(!b.matches(':hover'));
+      }
+      for(const [key,row] of colors) {
+        for(const b of row.querySelectorAll('button')) b.setAttribute('aria-pressed',b.value===look[key].toLowerCase());
+        for(const input of row.querySelectorAll('input')) input.value=look[key];
+      }
+      auto.checked=look.auto_eyes;
+      draw();change?.(look);
+    }
+    function select(label,items,value,fn) {
+      const s=el('select');s.setAttribute('aria-label',label);
+      for(const [k,v] of Object.entries(items)) s.add(new Option(v,k));
+      s.value=value;s.onchange=()=>{fn(s.value);draw()};return s;
+    }
+    function check(label,key) {
+      const l=el('label',label),c=el('input');c.type='checkbox';c.checked=look[key];
+      c.onchange=()=>{look[key]=c.checked;update()};l.prepend(c);controls.append(l);return c;
+    }
+    const auto=check('自动眼色','auto_eyes');
+    check('视线跟随','follow');
+    controls.append(button('恢复默认配色',()=>{Object.assign(look,ZivoraSpec.defaultLook(look.avatar_id));update()}));
+    const states=el('div','','z-poses');
+    for(const [k,v] of Object.entries(ZivoraSpec.labels)) {
+      const b=button(v,()=>{pose=k;root.trial=k;sendLook();for(const item of states.children)item.setAttribute('aria-pressed',item===b);draw()});
+      b.setAttribute('aria-pressed',k===pose);states.append(b);
+    }
+    const note=el('div','动作试演 · 不会启动任务','z-audition');
+    const settings=el('div','','z-settings');
+    settings.append(title,select('神态',{plain:'自然',smile:'微笑',wink:'眨眼'},look.expression,v=>{look.expression=v;update()}),
+      select('节奏',{'0.7':'沉静',1:'自在','1.25':'活泼'},look.speed,v=>{look.speed=look.energy=Number(v);update()}));
+    info.append(settings,note,states);top.append(stage,info);root.append(top,grid);
+    stage.onpointermove=e=>{
+      const r=stage.getBoundingClientRect();
+      gaze={x:Math.tanh((e.clientX-r.left-r.width/2)/80),y:Math.tanh((e.clientY-r.top-r.height/2)/80)};draw();
+    };
+    stage.onpointerleave=()=>{gaze=null;draw()};
+    const looks=new Map();
+    for(const a of ZivoraSpec.all) {
+      const b=button('',()=>{
+        looks.set(look.avatar_id,{...look});
+        const saved=looks.get(a.id);
+        const colors=saved||ZivoraSpec.defaultLook(a.id);
+        for(const key of ['avatar_id','body_color','eye_color','auto_eyes']) look[key]=colors[key];
+        update();
+      });
+      b.value=a.id;b.title=a.name;b.setAttribute('aria-label',a.name);
+      const c=el('canvas');b.append(c);grid.append(b);
+      const show=b.show=quiet=>ZivoraMotion.bind(c,'idle',null,a,ZivoraSpec.palette[a.id],quiet,a.id===look.avatar_id?look:looks.get(a.id));
+      b.onpointerenter=()=>show(false);b.onpointerleave=()=>show(true);show(true);
+    }
+    for(const [key,label] of [['body_color','身体'],['eye_color','眼睛']]) {
+      const row=el('div','','z-colors');row.append(el('span',label));colors.set(key,row);
+      function apply(value) {look[key]=value;if(key==='eye_color')look.auto_eyes=false;update()}
+      for(const {value,name} of [{value:'#131522',name:'墨黑'},...OpenBot.PALETTE]) {
+        const b=button('',()=>apply(value));b.value=value;b.title=name;b.setAttribute('aria-label',label+' '+name);
+        b.style.backgroundColor=value;row.append(b);
+      }
+      const native=el('input'),hex=el('input');
+      native.type='color';native.setAttribute('aria-label','自定义'+label+'颜色');native.oninput=()=>apply(native.value);
+      hex.type='text';hex.maxLength=7;hex.setAttribute('aria-label',label+' HEX');
+      hex.oninput=()=>{if(/^#?[a-f0-9]{6}$/i.test(hex.value))apply('#'+hex.value.replace('#',''))};
+      hex.onblur=()=>hex.value=look[key];
+      hex.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();hex.blur()}};
+      row.append(native,hex);root.append(row);
+    }
+    root.append(controls);update();return root;
+  }
+  function edit({botId,style}=lastPet) {
+    if(!botId||document.querySelector('.z-character')) return;
+    const dialog=el('dialog','','z-character'),footer=el('footer');
+    dialog.setAttribute('aria-label','伙伴外观');
+    const body=picker(style,look=>{preview={botId,look};refresh()});
+    footer.append(button('取消',()=>dialog.close()),button('保存',()=>{save(botId,body.look);dialog.close()}));
+    dialog.append(el('h2','伙伴外观'),body,footer);
+    dialog.onclose=()=>{preview=null;dialog.remove();refresh()};
+    document.body.append(dialog);dialog.showModal();
+  }
+  document.addEventListener('click',e=>{
+    if(e.target.closest('.sand-info-pane .sand-avatar-trigger__button')) {
+      e.preventDefault();e.stopPropagation();edit();
+    }
+  },true);
+  document.addEventListener('contextmenu',e=>{
+    if(e.target.closest('.sand-chat-header__identity,.sand-chat-header__avatar')){
+      e.preventDefault();e.stopPropagation();edit();
+    }
+  },true);
+  window.zivoraDesktop={sync,edit,styleFor,save,creationLook:()=>document.querySelector('.sand-create-bot-dialog .z-ocean-picker')?.look};
 })();

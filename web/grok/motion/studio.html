@@ -2,7 +2,7 @@
 <link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 body{margin:2vh auto;padding:20px;max-width:660px;background:radial-gradient(ellipse at 50% 30%,#253036,#121416 65%) fixed;color:#eee;font:15px system-ui}canvas{width:min(38vh,76vw);display:block;margin:auto;aspect-ratio:1}
 header,nav,label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:16px 0}button,select{color:inherit;background:#282a2c;border:none;padding:9px 17px;border-radius:24px;font:inherit;cursor:pointer}button[aria-pressed=true]{background:#e8faf5;color:#152421}
-input{flex:1;accent-color:#85d4c4}output{font-variant-numeric:tabular-nums;width:52px}nav{display:grid;grid-template-columns:repeat(6,1fr)}
+input{flex:1;accent-color:#85d4c4}output{font-variant-numeric:tabular-nums;width:52px}nav{display:grid;grid-template-columns:repeat(8,1fr)}
 button,select{transition:background .18s,color .18s}
 button:hover:not([aria-pressed=true]),select:hover{background:#393d40}
 button:active{scale:.97}
@@ -10,6 +10,7 @@ label{color:#abb6bb;font-size:13px;gap:16px}
 output{color:#edf3f3;text-align:right}
 header{letter-spacing:.02em}strong{margin-right:auto}
 @media(max-width:600px){nav{grid-template-columns:repeat(3,1fr)}button,select{padding:9px 12px}}
+details{margin-top:24px;font-size:14px}summary{cursor:pointer}textarea{display:block;width:100%;box-sizing:border-box;margin:12px 0;background:#202020;color:inherit;padding:12px;border:1px solid #555;border-radius:12px}details p{color:#bbb}
 </style>
 <header><strong>Zivora</strong><select aria-label="角色"></select><button id="play">暂停</button></header>
 <canvas width="512" height="512"></canvas><nav aria-label="动作"></nav>
@@ -17,4 +18,9 @@ header{letter-spacing:.02em}strong{margin-right:auto}
 <label>速度<input type="range" min=".1" max="2" step=".1" value="1" id="speed"><output></output></label>
 <label>转向<input type="range" min="-3.14" max="3.14" step=".01" value="0" id="yaw"><output></output></label>
 <label>纵深<input type="range" min="0" max="14" step="1" value="10" id="depth"><output></output></label>
+<details><summary>设计新角色 · Open Bot Avatar</summary>
+<p>输入角色描述，复制生成提示词到你选择的模型。将返回的 JSON 粘贴到下方可在本页试演。</p>
+<textarea id="definition" rows="4" aria-label="角色描述或 JSON"></textarea>
+<button id="brief">复制生成提示词</button> <button id="trial">校验并试演 JSON</button>
+<p id="feedback" role="status"></p></details>
 <script src="open-bot.js"></script><script src="spec.js"></script><script src="player.js"></script><script src="studio.js"></script></html>

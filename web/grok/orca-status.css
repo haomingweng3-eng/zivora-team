@@ -115,42 +115,12 @@
 }
 #orca-current-routines::first-line {font-size:12px;color:light-dark(#2666a3,#8bc1ff)}
 #orca-current-routines:hover {background:#8882}
-[data-sea-state] {position:relative;isolation:isolate}
-[data-sea-state] > * {visibility:hidden}
-[data-sea-state]::before,
-[data-sea-state]::after {
-  content:"";position:absolute;inset:0;pointer-events:none;
-  background:var(--sea-color);mask:var(--sea-body) center/contain no-repeat;
-  transition:transform .28s ease,opacity .28s ease;
-}
-[data-sea-state]::after {
-  background:#091d29;mask-image:var(--sea-eyes);transform-origin:50% var(--sea-face);
-}
-[data-sea-state=sleep]::after{transform:scaleY(.23)}
-[data-sea-state=sleep]::before{opacity:.62}
-@media (prefers-reduced-motion:no-preference){
-  button:hover [data-sea-state]::after {transform:translate(3%,-2%)}
-  .sand-chat-header__identity [data-sea-state=idle]::after,
-  [data-sea-state=active]::after {animation:sea-blink 6.3s ease-in-out infinite}
-  [data-sea-state=working] {animation:sea-swim 1.9s ease-in-out infinite}
-  [data-sea-state=working]::after {animation:sea-look 1.9s ease-in-out infinite}
-  [data-sea-state=waiting]::after {transform:translateY(-5%)}
-}
-@keyframes sea-blink {0%,89%,95%,100%{transform:scaleY(1)}92%{transform:scaleY(.12)}}
-@keyframes sea-swim {0%,100%{transform:translateY(3%) rotate(-4deg)}50%{transform:translateY(-7%) rotate(5deg)}}
-@keyframes sea-look {0%,100%{transform:translateX(-3%)}50%{transform:translateX(4%)}}
-.sand-chat-header__avatar [data-sea-state] {overflow:visible!important;background:transparent!important;border-radius:0!important}
 .zivora-welcome {
   position:absolute;top:44%;left:50%;transform:translate(-50%,-50%);
   display:grid;justify-items:center;gap:10px;pointer-events:none;
   font-size:22px;font-weight:500;color:light-dark(#283737,#dedfdf);white-space:nowrap;
 }
 .zivora-welcome i {display:block;width:80px;height:80px}
-@media(prefers-reduced-motion:no-preference){
- .zivora-welcome i {animation:tide-float 5s ease-in-out infinite}
- .zivora-welcome i::after {animation:sea-blink 6s ease-in-out infinite}
- @keyframes tide-float{50%{transform:translateY(-5px) rotate(-5deg)}}
-}
 .zivora-screen-hint[hidden],.zivora-address[hidden]{display:none!important}
 .zivora-address:not([hidden]){
  position:absolute;top:calc(50% + 24px);left:50%;transform:translateX(-50%);

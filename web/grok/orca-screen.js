@@ -68,7 +68,7 @@
         }
         if (packet.type === 'phase') {
           if (view.placeholder && !view.connected) {
-            view.placeholder.textContent = packet.phase === 'opening_browser'
+            view.placeholder.lastElementChild.textContent = packet.phase === 'opening_browser'
               ? '正在唤醒工作电脑浏览器…'
               : packet.phase === 'waiting_for_frame'
                 ? '正在加载工作电脑画面…'
@@ -82,7 +82,7 @@
           if (packet.type === 'error' && mode === 'control') {
             const note = /private networks|could not be resolved/.test(packet.message)
               ? '无法解析此网址，或网络访问受限' : '操作未成功，请重试';
-            if (view.blank) view.placeholder.textContent = note;
+            if (view.blank) view.placeholder.lastElementChild.textContent = note;
             else {
               view.feedback.textContent = note;
               view.address.hidden = false;
@@ -91,7 +91,7 @@
           }
           view.address.hidden = view.switcher.hidden = true;
           if (view.placeholder) {
-            view.placeholder.textContent = packet.reason || packet.message || '工作电脑待命中 · 打开网页后将在此实时显示';
+            view.placeholder.lastElementChild.textContent = packet.reason || packet.message || '工作电脑待命中 · 打开网页后将在此实时显示';
             view.placeholder.hidden = false;
           }
           view.canvas.style.opacity = '0';
@@ -99,15 +99,15 @@
         }
         if (packet.type === 'frame') {
           view.meta = packet;
-          view.node.dataset.orcaFrameTitle = packet.title ?? '';
+          if(view.node.dataset.orcaFrameTitle!==(packet.title??''))view.node.dataset.orcaFrameTitle = packet.title ?? '';
           const blank = (!packet.title && (!packet.url || packet.url === 'about:blank'));
           view.blank = blank;
           view.feedback.textContent = '';
           view.switcher.hidden = mode !== 'control' || blank || !view.connected;
           view.address.hidden = !blank || mode !== 'control' || !view.connected;
           if (view.placeholder) {
-            if (blank && mode === 'control') view.placeholder.textContent = '在工作电脑中打开网页';
-            else if (blank) view.placeholder.textContent = '工作电脑待命中 · 打开网页后将在此实时显示';
+            if (blank && mode === 'control') view.placeholder.lastElementChild.textContent = '在工作电脑中打开网页';
+            else if (blank) view.placeholder.lastElementChild.textContent = '工作电脑待命中 · 打开网页后将在此实时显示';
             view.placeholder.hidden = !blank;
           }
           view.canvas.style.opacity = blank ? '0' : '1';
@@ -185,7 +185,18 @@
     canvas.setAttribute('aria-hidden', 'true');
     const placeholder = document.createElement('div');
     placeholder.style.cssText = 'position:absolute;inset:0;display:grid;place-items:center;padding:16px;text-align:center;color:#9a9aa4;font-size:13px;background:#141416;pointer-events:none';
-    placeholder.textContent = '工作电脑待命中 · 打开网页后将在此实时显示';
+    const companion = document.createElement('canvas');
+    const status = document.createElement('span');
+    status.setAttribute('role','status');
+    status.textContent = '工作电脑待命中 · 打开网页后将在此实时显示';
+    placeholder.append(companion,status);
+    const {asset,style} = window.orcaRenderer.seaSpecies(agentId);
+    new IntersectionObserver(([entry],observer)=>{
+      if (entry.isIntersecting) {
+        ZivoraMotion.bind(companion,'waiting',null,asset,ZivoraSpec.palette[asset.id],false,style);
+        observer.disconnect();
+      }
+    }).observe(companion);
     placeholder.className = 'zivora-screen-hint';
     const address = document.createElement('form');
     address.className = 'zivora-address';
@@ -216,11 +227,11 @@
       const value = field.value.trim();
       const url = URL.parse(value.includes('://') ? value : 'https://' + value);
       if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
-        (view.blank ? placeholder : feedback).textContent = '请输入有效的网页地址';
+        (view.blank ? placeholder.lastElementChild : feedback).textContent = '请输入有效的网页地址';
         return;
       }
       if (input(view, 'navigate', {url:url.href})) {
-        placeholder.textContent = '正在打开 ' + url.hostname + '…';
+        placeholder.lastElementChild.textContent = '正在打开 ' + url.hostname + '…';
         if (!view.blank) address.hidden = true;
         field.blur();
       }
