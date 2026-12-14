@@ -227,7 +227,8 @@ class Converter:
             for part in message.content:
                 if isinstance(part, MediaPart) and part.kind == "image":
                     match = UPLOAD_PATH.search(part.path or "")
-                    images.append({"id": match.group(1) if match else None, "mime": part.mime})
+                    if match:
+                        images.append({"id": match.group(1), "mime": part.mime})
                 elif isinstance(part, TextPart) and part.text.startswith(FILES_PREFIX):
                     try:
                         files = json.loads(part.text[len(FILES_PREFIX) :])
