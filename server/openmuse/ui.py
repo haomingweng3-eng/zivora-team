@@ -144,6 +144,8 @@ _STATIC_LABELS: dict[str, str] = {
     "fetch_mcp_app_ui": "正在加载 MCP 交互界面",
     "manage_todos": "正在更新待办清单",
     "manage_routine": "正在配置定时例行任务",
+    "query_data": "正在核算数据",
+    "export_query_csv": "正在计算并导出表格",
     "watch_page": "正在设置网页变化监控",
     "compare_options": "正在整理多维对比方案",
     "explore_collection": "正在筛选比对候选列表",

@@ -48,6 +48,7 @@ from openmuse.config import Settings
 from openmuse.watch_tools import watch_page, check_watch, describe_change
 from openmuse.db import User
 from openmuse.document_tools import read_document, save_csv, save_document, edit_saved_page, inspect_csv, publish_data_app
+from openmuse.data_query import export_query_csv, query_data
 from openmuse.office_tools import (
     create_budget_planner,
     create_docx,
@@ -992,7 +993,7 @@ def rule_decision(rules: list[dict[str, Any]], call: Any) -> tuple[str | None, d
 
 ROUTINE_TOOLS = frozenset({
     "list_persistent_pages", "find_saved_artifacts", "load_workflow_skill", "fetch_webpage", "web_search",
-    "list_calendar_events", "read_document", "list_memories", "list_test_emails", "read_test_email",
+    "list_calendar_events", "read_document", "query_data", "list_memories", "list_test_emails", "read_test_email",
 })
 WATCH_REQUEST = re.compile(r"巡检|监控|检查|留意|关注|看一下|\b(?:watch|monitor|check)\b", re.I)
 
@@ -1552,7 +1553,8 @@ async def create_webhook_routine(
 def build_agent(settings: Settings, model: Any) -> Agent:
     files = Toolset(
         "files",
-        tools=[ViewImage(), share_file, read_document, save_document, save_csv, edit_saved_page, inspect_csv, publish_data_app, load_saved_artifact],
+        tools=[ViewImage(), share_file, read_document, query_data, export_query_csv, save_document, save_csv,
+               edit_saved_page, inspect_csv, publish_data_app, load_saved_artifact],
         description="View images, share files",
         requires=["workspace"],
     )

@@ -28,6 +28,7 @@ TOOL_CONNECTORS = {
     "search_flights": "trip", "search_hotels": "trip",
     "watch_page": "watch", "browser_takeover": "browser",
     "weather_report": "weather", "show_weather": "weather",
+    "query_data": "documents", "export_query_csv": "documents",
 }
 
 
