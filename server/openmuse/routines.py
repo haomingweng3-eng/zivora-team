@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS routine_runs (
     chat_id TEXT NOT NULL,
     status TEXT NOT NULL,
     result TEXT NOT NULL DEFAULT '',
-    started_at REAL NOT NULL
+    started_at REAL NOT NULL,
+    submission_key TEXT
 )
 """
 
@@ -45,10 +46,11 @@ def _connect(db_path: str) -> sqlite3.Connection:
     con = sqlite3.connect(db_path)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
-    try:
+    if not any(c[1] == "trigger_json" for c in con.execute("PRAGMA table_info(routines)")):
         con.execute("ALTER TABLE routines ADD COLUMN trigger_json TEXT NOT NULL DEFAULT ''")
-    except sqlite3.OperationalError:
-        pass
+    if not any(c[1] == "submission_key" for c in con.execute("PRAGMA table_info(routine_runs)")):
+        con.execute("ALTER TABLE routine_runs ADD COLUMN submission_key TEXT")
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS routine_submission ON routine_runs(submission_key)")
     con.commit()
     return con
 
@@ -192,20 +194,29 @@ def delete(con: sqlite3.Connection, routine_id: str) -> bool:
 
 def due(con: sqlite3.Connection, now: float | None = None) -> list[dict]:
     now = now or time.time()
-    rows = con.execute("SELECT * FROM routines WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?", (now,)).fetchall()
+    rows = con.execute(
+        "SELECT * FROM routines WHERE enabled = 1 AND next_run_at <= ? AND NOT EXISTS ("
+        "SELECT 1 FROM routine_runs WHERE routine_id = routines.id AND status = 'queued' AND submission_key IS NOT NULL)",
+        (now,),
+    ).fetchall()
     return [dict(row) for row in rows]
 
 
-def mark_run(con: sqlite3.Connection, routine_id: str, status: str, result: str = "") -> None:
+def mark_run(con: sqlite3.Connection, routine_id: str, status: str, result: str = "", *,
+             submission_key: str | None = None) -> None:
     """记录一次运行（原版保留最近 20 条历史）。"""
     row = get(con, routine_id)
     if not row:
         return
     now = time.time()
-    con.execute(
-        "INSERT INTO routine_runs (routine_id, chat_id, status, result, started_at) VALUES (?, ?, ?, ?, ?)",
-        (routine_id, row["chat_id"], status, (result or "")[:2000], now),
+    added = con.execute(
+        "INSERT INTO routine_runs (routine_id, chat_id, status, result, started_at, submission_key) "
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(submission_key) DO NOTHING",
+        (routine_id, row["chat_id"], status, (result or "")[:2000], now, submission_key),
     )
+    if not added.rowcount:
+        con.commit()
+        return
     con.execute(
         "DELETE FROM routine_runs WHERE routine_id = ? AND id NOT IN "
         "(SELECT id FROM routine_runs WHERE routine_id = ? ORDER BY id DESC LIMIT 20)",
@@ -213,6 +224,30 @@ def mark_run(con: sqlite3.Connection, routine_id: str, status: str, result: str 
     )
     con.execute("UPDATE routines SET last_run_at = ?, last_status = ?, next_run_at = ? WHERE id = ?",
                 (now, status, next_run(row["schedule"]), routine_id))
+    _pause_on_failures(con, routine_id, status)
+    con.commit()
+
+
+def finish_run(con: sqlite3.Connection, key: str, status: str, result: str) -> dict | None:
+    """Settle exactly one occurrence. Editing its cadence while running must survive completion."""
+    with con:
+        updated = con.execute(
+            "UPDATE routine_runs SET status = ?, result = ? WHERE submission_key = ? AND status = 'queued' "
+            "RETURNING routine_id, id", (status, result[:2000], key),
+        ).fetchone()
+        if not updated:
+            return None
+        routine_id, run_id = updated
+        cur = con.execute(
+            "UPDATE routines SET last_status = ? WHERE id = ? AND ? = "
+            "(SELECT max(id) FROM routine_runs WHERE routine_id = ?)", (status, routine_id, run_id, routine_id),
+        )
+        if cur.rowcount and _pause_on_failures(con, routine_id, status):
+            return get(con, routine_id)
+    return None
+
+
+def _pause_on_failures(con: sqlite3.Connection, routine_id: str, status: str) -> bool:
     # 对齐原版：同一个失败（例如连接器授权失效）连续出现时，先自动暂停这条例行，
     # 等用户重新连好再恢复，避免它空跑一整天还刷一堆失败记录。
     if _failed(status):
@@ -221,9 +256,10 @@ def mark_run(con: sqlite3.Connection, routine_id: str, status: str, result: str 
             (routine_id,),
         ).fetchall()
         if len(recent) == 3 and all(_failed(item[0]) for item in recent):
-            con.execute("UPDATE routines SET enabled = 0, last_status = ? WHERE id = ?",
-                        (status + " · 连续 3 次失败，已自动暂停；问题修好后可以恢复它", routine_id))
-    con.commit()
+            cur = con.execute("UPDATE routines SET enabled = 0, last_status = ? WHERE id = ? AND enabled = 1",
+                              (status + " · 连续 3 次失败，已自动暂停；问题修好后可以恢复它", routine_id))
+            return bool(cur.rowcount)
+    return False
 
 
 def _failed(status: str) -> bool:

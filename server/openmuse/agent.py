@@ -984,6 +984,7 @@ def rule_decision(rules: list[dict[str, Any]], call: Any) -> tuple[str | None, d
 
 
 ROUTINE_TOOLS = frozenset({
+    "list_persistent_pages", "find_saved_artifacts", "load_workflow_skill", "fetch_webpage", "web_search",
     "list_calendar_events", "read_document", "list_memories", "list_test_emails", "read_test_email",
 })
 WATCH_REQUEST = re.compile(r"巡检|监控|检查|留意|关注|看一下|\b(?:watch|monitor|check)\b", re.I)
@@ -1039,7 +1040,7 @@ class Safety(Hooks):
             if remaining <= 0:
                 return Reply("[quiet]")
             data = getattr(message, "data", None) or {}
-            if data.get("external_event"):
+            if data.get("external_event") or data.get("watch_evidence"):
                 return None
             prompt = data.get("prompt", "")
             if prompt.startswith(WATCH_PREFIX):

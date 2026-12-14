@@ -189,6 +189,7 @@ class Relay:
                 "turn_id": event.turn_id,
                 "source": event.source,
                 "schedule_id": event.metadata.get("schedule_id"),
+                "routine_key": event.metadata.get("routine_key"),
                 "routine_prompt": event.metadata.get("routine_prompt", ""),
                 "external_event": event.metadata.get("external_event"),
                 "started_at": event.ts,
@@ -276,6 +277,10 @@ class Relay:
                             task=(current or {}).get("routine_prompt", ""),
                             external_event=(current or {}).get("external_event")):
                 self.wake_delegations()
+            if result.final and (key := (current or {}).get("routine_key")):
+                from openmuse import routine_result, routines
+                with contextlib.closing(routines._connect(str(self.state.settings.database))) as con:
+                    routine_result.settle(con, self.state, key, result)
             if result.status == "completed" and source == "event":
                 self._tasks[:] = [task for task in self._tasks if not task.done()]
                 self._tasks.append(asyncio.create_task(self._report(chat_id, source, result)))
