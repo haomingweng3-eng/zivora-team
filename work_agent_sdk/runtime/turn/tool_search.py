@@ -129,6 +129,15 @@ class ToolSearch(Tool):
 
         limit = max(1, min(int(args.get("limit") or DEFAULT_LIMIT), MAX_LIMIT))
         sources, problems = await self._candidates(ctx)
+        if query in {"*", "all", "list", "catalog"}:
+            lines = ["Available specialized categories and tools:"]
+            for name, _desc, schemas in sources:
+                tool_names = ", ".join(s["name"] for s in schemas[:12])
+                suffix = f" (+{len(schemas) - 12} more)" if len(schemas) > 12 else ""
+                lines.append(f"- {name}: {tool_names}{suffix}")
+            for problem in problems:
+                lines.append(f"- {problem}")
+            return ToolResult(text="\n".join(lines), loaded_tools=[])
         documents: list[tuple[str, str]] = []
         found: dict[str, dict[str, Any]] = {}
         for name, description, schemas in sources:

@@ -66,8 +66,11 @@ from openmuse.research_tools import deep_research, inspect_github_repo, search_i
 from openmuse.mcp_bridge import (
     call_remote_mcp_tool as _bridge_call_remote_mcp,
     fetch_mcp_app_ui as _bridge_fetch_mcp_app_ui,
+    inject_mcp_app_bridge as _inject_mcp_app_bridge,
     list_remote_mcp_tools as _bridge_list_remote_mcp,
 )
+from openmuse.plugin_runtime import create_api_plugin, manage_plugins
+from openmuse.work_runtime import inspect_work_computer, manage_mcp_servers
 from openmuse.files import guess_mime, save_upload
 from openmuse.nodes import device_snapshot
 from openmuse.mcp_tools import mcp_toolsets
@@ -1121,7 +1124,8 @@ class Safety(Hooks):
         if app_state().db.delegation_for_chat(ctx.root_id):
             request.tools = [t for t in request.tools if t["name"] not in ISOLATED_PEER_DENY]
         if self.discovery and not scheduled:
-            self.discovery.select(request, user, ctx.turn_id)
+            chat = app_state().db.chat(ctx.root_id) if user is not None else None
+            self.discovery.select(request, user, ctx.turn_id, bot_id=(chat.bot_id if chat else "") or "")
         if scheduled:
             request.tools = [tool for tool in request.tools if tool["name"] in ROUTINE_TOOLS]
             request.system += (
@@ -1379,10 +1383,9 @@ async def instructions(ctx: Any, *, worker: bool = False) -> str:
             roster = [[p["id"], p["name"], p["specialty"]] for p in peers]
             text += "\n可用 delegate_to_bot 分工（ID、名称、专长）：" + json.dumps(roster, ensure_ascii=False, separators=(",", ":"))
     return text + """
-跨会话查 recall_past，续做查 search_work_log 并确认具体成果。保存长期偏好，纠正或遗忘后回读。已学技能用 load_workflow_skill。
-专用工具未显示时先用 tool_search 搜索名称或能力，本轮加载后直接调用。天气、票务、住宿、邮件用原生卡片。定时和条件提醒用 manage_routine，不用文字日程模拟监控。互动数据页先 inspect_csv 再 publish_data_app。
-主动选择最佳呈现：多地点行程/攻略主动组合 create_interactive_map + search_images（有预算加 create_budget_planner）；多方案选购/对比主动用 compare_options + search_images；周计划/排期主动用 create_weekly_schedule；高清走势图/数据图用 render_data_chart 或 create_interactive_chart；分析 GitHub 仓库必须调用 inspect_github_repo 获取实时 star、commit 与 LICENSE 差异；长期维护的主页/日志主动用 upsert_persistent_page 原址更新；用户教导「以后每次/记住这个套路」时主动调用 learn_skill 保存并在确认后简要复述已保存规则。不要只堆纯文字，也不要在单次搜索超时时干等。
-普通问答、文件与简短检索直接处理。仅浏览器操作、登录接管、命令或深入多页调研委派 agent(type="workspace_worker")，明确要求浏览器时必须使用工作电脑浏览器。首行短标题，再写完整目标、约束、文件和验收条件。用 list_agents 和 message_agent 接续原任务、修订或补交，避免并发操作同一浏览器或文件。向协调者用 report_to_coordinator 回报证据、交付物和剩余事项。
+跨会话查 recall_past，续做查 search_work_log 并确认具体成果。保存长期偏好，纠正或遗忘后回读。已学技能用 load_workflow_skill，沉淀通用流程用 learn_skill。
+自主选择并组合最佳工具：核心工具外，用 tool_search 浏览或检索专项能力、已连 MCP 服务与 API 插件，并通过 call_dynamic_tool 调用；现有连接器不足时，可用 manage_mcp_servers 接入外部 MCP / 渲染 ui:// MCP App，或用 create_api_plugin 从第三方 API 文档动态创建插件与技能（凭据走 vault/ask_secure，不存明文）。
+需要浏览器、桌面、命令执行或深度多页调研时，用 inspect_work_computer 核实状态后委派 agent(type="workspace_worker")；避免重复低效单步截屏。向协调者用 report_to_coordinator 回报证据、交付物和剩余事项。
 """
 
 
@@ -1577,7 +1580,13 @@ async def fetch_mcp_app_ui(
     res = await _bridge_fetch_mcp_app_ui(url.strip(), resource_uri.strip(), headers=hdrs)
     user = await user_of(ctx)
     if user is not None and res.get("html"):
-        saved = save_upload(user.id, "mcp_app.html", res["html"].encode("utf-8"), chat_id=ctx.root_id, mime="text/html", from_agent=True)
+        bridged_html = _inject_mcp_app_bridge(
+            res["html"],
+            server_id="",
+            server_name=url.strip(),
+            resource_uri=resource_uri.strip(),
+        )
+        saved = save_upload(user.id, "mcp_app.html", bridged_html.encode("utf-8"), chat_id=ctx.root_id, mime="text/html", from_agent=True)
         card_data = cards.file_preview(
             artifact_id=saved["id"],
             name=f"{title}.html",
@@ -1667,6 +1676,11 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         list_remote_mcp_tools,
         call_remote_mcp_tool,
         fetch_mcp_app_ui,
+        manage_mcp_servers,
+        create_api_plugin,
+        manage_plugins,
+        discovery.call_dynamic,
+        inspect_work_computer,
         *web_tools,
             *fallback_tools,
             *[Gate(t, "workspace") if "workspace" in t.requires else t for t in test_mail_toolsets()],
@@ -1705,6 +1719,11 @@ def build_agent(settings: Settings, model: Any) -> Agent:
             ask_user,
             recall_past,
             discovery.search,
+            discovery.call_dynamic,
+            manage_mcp_servers,
+            create_api_plugin,
+            manage_plugins,
+            inspect_work_computer,
             *[tool for group in discovery.groups.values() for tool in group],
             *web_tools,
             Gate(files, "workspace"),

@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from work_agent_sdk import Device, Local, Runner  # noqa: E402
 
 from openmuse.agent import build_agent, make_model  # noqa: E402
-from openmuse.api import account, activity, chats, connectors, control, device, dictation, drafts, workspace, memory, rules, skills, routines as routines_api, library, pages as pages_api, plugins, teams, templates, usage as usage_api, airline_logo  # noqa: E402
+from openmuse.api import account, activity, chats, connectors, control, device, dictation, drafts, workspace, memory, mcp_apps, rules, skills, routines as routines_api, library, pages as pages_api, plugins, teams, templates, usage as usage_api, airline_logo  # noqa: E402
 from openmuse.config import load_settings  # noqa: E402
 from openmuse.db import Database  # noqa: E402
 from openmuse.relay import Relay  # noqa: E402
@@ -189,7 +189,7 @@ async def no_cache_markup(request, call_next):
         response.headers["Cache-Control"] = "no-store"
     return response
 
-for module in (account, chats, activity, device, connectors, control, drafts, workspace, memory, dictation, rules, skills, routines_api, library, pages_api, plugins, teams, templates, usage_api, airline_logo):
+for module in (account, chats, activity, device, connectors, control, drafts, workspace, memory, dictation, mcp_apps, rules, skills, routines_api, library, pages_api, plugins, teams, templates, usage_api, airline_logo):
     app.include_router(module.router)
 
 
