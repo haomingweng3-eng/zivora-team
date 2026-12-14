@@ -1134,6 +1134,7 @@
       viewBoundary: chat?.proactive_unread ? (chat.unread_since || chat.updated_at) * 1000 - 1 : null };
     selectedAgentId = agentId;
     watched = current;
+    document.dispatchEvent(new Event('orca-bot-selected'));
     syncSidebarSleeping();
     refreshRoutineSummary(current);
     current.initial = (async () => {
@@ -1422,6 +1423,7 @@
         watched?.source?.close();
         selectedAgentId = agentId;
         watched = null;
+        document.dispatchEvent(new Event('orca-bot-selected'));
         syncSidebarSleeping();
         return { entries: [], nextBeforeSeq: null };
       }
@@ -2511,6 +2513,7 @@
       }));
     },
     activeChat: () => watched ? agents.get(watched.agentId)?.chat : null,
+    botId: agentId => agents.get(agentId ?? selectedAgentId)?.bot?.id ?? '',
     subscribe(listener) { push.add(listener); return () => push.delete(listener); },
     getTheme: () => localStorage.getItem(themeKey) ?? 'dark',
     setTheme: preference => localStorage.setItem(themeKey, preference),

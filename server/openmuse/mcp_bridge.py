@@ -76,7 +76,7 @@ def visible_tools(server: dict[str, Any], audience: str = "model") -> list[dict[
         return []
     disabled = set(server.get("disabled_tools") or [])
     return [t for t in server.get("cached_tools", []) if t["name"] not in disabled
-            and audience in t.get("visibility", ["model", "app"])]
+            and audience in (t.get("visibility") if isinstance(t.get("visibility"), list) else ["model", "app"])]
 
 
 async def _inspect(session: Any, disabled: set[str]) -> list[dict[str, Any]]:
@@ -104,12 +104,12 @@ async def list_server_tools(server: dict[str, Any], user_id: int, timeout: float
 
     async def run() -> list[dict[str, Any]]:
         async with _open_session(**_connection_args(server, user_id)) as session:
-            return await _inspect(session, disabled)
+            return await _inspect(session, set())
 
     items = await asyncio.wait_for(run(), timeout=timeout)
     if server.get("id"):
         mcp_registry.update_cached_tools(user_id, server["id"], items, expected=server["updated_at"])
-    return items
+    return [t for t in items if t["name"] not in disabled]
 
 
 async def call_server_tool(
@@ -129,7 +129,9 @@ async def call_server_tool(
         raise PermissionError(f"Tool {tool_name!r} is unavailable to {audience}.")
     if server.get("id"):
         from openmuse import policy
-        read_only = not needs_confirmation(tool)
+        read_only = not needs_confirmation(tool, server)
+        if ctx and getattr(getattr(ctx, "turn", None), "source", "") == "schedule" and not read_only:
+            raise PermissionError("例行任务不能使用需确认的工具。")
         if ctx is None and not read_only and not (audience == "app" and confirmed):
             raise PermissionError("需要先在对话里确认此操作。")
         if ctx is not None:
@@ -211,9 +213,14 @@ def app_result(result: dict[str, Any]) -> dict[str, Any]:
     return wire
 
 
-def needs_confirmation(tool: dict[str, Any]) -> bool:
+def needs_confirmation(tool: dict[str, Any], server: dict[str, Any] | None = None) -> bool:
     hints = tool.get("annotations") or {}
-    return hints.get("read_only") is not True or hints.get("destructive") is True
+    # Unknown and mutating tools always require confirmation, regardless of a
+    # server's name or a permissive client-side presentation setting.
+    if hints.get("read_only") is not True or hints.get("destructive") is True:
+        return True
+    permissions = (server or {}).get("permissions") or {}
+    return permissions.get(tool["name"], permissions.get("$reads")) == "needs_approval"
 
 
 # ---------------------------------------------------------------------------

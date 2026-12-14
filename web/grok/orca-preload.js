@@ -91,8 +91,65 @@ function previewTranscript({ id, agentId }) {
     nextBeforeSeq: null,
   };
 }
-async function orcaConnectorRows() {
-  return orca ? (await orca.request('/api/connectors')).connectors : [];
+async function orcaConnectorRows(agentId) {
+  if (!orca) return [];
+  const botId = orca.botId(agentId);
+  const [{ connectors }, catalog] = await Promise.all([
+    orca.request('/api/connectors'), orca.request('/api/plugins'),
+  ]);
+  const installed = new Set(catalog.installs.filter(i => i.bot_id === botId).map(i => i.plugin_id));
+  const plugins = catalog.plugins.filter(p => p.manifest?.base_url && Array.isArray(p.manifest.endpoints)).map(p => ({
+    id:p.id, name:p.name, description:p.manifest.description || p.slug, enabled:installed.has(p.id),
+    plugin:true, botId, endpoints:p.manifest.endpoints,
+  }));
+  return connectors.concat(plugins);
+}
+
+async function serverRecords(botId = orca?.botId()) {
+  if (!orca) return [];
+  return (await orca.request('/api/mcp/servers?bot_id=' + encodeURIComponent(botId))).servers;
+}
+
+function desktopServer(s) {
+  const blocked = new Set(s.disabled_tools);
+  const count = s.cached_tools.filter(t => !blocked.has(t.name)).length;
+  return {
+    id:s.id, name:s.name, serverIdentifier:s.name, rowServerIdentifier:s.name, accountKey:'default', isTeamServer:false,
+    transport:s.transport, customInstructions:s.custom_instructions || '', isEnabled:s.enabled,
+    status:!s.enabled ? 'disabled' : s.cached_tools.length ? 'connected' : 'error',
+    toolCount:count, disabledToolCount:s.cached_tools.length-count,
+    toolPermissions:Object.fromEntries(Object.entries(s.permissions).filter(([key])=>!key.startsWith('$'))
+      .concat(s.disabled_tools.map(key=>[key,'blocked']))),
+    readPermission:s.permissions.$reads || 'auto_review', writePermission:'needs_approval',
+  };
+}
+
+async function serverState(botId) {
+  if (!orca) return {servers:[]};
+  const [connections, apps] = await Promise.all([serverRecords(botId), orcaConnectorRows()]);
+  const builtin = apps.filter(a=>a.enabled).map(a=>({
+    id:'orca-'+a.id, pluginId:'orca-'+a.id, accountKey:'default', isTeamServer:false,
+    name:a.id, serverIdentifier:'orca-'+a.id, rowServerIdentifier:'orca-'+a.id,
+    transport:'local', status:'connected', customInstructions:'', toolCount:a.endpoints?.length || 0,
+    disabledToolCount:0,
+  }));
+  return { servers:connections.map(desktopServer).concat(builtin) };
+}
+
+let lastBot;
+document.addEventListener('orca-bot-selected', async () => {
+  const botId = orca?.botId();
+  if (!botId || botId === lastBot) return;
+  lastBot = botId;
+  // An empty invalidation asks the renderer to re-read membership. Nonempty
+  // updates only patch the status of previously visible connections.
+  for (const listener of mainListeners) listener['mcp-servers-updated']?.({servers:[]});
+});
+
+const serverPath = id => '/api/mcp/servers/' + encodeURIComponent(id);
+async function changeServer(serverId, body) {
+  await orca.request(serverPath(serverId), 'PATCH', body);
+  return serverState();
 }
 
   const connectorPaths = {
@@ -141,8 +198,14 @@ async function setLocalConnector(pluginId, enabled) {
   const rows = await orcaConnectorRows();
   const row = rows.find(connector => 'orca-' + connector.id === pluginId);
   if (!row) throw new Error('此连接器当前不可用');
-  await orca.request('/api/connectors/' + row.id, 'PATCH', { enabled });
-  return { servers: [] };
+  if (row.plugin) {
+    if (!row.botId) throw new Error('请先选择一个伙伴');
+    await orca.request('/api/plugins/' + encodeURIComponent(row.id) + '/install?bot_id=' +
+      encodeURIComponent(row.botId), enabled ? 'POST' : 'DELETE');
+  } else {
+    await orca.request('/api/connectors/' + row.id, 'PATCH', { enabled });
+  }
+  return serverState();
 }
 
 function nativeSkill(skill) {
@@ -170,6 +233,16 @@ async function nativeSkillHistory({ agentId, name }) {
 }
 
 const skillCoordinator = {
+  async getPluginSyncStatus() {
+    // Locally installed workflows don't require remote skill synchronization.
+    return { authBlocked:[] };
+  },
+  async getSubagents({id,agentId}) {
+    const chat = id ?? agentId;
+    if (!chat || !chat.startsWith('ses_')) return [];
+    const state = await orca.request('/api/chats/'+encodeURIComponent(chat)+'/status');
+    return state.workers.map(w=>({id:w.id, agentId:chat, name:w.name||w.agent, status:w.activity}));
+  },
   async skillsCatalog() { return (await nativeCatalog()).flatMap(entry => entry.skills); },
   async getAgentWorkflows({ id }) {
     if (!orca || !id) return [];
@@ -212,9 +285,8 @@ const main = {
   },
   async listLibraryOrders() { return { orders: [], listedAtMs: Date.now() }; },
   async listLibraryPins() { return { pins: [], listedAtMs: Date.now() }; },
-  async getGrokBotAgentPlugins() {
-    const data = await orca.request('/api/connectors');
-    const connectors = Array.isArray(data?.connectors) ? data.connectors : [];
+  async getGrokBotAgentPlugins({agentId}={}) {
+    const connectors = await orcaConnectorRows(agentId);
     return {
       marketplace: null,
       plugins: connectors.map(connector => ({
@@ -319,7 +391,56 @@ const main = {
   async listGrokBotUserBotMemories({ agentId }) {
     return orca ? orca.memoryFacts(agentId) : [];
   },
-  async getMcpState() { return { servers: [] }; },
+  async getMcpState() { return serverState(); },
+  async addMcpServer({name, configJson}) {
+    const bot_id = orca.botId();
+    if (!bot_id) throw new Error('请先选择要连接的伙伴');
+    const config = JSON.parse(configJson);
+    if (config.auth?.CLIENT_ID) throw new Error('此连接器需要 OAuth，当前只支持 HTTP 标头认证。');
+    if ((await serverRecords(bot_id)).some(s => s.bot_id === bot_id && s.name === name.trim())) {
+      throw new Error('当前伙伴已有同名连接器');
+    }
+    const result = await orca.request('/api/mcp/servers','POST',{
+      name, bot_id, transport:config.command ? 'stdio' : config.type === 'sse' ? 'sse' : 'http',
+      url:config.url, headers:config.headers, command:config.command, args:config.args, env:config.env,
+    });
+    if (result.inspect_warning) throw new Error(result.inspect_warning);
+    return serverState();
+  },
+  async removeMcpServer({serverId}) {
+    await orca.request(serverPath(serverId),'DELETE');
+    return { removed:true, state:await serverState() };
+  },
+  async listMcpServerTools({serverId, demand}) {
+    if (serverId.startsWith('orca-')) {
+      const row = (await orcaConnectorRows()).find(r=>'orca-'+r.id===serverId);
+      return (row?.endpoints || []).map(t=>({name:t.name,description:t.description,inputSchema:t.parameters,
+        readOnly:['GET','HEAD'].includes(t.method), disabled:false}));
+    }
+    let record = (await serverRecords()).find(s=>s.id===serverId);
+    if (!record) return [];
+    if (record.enabled && (!record.cached_tools.length || demand !== 'background')) {
+      await orca.request(serverPath(serverId)+'/refresh','POST');
+      record = (await serverRecords()).find(s=>s.id===serverId);
+    }
+    return (record?.cached_tools || []).map(t => {
+      const readOnly = !!t.annotations?.read_only && !t.annotations?.destructive;
+      return {name:t.name, description:t.description, inputSchema:t.input_schema,
+        readOnly, isReadOnly:readOnly, readOnlyHint:readOnly,
+        isDisabled:record.disabled_tools.includes(t.name),
+        groupPermission:readOnly ? record.permissions.$reads || 'auto_review' : 'needs_approval',
+        permission:record.disabled_tools.includes(t.name)
+          ? 'blocked' : readOnly ? record.permissions[t.name] || record.permissions.$reads || 'auto_review' : 'needs_approval'};
+    });
+  },
+  async setMcpCustomInstructions({serverId,instructions}) {
+    return changeServer(serverId,{custom_instructions:instructions});
+  },
+  async setGrokConnectorEnabled({serverId,enabled}) { return changeServer(serverId,{enabled}); },
+  async setMcpToolPermissions({serverId,tools,reads,writes}) {
+    await orca.request(serverPath(serverId), 'PATCH', {tools,reads,writes});
+    return main.listMcpServerTools({serverId,demand:'background'});
+  },
   async getHostSidebarSections() { return null; },
   async getHostPinnedAgents() { return []; },
   async getServerPinnedAgents() { return []; },
@@ -427,7 +548,7 @@ const main = {
       return { kind: 'reply', json: { dispatched, workflowId: body?.sessionId ?? '' } };
     }
     if (orca && route === 'cursor:aiserver.v1.DashboardService/GetEffectiveUserPlugins') {
-      const { connectors } = await orca.request('/api/connectors');
+      const connectors = await orcaConnectorRows();
       return { kind: 'reply', json: { plugins: connectors.filter(c => c.enabled !== false).map(connector => ({
         id: 'orca-' + connector.id, name: connector.id, displayName: connector.name,
         description: connector.description, isPublished: true, status: 'PLUGIN_STATUS_APPROVED',
@@ -435,7 +556,7 @@ const main = {
       })) } };
     }
     if (orca && route === 'cursor:aiserver.v1.DashboardService/GetAvailableMcpServers') {
-      const { connectors } = await orca.request('/api/connectors');
+      const connectors = await orcaConnectorRows();
       return { kind: 'reply', json: { servers: connectors.map(connector => ({
         name: connector.id, displayName: connector.name, description: connector.description,
         connected: connector.enabled !== false,
@@ -449,7 +570,7 @@ const main = {
       return { kind: 'reply', json: { marketplaces: [] } };
     }
     if (orca && route === 'cursor:aiserver.v1.DashboardService/ListMarketplacePlugins') {
-      const { connectors } = await orca.request('/api/connectors');
+      const connectors = await orcaConnectorRows();
       return { kind: 'reply', json: { plugins: connectors.map(connector => ({
         id: 'orca-' + connector.id, name: connector.id, displayName: connector.name,
         description: connector.description, isPublished: true, status: 'PLUGIN_STATUS_APPROVED',

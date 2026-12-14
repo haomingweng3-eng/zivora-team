@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -27,6 +27,17 @@ class McpServerIn(BaseModel):
     disabled_tools: list[str] = Field(default_factory=list)
     bot_id: str = Field(default="")
     enabled: bool = True
+
+
+Permission = Literal["auto_review", "needs_approval", "always_allow"]
+
+
+class ServerChanges(BaseModel):
+    enabled: bool | None = None
+    custom_instructions: str | None = Field(default=None, max_length=4000)
+    tools: dict[str, Permission | Literal["blocked"]] | None = None
+    reads: Permission | None = None
+    writes: Permission | None = None
 
 
 class McpToolCallIn(BaseModel):
@@ -64,7 +75,7 @@ async def mcp_view(upload_id: str, user: User = CurrentUser):
     server, config = _view(user, upload_id)
     return {**config, "server_id": server["id"], "name": server["name"],
             "tools": [{"name": t["name"], "description": t["description"], "inputSchema": t["input_schema"],
-                       "confirm": mcp_bridge.needs_confirmation(t)} for t in mcp_bridge.visible_tools(server, "app")]}
+                       "confirm": mcp_bridge.needs_confirmation(t, server)} for t in mcp_bridge.visible_tools(server, "app")]}
 
 
 @router.get("/mcp/servers")
@@ -100,6 +111,17 @@ async def upsert_mcp_server(body: McpServerIn, user: User = CurrentUser):
     return {"server": server}
 
 
+@router.patch("/mcp/servers/{server_id}")
+async def change_mcp_settings(server_id: str, body: ServerChanges, user: User = CurrentUser):
+    try:
+        server = mcp_registry.update_settings(user.id, server_id, body.model_dump(exclude_none=True))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    if server is None:
+        raise HTTPException(404, "MCP server not found")
+    return {"server": server}
+
+
 @router.post("/mcp/servers/{server_id}/refresh")
 async def refresh_mcp_server(server_id: str, user: User = CurrentUser):
     server = mcp_registry.get_owned_server(user.id, server_id)
@@ -108,7 +130,7 @@ async def refresh_mcp_server(server_id: str, user: User = CurrentUser):
     try:
         tools = await mcp_bridge.list_server_tools(server, user.id)
     except Exception as err:  # noqa: BLE001
-        raise HTTPException(502, f"Failed to inspect MCP server: {err}") from None
+        raise HTTPException(502, f"连接器暂时无法刷新（{type(err).__name__}）") from None
     return {"server_id": server["id"], "tools": tools}
 
 
@@ -139,7 +161,7 @@ async def mcp_app_call_tool(server_id: str, body: McpToolCallIn, user: User = Cu
     except PermissionError as err:
         raise HTTPException(403, str(err)) from None
     except Exception as err:  # noqa: BLE001
-        raise HTTPException(502, f"MCP tool call failed: {err}") from None
+        raise HTTPException(502, f"MCP tool call failed: {type(err).__name__}") from None
 
 
 @router.post("/mcp-apps/{server_id}/resources/read")
@@ -158,4 +180,4 @@ async def mcp_app_read_resource(server_id: str, body: McpResourceReadIn, user: U
             return {"contents": [{"uri": result["uri"], "mimeType": result["mime"], "text": result["html"]}]}
         return result
     except Exception as err:  # noqa: BLE001
-        raise HTTPException(502, f"MCP resource read failed: {err}") from None
+        raise HTTPException(502, f"MCP resource read failed: {type(err).__name__}") from None

@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
     env_json TEXT NOT NULL DEFAULT '{}',
     custom_instructions TEXT NOT NULL DEFAULT '',
     disabled_tools_json TEXT NOT NULL DEFAULT '[]',
+    permissions_json TEXT NOT NULL DEFAULT '{}',
     enabled INTEGER NOT NULL DEFAULT 1,
     cached_tools_json TEXT NOT NULL DEFAULT '[]',
     created_at REAL NOT NULL,
@@ -45,6 +46,8 @@ _VALID_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{1,47}$")
 def _con():
     con = routines._connect(str(app_state().settings.database))
     con.executescript(SCHEMA)
+    if not any(c[1] == "permissions_json" for c in con.execute("PRAGMA table_info(mcp_servers)")):
+        con.execute("ALTER TABLE mcp_servers ADD COLUMN permissions_json TEXT NOT NULL DEFAULT '{}'")
     return con
 
 
@@ -141,6 +144,7 @@ def _row_to_dict(row, *, include_secrets: bool = False) -> dict[str, Any]:
         "env": env if include_secrets else _redact_mapping(env),
         "custom_instructions": row["custom_instructions"] or "",
         "disabled_tools": _json_loads(row["disabled_tools_json"], []),
+        "permissions": _json_loads(row["permissions_json"], {}),
         "enabled": bool(row["enabled"]),
         "cached_tools": _json_loads(row["cached_tools_json"], []),
         "created_at": row["created_at"],
@@ -304,6 +308,45 @@ def update_cached_tools(user_id: int, server_id: str, tools: list[dict[str, Any]
             (json.dumps(tools, ensure_ascii=False), user_id, server_id, expected),
         )
         con.commit()
+    finally:
+        con.close()
+
+
+def update_settings(user_id: int, server_id: str, changes: dict[str, Any]) -> dict[str, Any] | None:
+    """Change connection policy without re-submitting the endpoint, credentials or discovery cache."""
+    con = _con()
+    try:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT * FROM mcp_servers WHERE id=? AND user_id=?", (server_id, user_id)).fetchone()
+            if row is None:
+                return None
+            server = _row_to_dict(row)
+            perms = server["permissions"]
+            disabled = set(server["disabled_tools"])
+            for name, mode in changes.get("tools", {}).items():
+                if name not in disabled and not any(t["name"] == name for t in server["cached_tools"]):
+                    raise ValueError("工具不存在，请先刷新。")
+                if mode == "blocked":
+                    disabled.add(name)
+                    perms.pop(name, None)
+                else:
+                    disabled.discard(name)
+                    if mode == "auto_review":
+                        perms.pop(name, None)
+                    else:
+                        perms[name] = mode
+            for group in ("reads", "writes"):
+                if group in changes:
+                    perms["$" + group] = changes[group]
+            con.execute(
+                "UPDATE mcp_servers SET enabled=?, custom_instructions=?, disabled_tools_json=?, "
+                "permissions_json=?, updated_at=? WHERE id=? AND user_id=?",
+                (changes.get("enabled", server["enabled"]), changes.get("custom_instructions", server["custom_instructions"]),
+                 json.dumps(sorted(disabled)), json.dumps(perms), time.time(), server_id, user_id),
+            )
+            return _row_to_dict(con.execute("SELECT * FROM mcp_servers WHERE id=? AND user_id=?",
+                                            (server_id, user_id)).fetchone())
     finally:
         con.close()
 
