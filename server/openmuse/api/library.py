@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from openmuse import canvas_store
 from openmuse.auth import CurrentUser
 from openmuse.db import User
+from openmuse.pages_store import list_user_pages
 from openmuse.state import app_state
 
 router = APIRouter(prefix="/api")
@@ -66,7 +67,8 @@ async def library(
 
     # 1) 用户上传与交付的文件
     for row in state.db._all(
-        "SELECT id, name, mime, size, chat_id, created_at FROM uploads WHERE user_id = ? ORDER BY created_at DESC LIMIT 300",
+        "SELECT u.id, u.name, u.mime, u.size, u.chat_id, u.created_at FROM uploads u "
+        "LEFT JOIN chats c ON c.id=u.chat_id WHERE u.user_id=? AND COALESCE(c.hidden,0)=0 ORDER BY u.created_at DESC LIMIT 300",
         user.id,
     ):
         item_kind = _kind_of(row["name"], row["mime"])
@@ -75,6 +77,13 @@ async def library(
             "mime": row["mime"], "size": row["size"], "chat_id": row["chat_id"],
             "created_at": row["created_at"], "pinned": False,
             "source": "upload",
+        })
+
+    for page in list_user_pages(user.id):
+        items.append({
+            "id": page["id"], "kind": "page", "title": page["title"], "mime": "text/html",
+            "chat_id": page["chat_id"], "created_at": page["updated_at"], "url": page["url"],
+            "source": "persistent_page", "rev": page["revision"],
         })
 
     # 2) 画布页面（store 里每一份都是一条"页面"）
@@ -86,6 +95,8 @@ async def library(
         try:
             import json
             data = json.loads(path.read_text("utf-8"))
+            if data.get("user_id") != user.id:
+                continue
         except Exception:  # noqa: BLE001
             continue
         title = store_id
@@ -136,7 +147,7 @@ async def global_search(q: str = Query("", description="关键词"), user: User 
     hits: list[dict[str, Any]] = []
 
     for row in state.db._all(
-        "SELECT id, title, preview, bot_id, updated_at FROM chats WHERE user_id = ? ORDER BY updated_at DESC LIMIT 400",
+        "SELECT id, title, preview, bot_id, updated_at FROM chats WHERE user_id = ? AND hidden=0 ORDER BY updated_at DESC LIMIT 400",
         user.id,
     ):
         haystack = f"{row['title'] or ''} {row['preview'] or ''}".lower()
@@ -148,7 +159,8 @@ async def global_search(q: str = Query("", description="关键词"), user: User 
             })
 
     for row in state.db._all(
-        "SELECT id, name, mime, size, chat_id, created_at FROM uploads WHERE user_id = ? ORDER BY created_at DESC LIMIT 300",
+        "SELECT u.id, u.name, u.mime, u.size, u.chat_id, u.created_at FROM uploads u "
+        "LEFT JOIN chats c ON c.id=u.chat_id WHERE u.user_id=? AND COALESCE(c.hidden,0)=0 ORDER BY u.created_at DESC LIMIT 300",
         user.id,
     ):
         if needle in str(row["name"]).lower():
@@ -158,6 +170,12 @@ async def global_search(q: str = Query("", description="关键词"), user: User 
                 "href": f"/api/uploads/{row['id']}",
             })
 
+    for page in list_user_pages(user.id):
+        if needle in " ".join([page["title"], page["subtitle"], *page["section_names"]]).lower():
+            hits.append({"kind": "page", "id": page["id"], "title": page["title"],
+                         "snippet": page["subtitle"] or "、".join(page["section_names"]),
+                         "created_at": page["updated_at"], "href": page["url"]})
+
     store_dir = canvas_store.store_dir()
     import json as _json
     for path in sorted(store_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:200]:
@@ -166,9 +184,12 @@ async def global_search(q: str = Query("", description="关键词"), user: User 
         store_id = path.stem
         title = store_id
         try:
-            module = str(_json.loads(path.read_text("utf-8")).get("userModule") or "")
+            data = _json.loads(path.read_text("utf-8"))
+            if data.get("user_id") != user.id:
+                continue
+            module = str(data.get("userModule") or "")
         except Exception:  # noqa: BLE001
-            module = ""
+            continue
         pos = module.find('title: "')
         if pos >= 0:
             title = module[pos + 8:].split('"', 1)[0][:60] or store_id

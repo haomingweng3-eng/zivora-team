@@ -284,6 +284,8 @@ def _artifact_out(row: dict) -> dict[str, Any]:
 
 @router.get("/library")
 async def library(chat_id: str | None = None, bot_id: str | None = None, user: User = CurrentUser):
+    from openmuse.pages_store import list_user_pages
+
     chats = _chats(user, chat_id, bot_id)
     await _index_history(chats)
     pinned = set(user.settings.get("pinned_artifacts") or [])
@@ -291,13 +293,25 @@ async def library(chat_id: str | None = None, bot_id: str | None = None, user: U
         {**_artifact_out(row), "pinned": row["id"] in pinned}
         for row in app_state().db.artifacts(user.id, chat_id=chat_id, bot_id=bot_id)
     ]
+    titles = {c.id: c.title for c in chats}
+    for page in list_user_pages(user.id, bot_id=bot_id):
+        if page["chat_id"] in titles:
+            artifacts.append({
+                **page, "name": page["title"] + ".html", "kind": "page", "mime": "text/html",
+                "chat_title": titles[page["chat_id"]], "size": None, "path": page["url"],
+                "source_path": page["url"], "series_id": page["id"], "pinned": page["id"] in pinned,
+                "created_at": page["updated_at"],
+            })
     artifacts.sort(key=lambda item: (0 if item["pinned"] else 1, -(item.get("created_at") or 0)))
     return {"artifacts": artifacts}
 
 
 @router.post("/library/{artifact_id}/pin")
 async def pin_artifact(artifact_id: str, user: User = CurrentUser):
-    if not app_state().db.artifact_is_public_to_owner(user.id, artifact_id):
+    from openmuse.pages_store import get_page
+
+    if not (get_page(artifact_id, user.id) if artifact_id.startswith("page_")
+            else app_state().db.artifact_is_public_to_owner(user.id, artifact_id)):
         raise HTTPException(404, "File not found")
     pinned = list(user.settings.get("pinned_artifacts") or [])
     if artifact_id in pinned:

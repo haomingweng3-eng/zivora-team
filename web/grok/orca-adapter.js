@@ -305,11 +305,11 @@
       } } };
   }
 
-  function fileEntry(file, timestampMs) {
+  function fileEntry(file, timestampMs, entryId = file.id) {
     const path = filePath(file);
     fileNames.set(path, file.name);
     // 原版 attachment 的载荷是 {url, file_name, source_path, alt}（见 SAMPLE_transcript_schema.json）
-    return { kind: 'send-message', id: 'file-' + file.id, timestampMs,
+    return { kind: 'send-message', id: 'file-' + entryId, timestampMs,
       message: { type: 'attachment', url: path, file_name: file.name,
         source_path: path, alt: file.name } };
   }
@@ -317,10 +317,13 @@
   function transcript(snapshot, artifacts) {
     const entries = [];
     const seen = new Set();
-    const attach = (file, time) => {
-      if (!file?.id || !file.name || seen.has(file.id)) return;
+    const attach = (file, time, messageId) => {
+      if (!file?.id || !file.name) return;
+      const page = /^page_[a-f0-9]+$/.test(file.id);
+      if (seen.has(file.id) && !(page && messageId)) return;
+      if (page && !file.name.endsWith('.html')) file = {...file, name:file.name+'.html'};
       seen.add(file.id);
-      entries.push(fileEntry(file, time));
+      entries.push(fileEntry(file, time, page && messageId ? messageId : file.id));
     };
     for (const message of snapshot.messages ?? []) {
       if (message.superseded) continue;
@@ -370,7 +373,7 @@
             ...(clientNonce && { clientNonce }) });
         }
       }
-      if (message.kind === 'openmuse.file') attach(message.data, timestampMs);
+      if (message.kind === 'openmuse.file') attach(message.data, timestampMs, message.id);
       for (const file of message.files ?? []) attach(file, timestampMs);
       for (const image of message.images ?? []) attach({ id: image.id, name: '图片.' + (image.mime?.split('/')[1] ?? 'png') }, timestampMs);
     }
@@ -1635,6 +1638,21 @@
   // Keep the native file viewer and its source tab. Never load generated code
   // in the host origin or put bearer credentials in an iframe URL.
   const previewFrames = new WeakMap();
+  // A page receives one capability for its own ID, never the account token.
+  const pageFrames = new WeakMap();
+  window.addEventListener('message', async event => {
+    const target = pageFrames.get(event.source);
+    const port = event.ports[0];
+    if (!target?.current() || event.data?.type !== 'zivora-page' || !port) return;
+    const {op, body} = event.data;
+    if (!['read', 'action', 'comment'].includes(op)) return;
+    try {
+      const response = await request('/api/pages/' + target.id + (op === 'read' ? '' : '/' + op),
+        op === 'read' ? 'GET' : 'POST', op === 'read' ? undefined : body);
+      if (target.current()) port.postMessage({status:response.status, ...await response.json()});
+    } catch { port.postMessage({status:503}); }
+    finally { port.close(); }
+  });
   async function openWebPreview(frame) {
     const src = frame.getAttribute('src');
     if (previewFrames.get(frame) === src) return;
@@ -1646,6 +1664,7 @@
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.referrerPolicy = 'no-referrer';
     const current = () => frame.isConnected && frame.getAttribute('src') === src;
+    pageFrames.delete(frame.contentWindow);
     let ticket = 0;
     async function show(target) {
       const seq = ++ticket;
@@ -1658,6 +1677,11 @@
       } catch {
         if (current() && seq === ticket) frame.srcdoc = '<body style="color:#999;font:14px system-ui">作品暂时无法打开，请重新打开或下载。';
       }
+    }
+    if (/^page_[a-f0-9]+$/.test(id)) {
+      pageFrames.set(frame.contentWindow, {id, current});
+      await show(path);
+      return;
     }
     await show(path);
     if (!current() || !watched) return;
@@ -1765,6 +1789,17 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
+
+  document.addEventListener('click', e => {
+    const href = e.target.closest?.('a[href]')?.getAttribute('href');
+    const id = /^\/api\/uploads\/(up_[\w-]+)$/.exec(href)?.[1];
+    if (!id) return;
+    const path = [...fileNames.keys()].find(path => uploadId(path) === id);
+    if (!path) return;
+    e.preventDefault();
+    e.stopPropagation();
+    download(path);
+  }, true);
 
   let deletingTitle = null;
   let lastClickedBtn = null;

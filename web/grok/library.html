@@ -106,7 +106,13 @@
       ico.textContent = ICON[item.kind] || '◧';
       const body = document.createElement('div');
       body.className = 'body';
-      const title = document.createElement('div');
+      const title = document.createElement(item.url ? 'a' : 'div');
+      if (item.url) {
+        title.href = item.url;
+        title.target = '_blank';
+        title.rel = 'noopener';
+        title.style.color = 'inherit';
+      }
       title.className = 'title';
       title.textContent = item.title;
       const meta = document.createElement('div');

@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>页面 · 知意而行</title>
+<style>
+:root { color-scheme: light dark; --ink:light-dark(#1b333a,#e5f0ef); --soft:light-dark(#64787b,#96acb2);
+  --line:light-dark(#dce6e6,#344148); --sea:light-dark(#006d72,#61d9cc); --bg:light-dark(#fffffe,#131b21);
+  --wash:light-dark(#edf7f5,#1a2d31); font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+  background:var(--bg); color:var(--ink); accent-color:var(--sea) }
+* { box-sizing:border-box }
+body { margin:0 auto; max-width:900px; padding:clamp(18px,5vw,58px); overflow-wrap:anywhere }
+header,section,footer { padding:0 0 22px }
+section { border-top:1px solid var(--line); padding-top:18px }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(27px,5vw,39px); line-height:1.3; letter-spacing:-.025em; margin:12px 0 6px }
+h2 { font-size:18px; margin-bottom:9px; line-height:1.5 }
+header p,small,footer { color:var(--soft) }
+small,summary,footer { font-size:13px }
+small { display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+small b { color:var(--sea); background:var(--wash); border-radius:6px; padding:2px 9px }
+p { white-space:pre-wrap }
+ul { margin:6px 0; padding-left:1.25em }
+li::marker { color:var(--sea) }
+.table { overflow-x:auto; margin:12px 0 3px; border:1px solid var(--line); border-radius:11px }
+table { border-collapse:collapse; font-size:14px; text-align:left; font-variant-numeric:tabular-nums; width:100% }
+th,td { padding:10px 15px; white-space:nowrap }
+td { border-top:1px solid var(--line) }
+th { color:var(--sea); background:var(--wash); font-weight:600 }
+tr td:first-child { font-weight:600 }
+label { display:flex; align-items:baseline; gap:10px; cursor:pointer; padding:5px 0 }
+label:has(input:checked) { color:var(--soft); text-decoration:line-through }
+input[type=checkbox] { width:17px; height:17px; margin:0; align-self:center; cursor:pointer }
+details { padding:10px 0 0 }
+summary { cursor:pointer; color:var(--sea); width:fit-content }
+.editor { display:flex; gap:8px; margin:10px 0 }
+input,button { font:inherit; border:1px solid var(--line); padding:7px 12px; border-radius:9px; color:inherit; background:transparent }
+input[type=text] { min-width:0; flex:1 }
+button { cursor:pointer; background:var(--wash); color:var(--sea) }
+footer { border-top:1px solid var(--line); padding-top:8px }
+footer p { margin:7px 0 }
+[role=status]:not(:empty) { position:sticky; top:5px; background:var(--wash); padding:9px 12px; border-radius:9px }
+</style></head>
+<body><div role="status" aria-live="polite"></div><main></main>
+<script>
+'use strict';
+let page = __PAGE__;
+const main = document.querySelector('main'), notice = document.querySelector('[role=status]');
+const date = ts => new Date(ts*1000).toLocaleString('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+function el(parent,tag,text) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  parent.append(node);
+  return node;
+}
+async function api(op,body) {
+  if (window !== top) {
+    const channel = new MessageChannel();
+    return new Promise((resolve,reject) => {
+      const timer = setTimeout(() => { channel.port1.close(); reject(Error('连接已断开，请重新打开页面。')); }, 26000);
+      channel.port1.onmessage = e => { clearTimeout(timer); channel.port1.close(); resolve(e.data); };
+      parent.postMessage({type:'zivora-page', op, body}, '*', [channel.port2]);
+    });
+  }
+  const id = /^\/api\/(?:pages\/(page_[a-f0-9]+)\/view|uploads\/(page_[a-f0-9]+))$/.exec(location.pathname);
+  if (!id) throw Error('请从知意而行的资料库打开此页。');
+  const token = sessionStorage.getItem('orca.next.token') || localStorage.getItem('orca.cached.token');
+  if (!token) throw Error('请先登录知意而行，再打开页面。');
+  const r = await fetch('/api/pages/'+(id[1]||id[2])+(op==='read'?'':'/'+op), {
+    method:body?'POST':'GET', body:JSON.stringify(body),
+    headers:{'Authorization':'Bearer '+token, 'Content-Type':'application/json'}
+  });
+  return {status:r.status, ...await r.json()};
+}
+let saving = false;
+async function update(op='read',body) {
+  if (saving) return;
+  saving = true;
+  main.inert = true;
+  notice.textContent = '';
+  try {
+    let r = await api(op,body);
+    if (r.status === 409) {
+      notice.textContent = '页面已由其他窗口更新，已载入新版。请重新确认刚才的操作。';
+      r = await api('read');
+    }
+    if (!r.page) throw Error(r.status===401?'请先登录知意而行。':r.status===404?'页面不存在或没有访问权限。':'本次操作未保存，请重试。');
+    page = r.page;
+    render();
+  } catch (e) {
+    notice.textContent = e.message;
+    if (page && op==='action' && body.action==='toggle_item') render();
+  } finally {
+    saving = false;
+    main.inert = false;
+  }
+}
+function editor(parent,label,submit,limit) {
+  const d = el(parent,'details');
+  el(d,'summary',label);
+  const form = el(d,'div'), input = el(form,'input');
+  form.className = 'editor';
+  input.type = 'text'; input.maxLength = limit; input.required = true;
+  input.setAttribute('aria-label',label);
+  const save = el(form,'button','保存');
+  save.onclick = () => { if (input.value.trim()) submit(input.value.trim()); };
+  input.onkeydown = e => { if (e.key==='Enter' && !e.isComposing) save.click(); };
+}
+function render() {
+  const expanded = [...main.querySelectorAll('details[open]')].map(x=>x.firstChild.textContent);
+  main.replaceChildren();
+  document.title = page.title+' · 知意而行';
+  const header = el(main,'header'), meta = el(header,'small');
+  el(meta,'b','第 '+page.revision+' 版');
+  el(meta,'span',date(page.updated_at)+' 更新');
+  el(header,'h1',page.title);
+  if (page.subtitle) el(header,'p',page.subtitle);
+  for (const s of page.sections) {
+    const sect = el(main,'section');
+    el(sect,'h2',s.heading);
+    if (s.summary) el(sect,'p',s.summary);
+    if (s.columns?.length || s.rows?.length) {
+      const box = el(sect,'div'); box.className = 'table';
+      const table = el(box,'table');
+      if (s.columns?.length) {
+        const tr = el(el(table,'thead'),'tr');
+        for (const key of s.columns) el(tr,'th',key).scope='col';
+      }
+      const tbody = el(table,'tbody');
+      for (const row of s.rows||[]) {
+        const tr = el(tbody,'tr');
+        for (const val of row) el(tr,'td',val??'—');
+      }
+    }
+    const act = (action,text,index) => update('action',{action,section_heading:s.heading,text,index,revision:page.revision});
+    let ul;
+    (s.items||[]).forEach((text,index) => {
+      const marker = /^(?:\[[ xX]\]|[✅☐☑])\s*/.exec(text);
+      if (!s.checklist && !marker) {
+        ul ??= el(sect,'ul'); el(ul,'li',text); return;
+      }
+      ul = null;
+      const label = el(sect,'label'), check = el(label,'input');
+      check.type = 'checkbox';
+      check.checked = /^(?:\[[xX]\]|[✅☑])/.test(text);
+      check.onchange = () => act('toggle_item',text,index);
+      el(label,'span',text.slice(marker?.[0].length||0));
+    });
+    if (s.items?.length || s.checklist) editor(sect,'添加条目',v=>act('append_item',v),400);
+  }
+  const foot = el(main,'footer');
+  for (const c of page.comments) el(foot,'p',(c.section_heading ? c.section_heading+' · ':'')+c.body);
+  editor(foot,'添加评论',body=>update('comment',{body}),500);
+  const history = el(foot,'details');
+  el(history,'summary','修订记录');
+  for (const r of page.revisions) el(history,'p','v'+r.revision+'　'+date(r.created_at)+'　'+r.note);
+  for (const d of main.querySelectorAll('details')) d.open = expanded.includes(d.firstChild.textContent);
+}
+if (page) render(); else update();
+</script></body></html>

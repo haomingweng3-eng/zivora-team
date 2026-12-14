@@ -37,7 +37,7 @@ async def _source_evidence(ctx, user, row):
 
 
 @tool(
-    description="Find authorized files from this assistant's conversations or explicitly shared with this task.",
+    description="Find files and persistent pages from this assistant's conversations or shared with this task. Use list_persistent_pages(page_id) to read a page.",
     annotations={"read_only": True},
 )
 async def find_saved_artifacts(
@@ -70,7 +70,11 @@ async def find_saved_artifacts(
             original = app_state().db.upload(row["id"])
             if original:
                 matches[-1].update(await _source_evidence(ctx, user, original))
-    return json.dumps({"artifacts": matches}, ensure_ascii=False)
+    from openmuse.pages_store import list_user_pages
+    chat = app_state().db.chat(ctx.root_id)
+    pages = [p for p in list_user_pages(user.id, bot_id=chat.bot_id)
+             if not terms or any(t in " ".join([p["title"], p["subtitle"], *p["section_names"]]).casefold() for t in terms)]
+    return json.dumps({"artifacts": matches, "pages": pages[:limit]}, ensure_ascii=False)
 
 
 @tool(

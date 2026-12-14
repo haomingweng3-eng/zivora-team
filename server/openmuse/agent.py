@@ -862,7 +862,7 @@ async def share_file(
                 and message.kind == "openmuse.file"
                 and message.data.get("delivery_key") == delivery_key
             ):
-                return f"Shared {message.data['name']} (artifact ID: {message.data['id']})"
+                return f"Shared {message.data['name']} (artifact ID: {message.data['id']}). File URL: /api/uploads/{message.data['id']}"
         # Resolve renamed edits explicitly instead of silently forking the version chain.
         if not revision_of:
             for result in reversed(await ctx.session.history() if ctx.parent_id else history):
@@ -891,11 +891,11 @@ async def share_file(
                 "openmuse.file",
                 data={**saved, "caption": caption, "path": path, "delivery_key": delivery_key,
                       "card": preview, "request_message_id": prompt_id},
-                for_model=f"Shared file {path}. Artifact ID: {saved['id']}. Revision: {saved['revision']}.",
+                for_model=f"Shared file {path}. Revision: {saved['revision']}. File URL: /api/uploads/{saved['id']}",
             )
         )
     remember_work(ctx, user, f"交付文件 {name}" + (f"：{caption.strip()}" if caption.strip() else ""))
-    return f"Shared {name} (artifact ID: {saved['id']})"
+    return f"Shared {name} (artifact ID: {saved['id']}). File URL: /api/uploads/{saved['id']}"
 
 
 class Gate(Toolset):

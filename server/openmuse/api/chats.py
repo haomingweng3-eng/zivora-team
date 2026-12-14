@@ -704,6 +704,9 @@ async def group_chat_log(chat_id: str, user: User = CurrentUser):
 
 @router.get("/uploads/{upload_id}")
 async def get_upload(upload_id: str, user: User = CurrentUser):
+    if upload_id.startswith("page_"):
+        from openmuse.api.pages import page_preview
+        return page_preview(upload_id, user)
     db = app_state().db
     row = db.upload(upload_id)
     if row is None or not db.artifact_is_public_to_owner(user.id, upload_id):
