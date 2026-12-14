@@ -835,6 +835,14 @@ async def share_file(
     name = PurePosixPath(normalized_path).name
     if revision_of and revision_of != "new" and not app_state().db.artifact_for_chat(user.id, ctx.root_id, revision_of):
         raise ToolError("Original version unavailable. Find saved artifacts first.", code="not_found")
+    if name.lower().endswith((".html", ".htm")):
+        from openmuse.app_preview import review_page
+        html = data.decode("utf-8", errors="replace")
+        if re.search(r"<script\b|\son\w+\s*=", html, re.I):
+            try:
+                await asyncio.wait_for(review_page(html, standalone=True), timeout=25)
+            except asyncio.TimeoutError:
+                raise ToolError("HTML preview timed out. File remains in workspace.", code="preview_failed") from None
     delivery_key = f"{ctx.session_id}:{ctx.turn_id}:{normalized_path}:{hashlib.sha256(data).hexdigest()}"
     destination = await ctx.session.root() if ctx.parent_id is not None else ctx.session
     async with share_lock:

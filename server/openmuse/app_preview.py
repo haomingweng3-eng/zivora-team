@@ -6,7 +6,7 @@ from playwright.async_api import async_playwright
 from work_agent_sdk import ToolError
 
 
-async def review_page(html: str, *, interactive: bool = False) -> list[dict]:
+async def review_page(html: str, *, interactive: bool = False, standalone: bool = False) -> list[dict]:
     errors, views = [], []
     async with async_playwright() as pw:
         options = {} if pathlib.Path(pw.chromium.executable_path).exists() else {"channel": "chrome"}
@@ -14,15 +14,20 @@ async def review_page(html: str, *, interactive: bool = False) -> list[dict]:
         try:
             context = await browser.new_context(offline=True, service_workers="block", accept_downloads=False)
             url = "https://preview.invalid/"
+            # Local storage is part of offline files. Use a fresh, disconnected origin
+            # for each viewport, never the desktop session or the Pages sandbox.
+            sandbox = "sandbox allow-scripts" + (" allow-same-origin" if standalone else "")
             async def route(request):
                 if request.request.url != url or request.request.resource_type != "document":
                     await request.abort()
                     return
                 await request.fulfill(body=html, content_type="text/html; charset=utf-8", headers={
-                    "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'"
+                    "Content-Security-Policy": sandbox + "; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'"
                 })
             await context.route("**/*", route)
             for width, height in [(1200, 820), (390, 844)]:
+                if standalone:
+                    url = f"https://preview-{width}.invalid/"
                 page = await context.new_page()
                 page.set_default_timeout(4500)
                 page.on("pageerror", lambda exc: errors.append(str(exc)[:180]))
@@ -61,6 +66,24 @@ async def review_page(html: str, *, interactive: bool = False) -> list[dict]:
                     views.append(dict(width=width, after_action=bool(step), text=text[:320]))
                     if step:
                         break
+                    if standalone:
+                        inert = await page.evaluate("""() => {
+                          const scripts = [...document.scripts];
+                          return document.querySelector('button[type=button], input[type=range]') &&
+                            !document.querySelector('[onclick],[oninput],[onchange]') &&
+                            scripts.length > 0 && scripts.every(s => !s.src &&
+                              ['', "'use strict';", '"use strict";'].includes(s.textContent.trim()));
+                        }""")
+                        if inert:
+                            errors.append("Empty script with action controls. Implement the missing handlers.")
+                            break
+                        field = page.locator('input:is([type=range],[type=number],[type=text]):visible:enabled:not([readonly])').first
+                        if await field.count():
+                            if await field.get_attribute('type') == 'text':
+                                await field.fill('Preview')
+                            else:
+                                await field.press('ArrowUp')
+                            await field.press('Tab')
                     if interactive:
                         controls = page.locator(
                             "button:visible, input:visible, select:visible, textarea:visible, "
@@ -76,7 +99,7 @@ async def review_page(html: str, *, interactive: bool = False) -> list[dict]:
                     button = page.locator('button:visible:enabled:not([aria-pressed=true]):not([aria-selected=true])').first
                     if await button.count():
                         await button.click()
-                    elif not interactive:
+                    elif not interactive and not standalone:
                         break
                 await page.close()
         finally:
