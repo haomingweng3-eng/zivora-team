@@ -390,7 +390,8 @@ class CompletionBudget(Hooks):
         "browser_scroll", "browser_scroll_to", "browser_screenshot",
     })
     delivery_actions = frozenset({"save_document", "save_csv", "share_file", "create_xlsx", "create_pdf",
-                                  "create_pptx", "create_docx", "create_zip", "upsert_persistent_page"})
+                                  "create_pptx", "create_docx", "create_zip", "upsert_persistent_page",
+                                  "create_canvas_page", "publish_data_app", "edit_saved_page"})
     verification_actions = frozenset({"browser_batch", "browser_get_page_text", "browser_read_page"})
 
     def __init__(self, max_steps: int):

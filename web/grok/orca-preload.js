@@ -489,6 +489,10 @@ const main = {
         throw error;
       }
     }
+    if (orca && route === 'cursor:aiserver.v1.GrokBotService/DismissGrokBotWidget') {
+      const result = await orca.rpc.respondToWidget({agentId:body?.agentId,entryId:body?.entryId,dismissed:true});
+      return {kind:'reply',json:{accepted:result?.ok === true}};
+    }
     if (orca && route === 'cursor:aiserver.v1.GrokBotService/RespondGrokBotWidget') {
       const result = await orca.rpc.respondToWidget(body);
       return { kind: 'reply', json: { accepted: result?.ok === true } };
