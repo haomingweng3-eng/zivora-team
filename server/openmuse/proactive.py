@@ -94,7 +94,7 @@ def execution_report(task, summary, files, *, result, file_path, remaining=(), r
     else:
         headline = f"{topic}未能完成。"
     if evidence:
-        headline += f"已附上做好的{len(evidence)}份文件。"
+        headline += f"已附上{len(evidence)}份文件。" if status == "completed" else f"已保留{len(evidence)}份文件，内容可能不完整。"
     blockers = [line for line in map(_clean_content, remaining) if line and not CREDENTIAL.search(line)]
     if missing:
         blockers.append("以下文件暂时无法打开：" + "、".join(missing) + "。")
@@ -110,7 +110,7 @@ def render_briefing(data: dict) -> str:
     lines = [_clean_content(data["summary"])]
     lines.extend(clean for s in data.get("details") or [] if (clean := _clean_content(s)))
     if data.get("outcome") and data.get("files"):
-        lines.append("交付文件：" + "、".join(item["name"] for item in data["files"]) + "。")
+        lines.append(("交付文件：" if data["outcome"] == "completed" else "过程文件：") + "、".join(item["name"] for item in data["files"]) + "。")
     lines.extend(data.get("remaining") or [])
     if source := data.get("source"):
         name = re.sub(r"[\[\]<>]", "", source["label"])

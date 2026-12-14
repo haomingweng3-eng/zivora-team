@@ -67,16 +67,29 @@ async def review_page(html: str, *, interactive: bool = False, standalone: bool 
                     if step:
                         break
                     if standalone:
-                        inert = await page.evaluate("""() => {
-                          const scripts = [...document.scripts];
-                          return document.querySelector('button[type=button], input[type=range]') &&
-                            !document.querySelector('[onclick],[oninput],[onchange]') &&
-                            scripts.length > 0 && scripts.every(s => !s.src &&
-                              ['', "'use strict';", '"use strict";'].includes(s.textContent.trim()));
-                        }""")
-                        if inert:
-                            errors.append("Empty script with action controls. Implement the missing handlers.")
-                            break
+                        # A truncated script can parse cleanly and still never bind controls.
+                        # Check delegated listeners as well as direct ones in the isolated tab.
+                        cdp = await context.new_cdp_session(page)
+                        try:
+                            check = await cdp.send("Runtime.evaluate", {
+                                "includeCommandLineAPI": True, "returnByValue": True,
+                                "expression": """(() => {
+                                  const controls = document.querySelectorAll('input[type=range],button:not([disabled])');
+                                  if (!controls.length || !document.scripts.length ||
+                                      !document.querySelector('tbody:empty,output:empty,input[type=range]')) return false;
+                                  const nodes = new Set([window,document]);
+                                  for (const control of document.querySelectorAll('input,button,select,textarea,form')) {
+                                    for (let n=control; n && !nodes.has(n); n=n.parentElement) nodes.add(n);
+                                  }
+                                  return ![...nodes].some(n=>Object.keys(getEventListeners(n)).some(
+                                    k=>/^(click|input|change|submit|key|pointer|mouse|touch)/.test(k)));
+                                })()"""
+                            })
+                            if check["result"].get("value") is True:
+                                errors.append("No input or action handlers are bound. Check script completeness and initialization.")
+                                break
+                        finally:
+                            await cdp.detach()
                         field = page.locator('input:is([type=range],[type=number],[type=text]):visible:enabled:not([readonly])').first
                         if await field.count():
                             if await field.get_attribute('type') == 'text':
