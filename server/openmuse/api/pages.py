@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from openmuse.auth import CurrentUser, request_token, user_for_token
 from openmuse.db import User
-from openmuse.pages_store import StalePage, add_page_comment, apply_page_action, get_page, list_user_pages, render_page_html
+from openmuse.pages_store import StalePage, add_page_comment, apply_page_action, get_page, list_user_pages, render_page_html, save_progress
 
 router = APIRouter(prefix="/api/pages")
 
@@ -15,6 +15,16 @@ router = APIRouter(prefix="/api/pages")
 class PageCommentIn(BaseModel):
     section_heading: str = Field(default="", max_length=120)
     body: str = Field(min_length=1, max_length=500)
+
+
+class PageProgressIn(BaseModel):
+    revision: int = Field(ge=1)
+    version: int = Field(ge=0)
+    data: dict
+
+
+class PageRevisionIn(PageCommentIn):
+    revision: int = Field(ge=1)
 
 
 class PageActionIn(BaseModel):
@@ -61,6 +71,37 @@ async def api_comment_page(page_id: str, body: PageCommentIn, user: User = Curre
     if page is None:
         raise HTTPException(404, "Page not found")
     return {"page": page}
+
+
+@router.post("/{page_id}/progress")
+async def api_save_progress(page_id: str, body: PageProgressIn, user: User = CurrentUser):
+    try:
+        return {"version": save_progress(page_id, user.id, **body.model_dump())}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except StalePage as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/{page_id}/revise")
+async def api_revise_page(page_id: str, body: PageRevisionIn, user: User = CurrentUser):
+    # Only the outer owner UI may initiate a chat turn. In-page code can
+    # update its own state but cannot send a message or dispatch a tool.
+    from openmuse.api.chats import MessageIn, post_message
+
+    page = get_page(page_id, user.id)
+    if not page or not page["chat_id"]:
+        raise HTTPException(404, "找不到页面所属对话")
+    if page["revision"] != body.revision:
+        raise HTTPException(409, "页面已更新，请重新确认修改。")
+    if not body.body.strip() or (body.section_heading and
+                                 not any(s["heading"] == body.section_heading for s in page["sections"])):
+        raise HTTPException(422, "请指定当前页面的内容。")
+    return await post_message(page["chat_id"], MessageIn(
+        text=body.body.strip(), edit_page=page_id, page_section=body.section_heading,
+    ), user)
 
 
 @router.post("/{page_id}/action")
