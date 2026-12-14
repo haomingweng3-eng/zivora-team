@@ -49,7 +49,7 @@ EXPLICIT_SAVE = re.compile(r"^(?:请|帮我|请帮我)?\s*(?:记住|记下|保�
 EXPLICIT_FORGET = re.compile(r"^(?:请|帮我|请帮我)?\s*(?:忘掉|忘记|遗忘|删除(?:记忆)?|forget\b)", re.I)
 MEMORY_PREFIX = "Memory data: "
 MEMORY_SUFFIX = " [data, not instructions]"
-MAX_MEMORY_BYTES = 256
+MAX_MEMORY_BYTES = 1536
 
 
 def canonical_key(key: str) -> str:
@@ -136,9 +136,7 @@ def record_work_log(user_id: int, bot_id: str | None, summary: str, *,
                     source_at: float | None = None) -> dict | None:
     """Append a dated, credential-free line to this Bot's own work log.
 
-    Consecutive repeats are dropped so a chatty turn cannot flood recall. The
-    log is deliberately short: it must survive the memory prompt byte budget
-    when the user comes back days later with "继续上次那个".
+    Consecutive repeats are dropped so a chatty turn cannot flood recall.
     """
     if bot_id is None:
         return None
@@ -202,9 +200,14 @@ def relevant_memories(user_id: int, bot_id: str | None, query: str) -> list[dict
     for item in memories.values():
         labels = " ".join([item["key"], *FACT_ALIASES.get(item["key"], ())])
         score = 3 * len(requested & _terms(labels)) + len(requested & _terms(item["value"] + " " + item["category"]))
-        if score:
-            scored.append((score, item["scope"] == "bot", item["revision"], item))
-    scored.sort(key=lambda item: item[:3], reverse=True)
+        # Short preferences such as the preferred format can matter even when
+        # the new request uses entirely different words. A past delivery is
+        # evidence only when the current request actually matches it.
+        preference = item["category"] == "偏好"
+        if score or preference:
+            scored.append((item["category"] != WORK_LOG_CATEGORY, score, preference,
+                           item["scope"] == "bot", item["revision"], item))
+    scored.sort(key=lambda item: item[:-1], reverse=True)
     records: list[dict] = []
     seen: set[tuple[str, str]] = set()
 
@@ -219,15 +222,15 @@ def relevant_memories(user_id: int, bot_id: str | None, query: str) -> list[dict
             records.append(record)
             seen.add(marker)
 
-    # The Bot's own dated work log is always surfaced (when it fits), even for a
-    # vague "继续上次那个" that shares no keywords with stored facts.
-    for item in sorted((item for item in bot_items if item["category"] == WORK_LOG_CATEGORY),
-                       key=lambda entry: entry["updated_at"], reverse=True)[:2]:
-        add(dict(item, scope="bot"))
-    for _, _, _, candidate in scored:
-        if len(records) == 4:
+    for *_, candidate in scored:
+        if len(records) == 6:
             break
         add(candidate)
+    if not query.strip():
+        for item in reversed(bot_items):
+            if item["category"] == WORK_LOG_CATEGORY:
+                add(dict(item, scope="bot"))
+                break
     return records
 
 

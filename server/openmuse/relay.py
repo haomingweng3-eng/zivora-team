@@ -229,7 +229,9 @@ class Relay:
                 data = message.data or {}
                 text = str(data.get("text") or "").strip()
                 chat_row = db.chat(chat_id)
-                if chat_row is not None and text and data.get("status") == "completed":
+                owner = db.user(user_id)
+                if (chat_row is not None and not chat_row.hidden and text and data.get("status") == "completed"
+                        and owner and owner.settings.get("memory", True) and owner.settings.get("memory_auto", True)):
                     from openmuse.memory_tools import record_work_log
 
                     # The result event carries its task_id; a newer chat question may be unrelated.

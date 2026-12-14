@@ -79,7 +79,7 @@ from openmuse.api.connectors import tool_connector
 from openmuse.web_search_tools import fetch_webpage, web_search
 from openmuse.weather_tools import weather_report
 from openmuse.state import app_state
-from openmuse.collaboration import ASSIGNMENT, delegate_to_bot, delegation_status, peer_roster, report_to_coordinator
+from openmuse.collaboration import delegate_to_bot, delegation_status, peer_roster, report_to_coordinator
 from openmuse.routine_watch import CONDITIONAL, WATCH_CONDITION, WATCH_PREFIX, WATCH_TOPIC, check_page, check_url, register_followup, watch_links
 from work_agent_sdk.core.hooks import Hooks
 from openmuse.work_updates import (
@@ -94,8 +94,12 @@ class MemoryWriter(Hooks):
         try:
             from openmuse.recall import record_memory
             text = getattr(message, "text", "") or ""
-            chat_id = getattr(ctx, "root_id", None) or getattr(ctx, "session_id", "")
-            record_memory(chat_id, "", text)
+            chat = app_state().db.chat(ctx.root_id)
+            if not chat or chat.hidden or CREDENTIAL.search(text) or text.startswith("[quiet]"):
+                return
+            user = app_state().db.user(chat.user_id)
+            if user and user.settings.get("memory", True) and user.settings.get("memory_auto", True):
+                record_memory(chat.id, "", text)
         except Exception:
             pass
         return None
@@ -176,7 +180,8 @@ def turn_work_summary(current: list[Any], message: Any) -> str:
 
 def remember_work(ctx: Any, user: User | None, summary: str, message_id: str | None = None) -> None:
     chat = app_state().db.chat(ctx.root_id)
-    if user is None or chat is None or chat.hidden or not chat.bot_id or not user.settings.get("memory", True):
+    if (user is None or chat is None or chat.hidden or not chat.bot_id
+            or not user.settings.get("memory", True) or not user.settings.get("memory_auto", True)):
         return
     record_work_log(user.id, chat.bot_id, summary, message_id=message_id)
 
@@ -705,6 +710,8 @@ async def recall_past(
     chat = app_state().db.chat(ctx.root_id)
     if chat is None:
         raise ToolError("无法确定对话归属", code="missing_chat")
+    if chat.hidden or not app_state().db.user(chat.user_id).settings.get("memory", True):
+        raise ToolError("当前会话未启用历史记忆。", code="memory_disabled")
     mem_hits, past_hits = await asyncio.gather(
         asyncio.to_thread(search_memories, chat.user_id, query, limit=limit, exclude_chat=chat.id),
         asyncio.to_thread(search_past, chat.user_id, query, limit=limit, exclude_chat=chat.id),
@@ -998,10 +1005,11 @@ def workflow_hint(skills, text):
     for skill in skills:
         if not skill["reviewed"]:
             continue
-        description = skill["name"] + " " + skill["body"][:200]
-        if terms.intersection(tokenize(description)):
-            candidates[skill["id"]] = description
-    ids = rank(text, list(candidates.items()), 3)
+        candidates[skill["id"]] = skill["name"] + " " + skill["body"][:140]
+    # Rank a small directory and let the model judge descriptions even for
+    # paraphrases with no lexical overlap. Only a strong match inlines steps.
+    ids = rank(text, list(candidates.items()), 4)
+    ids.extend(key for key in candidates if key not in ids and len(ids) < 4)
     if not ids:
         return ""
     best = next(s for s in skills if s["id"] == ids[0])
@@ -1095,15 +1103,16 @@ class Safety(Hooks):
             return Deny("被组织的安全策略拦截" + (f"：{reason}" if reason else ""), code="policy_denied")
         keep_latest_tool_view(request.messages)
         user = await user_of(ctx)
+        isolated = app_state().db.delegation_for_chat(ctx.root_id)
         if user is not None:
             await app_state().browser_handoff.observe_plan(user.id, ctx.session_id)
-            if user.settings.get("memory", True):
+            if not isolated and user.settings.get("memory", True):
                 db = app_state().db
                 chat = db.chat(ctx.root_id)
                 bot_id = chat.bot_id if chat else None
                 # SDK converts workspace context into synthetic UserMessages without a turn ID.
                 query = next((m for m in reversed(request.messages)
-                              if (m.role == "user" and m.turn_id is not None) or getattr(m, "kind", None) == ASSIGNMENT), None)
+                              if (m.role == "user" and m.turn_id is not None) or getattr(m, "kind", None) == "schedule.fired"), None)
                 if query is not None:
                     key = (user.id, bot_id, ctx.session_id, ctx.turn_id, query.id)
                     revision = db.memory_revision(user.id, bot_id)
@@ -1117,12 +1126,12 @@ class Safety(Hooks):
                     if len(self._memory_cache) > 128:
                         self._memory_cache.popitem(last=False)
                     request.system += fragment
-                    if (ctx.session_id == ctx.root_id and ctx.turn.source == "user"
-                            and not db.delegation_for_chat(ctx.root_id)):
-                        request.system += workflow_hint(db.skills(user.id), query.text)
+            if not isolated and ctx.session_id == ctx.root_id and ctx.turn.source == "user":
+                original = next((m for m in request.messages if m.role == "user" and m.turn_id == ctx.turn_id), None)
+                if original:
+                    request.system += workflow_hint(app_state().db.skills(user.id), original.text)
 
         scheduled = getattr(getattr(ctx, "turn", None), "source", "") == "schedule"
-        isolated = app_state().db.delegation_for_chat(ctx.root_id)
         if isolated:
             request.tools = [t for t in request.tools if t["name"] not in ISOLATED_PEER_DENY
                              and not t["name"].startswith(("browser_", "computer_", "schedule_", "mcp__", "plugin__"))]
@@ -1152,6 +1161,8 @@ class Safety(Hooks):
 
     async def before_turn_end(self, ctx, message):
         if not (ctx.turn and ctx.turn.source == "user" and ctx.session_id == ctx.root_id):
+            return None
+        if (message.text or "").startswith("[quiet]"):
             return None
         summary = reply_summary(getattr(message, "text", ""))
         user = await user_of(ctx)
