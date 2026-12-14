@@ -97,7 +97,7 @@ class Discovery:
 
             if ns.startswith("plugin:"):
                 slug = ns.removeprefix("plugin:").strip()
-                res = await plugin_runtime.execute_plugin_endpoint(user.id, slug, tname, args)
+                res = await plugin_runtime.execute_plugin_endpoint(user.id, slug, tname, args, bot_id=bot_id)
                 return json.dumps(res, ensure_ascii=False)
 
             if ns in {"builtin", ""}:

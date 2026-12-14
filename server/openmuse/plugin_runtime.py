@@ -88,12 +88,12 @@ def list_bot_plugins(user_id: int, bot_id: str = "") -> list[dict[str, Any]]:
         con.close()
 
 
-def get_plugin_by_slug(user_id: int, slug: str) -> dict[str, Any] | None:
+def get_plugin_by_slug(user_id: int, slug: str, *, include_unpublished_owner: bool = True) -> dict[str, Any] | None:
     con = _con()
     try:
         row = con.execute(
-            "SELECT * FROM plugins WHERE slug = ? AND (published = 1 OR publisher_user_id = ?) LIMIT 1",
-            (slug.strip(), user_id),
+            "SELECT * FROM plugins WHERE slug = ? AND (published = 1 OR (? AND publisher_user_id = ?)) LIMIT 1",
+            (slug.strip(), 1 if include_unpublished_owner else 0, user_id),
         ).fetchone()
         if not row:
             return None
@@ -112,6 +112,7 @@ async def execute_plugin_endpoint(
     plugin_slug: str,
     endpoint_name: str,
     arguments: dict[str, Any] | None = None,
+    bot_id: str = "",
     timeout: float = 25.0,
 ) -> dict[str, Any]:
     plugin = get_plugin_by_slug(user_id, plugin_slug)
@@ -125,6 +126,26 @@ async def execute_plugin_endpoint(
         raise ToolError(f"Endpoint {endpoint_name!r} not found in plugin {plugin_slug!r}.", code="not_found")
 
     args = dict(arguments or {})
+    # Bot-level configuration supplies defaults while explicit call arguments win.
+    # This makes the install/configure/test lifecycle useful without ever placing
+    # credentials in the shared plugin manifest.
+    if bot_id:
+        con = _con()
+        try:
+            install = con.execute(
+                "SELECT config FROM plugin_installs WHERE bot_id = ? AND plugin_id = ?",
+                (bot_id, plugin["id"]),
+            ).fetchone()
+        finally:
+            con.close()
+        if install:
+            try:
+                configured = json.loads(install["config"] or "{}")
+            except (TypeError, json.JSONDecodeError):
+                configured = {}
+            if isinstance(configured, dict):
+                defaults = {str(k): v for k, v in configured.items() if str(k) not in args}
+                args = {**defaults, **args}
     raw_path = str(ep.get("path") or "/")
     used_keys: set[str] = set()
 

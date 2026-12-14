@@ -79,8 +79,11 @@ async def list_plugins(user: User = CurrentUser):
     try:
         rows = [dict(r) for r in con.execute(
             "SELECT * FROM plugins WHERE published = 1 OR publisher_user_id = ? ORDER BY created_at DESC", (user.id,))]
+        # An install is scoped to the owner's Bot.  Returning every user's
+        # bot/plugin relation leaked private workspace structure to any client.
         mine = [dict(r) for r in con.execute(
-            "SELECT plugin_id, bot_id FROM plugin_installs")]
+            "SELECT pi.plugin_id, pi.bot_id, pi.config FROM plugin_installs pi "
+            "JOIN bots b ON b.id = pi.bot_id WHERE b.user_id = ?", (user.id,))]
     finally:
         con.close()
     return {"plugins": [_row(r) for r in rows], "installs": mine}
@@ -160,6 +163,114 @@ async def install_plugin(plugin_id: str, bot_id: str, user: User = CurrentUser):
     return {"ok": True, "plugin": plugin_id, "bot": bot_id}
 
 
+class PluginConfigIn(BaseModel):
+    config: dict[str, Any] = Field(default_factory=dict, max_length=100)
+
+
+class PluginTestIn(BaseModel):
+    endpoint: str = Field(default="", max_length=64)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+def _owned_plugin(con, plugin_id: str, user_id: int):
+    row = con.execute(
+        "SELECT * FROM plugins WHERE id = ? AND (published = 1 OR publisher_user_id = ?)",
+        (plugin_id, user_id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "插件不存在")
+    return row
+
+
+@router.delete("/plugins/{plugin_id}")
+async def delete_plugin(plugin_id: str, user: User = CurrentUser):
+    """下架并删除自己发布的插件及其安装关系。"""
+    con = _con()
+    try:
+        row = con.execute("SELECT publisher_user_id FROM plugins WHERE id = ?", (plugin_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "插件不存在")
+        if int(row["publisher_user_id"]) != int(user.id):
+            raise HTTPException(403, "只有发布者可以删除插件")
+        con.execute("DELETE FROM plugin_installs WHERE plugin_id = ?", (plugin_id,))
+        con.execute("DELETE FROM plugin_accounts WHERE plugin_id = ?", (plugin_id,))
+        con.execute("DELETE FROM plugins WHERE id = ?", (plugin_id,))
+        con.commit()
+    finally:
+        con.close()
+    return {"ok": True, "plugin": plugin_id}
+
+
+@router.delete("/plugins/{plugin_id}/install")
+async def uninstall_plugin(plugin_id: str, bot_id: str, user: User = CurrentUser):
+    """Remove one plugin from one of the user's Bots without deleting the plugin."""
+    if app_state().db.bot(user.id, bot_id) is None:
+        raise HTTPException(404, "Bot 不存在")
+    con = _con()
+    try:
+        _owned_plugin(con, plugin_id, user.id)
+        deleted = con.execute(
+            "DELETE FROM plugin_installs WHERE plugin_id = ? AND bot_id = ?", (plugin_id, bot_id)
+        ).rowcount
+        con.commit()
+    finally:
+        con.close()
+    if not deleted:
+        raise HTTPException(404, "插件尚未安装到这个 Bot")
+    return {"ok": True, "plugin": plugin_id, "bot": bot_id}
+
+
+@router.put("/plugins/{plugin_id}/config")
+async def configure_plugin(plugin_id: str, bot_id: str, body: PluginConfigIn, user: User = CurrentUser):
+    """Store non-secret per-Bot defaults used by dynamic endpoint calls."""
+    if app_state().db.bot(user.id, bot_id) is None:
+        raise HTTPException(404, "Bot 不存在")
+    con = _con()
+    try:
+        _owned_plugin(con, plugin_id, user.id)
+        row = con.execute(
+            "SELECT 1 FROM plugin_installs WHERE plugin_id = ? AND bot_id = ?", (plugin_id, bot_id)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "插件尚未安装到这个 Bot")
+        config = {str(k): v for k, v in body.config.items() if str(k).strip() and not str(k).lower().endswith(("token", "secret", "password", "api_key"))}
+        con.execute(
+            "UPDATE plugin_installs SET config = ?, created_at = ? WHERE plugin_id = ? AND bot_id = ?",
+            (json.dumps(config, ensure_ascii=False), time.time(), plugin_id, bot_id),
+        )
+        con.commit()
+    finally:
+        con.close()
+    return {"ok": True, "plugin": plugin_id, "bot": bot_id, "config": config}
+
+
+@router.post("/plugins/{plugin_id}/test")
+async def test_plugin(plugin_id: str, body: PluginTestIn | None = None, user: User = CurrentUser):
+    """Run a read-only GET endpoint as a live connectivity check."""
+    from openmuse import plugin_runtime
+
+    con = _con()
+    try:
+        row = _owned_plugin(con, plugin_id, user.id)
+        manifest = json.loads(row["manifest"] or "{}")
+        endpoints = [e for e in (manifest.get("endpoints") or []) if isinstance(e, dict)]
+        requested = (body.endpoint if body else "").strip()
+        ep = next((e for e in endpoints if e.get("name") == requested), None) if requested else None
+        ep = ep or next((e for e in endpoints if str(e.get("method", "GET")).upper() in {"GET", "HEAD"}), None)
+        if ep is None:
+            raise HTTPException(422, "插件没有可用于连通性测试的 GET endpoint")
+        endpoint_name = str(ep.get("name") or "")
+        args = body.arguments if body else {}
+        result = await plugin_runtime.execute_plugin_endpoint(user.id, str(row["slug"]), endpoint_name, args)
+        return {"ok": bool(result.get("ok")), "endpoint": endpoint_name, "status_code": result.get("status_code"), "url": result.get("url"), "data": result.get("data")}
+    except HTTPException:
+        raise
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "error": str(error)[:500]}
+    finally:
+        con.close()
+
+
 class AccountIn(BaseModel):
     credential_ref: str = Field(default="", max_length=200)
 
@@ -172,8 +283,7 @@ async def connect_account(plugin_id: str, body: AccountIn, user: User = CurrentU
     """
     con = _con()
     try:
-        if con.execute("SELECT id FROM plugins WHERE id = ?", (plugin_id,)).fetchone() is None:
-            raise HTTPException(404, "插件不存在")
+        _owned_plugin(con, plugin_id, user.id)
         con.execute(
             "INSERT OR REPLACE INTO plugin_accounts (user_id, plugin_id, credential_ref, created_at) VALUES (?,?,?,?)",
             (user.id, plugin_id, body.credential_ref, time.time()),
