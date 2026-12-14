@@ -114,6 +114,57 @@ def _clip(value: Any, limit: int = MAX_DATA) -> Any:
     return {"truncated": text[:limit]}
 
 
+_STATIC_LABELS: dict[str, str] = {
+    "draft_email": "正在起草邮件",
+    "revise_email": "正在修改邮件草稿",
+    "recall_past": "正在查找历史对话记忆",
+    "search_work_log": "正在检索工作记录",
+    "search_hotels": "正在查询酒店信息",
+    "fetch_webpage": "正在读取网页内容",
+    "fetch_url": "正在读取网页内容",
+    "list_persistent_pages": "正在查看持久化页面",
+    "create_interactive_chart": "正在生成交互式图表",
+    "render_data_chart": "正在生成高清数据图表",
+    "create_interactive_map": "正在生成交互式地图",
+    "create_weekly_schedule": "正在排布交互式周日程",
+    "create_budget_planner": "正在生成预算核算视图",
+    "create_project_board": "正在生成项目看板",
+    "create_pptx": "正在生成演示文稿 (PPTX)",
+    "create_xlsx": "正在生成数据表格 (XLSX)",
+    "create_docx": "正在生成正式文档 (DOCX)",
+    "create_pdf": "正在排版生成 PDF 报告",
+    "inspect_zip": "正在检查压缩包内容",
+    "create_zip": "正在打包压缩文件",
+    "learn_skill": "正在记住这个工作套路",
+    "load_workflow_skill": "正在加载已学技能",
+    "scout_automations": "正在扫描可自动化工作流",
+    "create_partner_bot": "正在创建协作伙伴 Bot",
+    "list_remote_mcp_tools": "正在发现远程 MCP 工具",
+    "call_remote_mcp_tool": "正在调用外部 MCP 服务",
+    "fetch_mcp_app_ui": "正在加载 MCP 交互界面",
+    "manage_todos": "正在更新待办清单",
+    "manage_routine": "正在配置定时例行任务",
+    "watch_page": "正在设置网页变化监控",
+    "compare_options": "正在整理多维对比方案",
+    "explore_collection": "正在筛选比对候选列表",
+    "save_memory": "正在写入长期记忆",
+    "list_memories": "正在读取长期记忆",
+    "forget_memory": "正在更新长期记忆",
+}
+
+_QUERY_LABELS: dict[str, tuple[str, str]] = {
+    "deep_research": ("topic", "正在深度研究"),
+    "web_search": ("query", "正在联网搜索"),
+    "search_web": ("query", "正在联网搜索"),
+    "search_images": ("query", "正在查找相关图片"),
+    "search_papers": ("query", "正在检索学术论文"),
+    "search_places": ("query", "正在搜索地点信息"),
+    "inspect_github_repo": ("repo", "正在分析 GitHub 仓库"),
+    "upsert_persistent_page": ("title", "正在更新持久化页面"),
+    "create_canvas_page": ("page_title", "正在构建交互画布"),
+}
+
+
 def activity_label(name: str, args: dict[str, Any]) -> str:
     """Only display task metadata. Never use raw tool previews for status."""
     def field(key: str) -> str:
@@ -136,8 +187,11 @@ def activity_label(name: str, args: dict[str, Any]) -> str:
         return f'正在查{field("city")}{day}的天气'
     if name == "agent" and args.get("agent") == "workspace_worker":
         return "正在工作电脑上处理任务"
-    return {"draft_email": "正在起草邮件", "revise_email": "正在修改邮件草稿",
-            "recall_past": "正在查找之前的对话"}.get(name, "")
+    if name in _QUERY_LABELS:
+        key, prefix = _QUERY_LABELS[name]
+        val = field(key)
+        return f"{prefix}「{val}」" if val else prefix
+    return _STATIC_LABELS.get(name, "")
 
 
 class Converter:

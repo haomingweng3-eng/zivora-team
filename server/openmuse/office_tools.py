@@ -492,12 +492,7 @@ async def create_pdf(
         "</style></head><body>" + "".join(parts) + "</body></html>"
     )
     async with async_playwright() as pw:
-        chrome_bin = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-        import os
-        launch_kwargs: dict[str, Any] = {}
-        if os.path.exists(chrome_bin):
-            launch_kwargs["executable_path"] = chrome_bin
-        browser = await pw.chromium.launch(**launch_kwargs)
+        browser = await _launch_headless_chrome(pw)
         try:
             page = await browser.new_page()
             await page.set_content(doc_html, wait_until="load")
@@ -782,3 +777,169 @@ render();
 </script></body></html>"""
     name = _safe_filename(title, ".html", "weekly_schedule")
     return await _deliver_bytes(ctx, name, page_html.encode("utf-8"), "text/html", f"交互式周日程表（{len(blocks)} 个时段块）")
+
+
+async def _launch_headless_chrome(pw: Any):
+    """Launch headless Chromium using system Chrome when present so macOS CJK fonts render crisply."""
+    import os
+    chrome_bin = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    launch_kwargs: dict[str, Any] = {}
+    if os.path.exists(chrome_bin):
+        launch_kwargs["executable_path"] = chrome_bin
+    return await pw.chromium.launch(**launch_kwargs)
+
+
+async def build_chart_png_bytes(
+    *,
+    title: str,
+    x_labels: list[str],
+    series: list[dict[str, Any]],
+    chart_type: str = "line",
+    y_label: str = "",
+    unit: str = "",
+    subtitle: str = "",
+    source_note: str = "",
+) -> bytes:
+    """Render a crisp 2400x1360 high-DPI PNG data chart via headless Chrome."""
+    from playwright.async_api import async_playwright
+
+    payload = {
+        "title": title.strip(),
+        "subtitle": subtitle.strip(),
+        "x_labels": [str(x) for x in x_labels],
+        "series": [{"name": str(s["name"]), "values": [float(v) for v in s["values"]]} for s in series],
+        "chart_type": chart_type if chart_type in ("line", "bar") else "line",
+        "y_label": y_label.strip(),
+        "unit": unit.strip(),
+        "source_note": source_note.strip(),
+    }
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    chart_html = f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><style>
+*{{box-sizing:border-box}}
+body{{margin:0;width:1200px;height:680px;background:#faf9f6;color:#1e293b;font-family:-apple-system,'PingFang SC','Hiragino Sans GB','Noto Sans CJK SC',sans-serif;padding:28px 34px 22px}}
+.hdr{{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px}}
+h1{{margin:0;font-size:24px;font-weight:700;letter-spacing:-0.2px;color:#0f172a}}
+.sub{{margin:4px 0 0;font-size:13px;color:#64748b}}
+.leg{{display:flex;gap:16px;align-items:center;font-size:13px;color:#334155;padding-top:4px}}
+.leg-item{{display:flex;align-items:center;gap:6px}}
+.dot{{width:10px;height:10px;border-radius:50%;display:inline-block}}
+svg{{width:1132px;height:550px;display:block}}
+.foot{{font-size:11.5px;color:#64748b;margin-top:4px}}
+</style></head><body>
+<div class="hdr"><div><h1 id="t"></h1><div class="sub" id="sub"></div></div><div class="leg" id="leg"></div></div>
+<svg id="svg" viewBox="0 0 1132 550"></svg>
+<div class="foot" id="foot"></div>
+<script>
+const D={safe_json};
+const PALETTE=['#c2410c','#2563eb','#059669','#7c3aed','#db2777'];
+document.getElementById('t').textContent=D.title;
+document.getElementById('sub').textContent=D.subtitle;
+document.getElementById('foot').textContent=D.source_note;
+const leg=document.getElementById('leg');
+D.series.forEach((s,i)=>{{
+  const el=document.createElement('div');el.className='leg-item';
+  el.innerHTML='<span class="dot" style="background:'+PALETTE[i%PALETTE.length]+'"></span><span></span>';
+  el.querySelector('span:last-child').textContent=s.name;leg.append(el);
+}});
+const svg=document.getElementById('svg'),ns='http://www.w3.org/2000/svg';
+const add=(t,a,p=svg)=>{{const n=document.createElementNS(ns,t);for(const [k,v] of Object.entries(a||{{}}))n.setAttribute(k,v);p.append(n);return n}};
+const W=1132,H=550,P={{l:72,r:42,t:24,b:58}},pw=W-P.l-P.r,ph=H-P.t-P.b,ix=26,ipw=pw-ix*2;
+const allV=D.series.flatMap(s=>s.values);
+let minV=Math.min(...allV),maxV=Math.max(...allV);
+if(D.chart_type==='bar') minV=Math.min(0,minV);
+const span=Math.max(1e-6,maxV-minV);
+minV=Math.floor((minV-span*0.14)*10)/10;
+maxV=Math.ceil((maxV+span*0.18)*10)/10;
+const n=Math.max(1,D.x_labels.length);
+const xAt=i=>n===1?P.l+pw/2:P.l+ix+(i/(n-1))*ipw;
+const yAt=v=>P.t+ph-((v-minV)/(maxV-minV))*ph;
+for(let g=0;g<=5;g++){{
+  const v=minV+(maxV-minV)*(g/5),y=yAt(v);
+  add('line',{{x1:P.l,y1:y,x2:W-P.r,y2:y,stroke:'#e2e8f0','stroke-width':1}});
+  const tx=add('text',{{x:P.l-10,y:y+4,'text-anchor':'end','font-size':12,fill:'#64748b'}});
+  tx.textContent=(Number.isInteger(v)?v:v.toFixed(1))+D.unit;
+}}
+if(D.y_label){{
+  const yl=add('text',{{x:18,y:P.t+ph/2,'text-anchor':'middle','font-size':12,fill:'#475569',transform:'rotate(-90 18 '+(P.t+ph/2)+')'}});
+  yl.textContent=D.y_label;
+}}
+D.x_labels.forEach((lb,i)=>{{
+  const x=D.chart_type==='bar'?P.l+(i+0.5)*(pw/n):xAt(i);
+  add('line',{{x1:x,y1:P.t,x2:x,y2:P.t+ph,stroke:'#f1f5f9','stroke-width':1}});
+  const tx=add('text',{{x:x,y:P.t+ph+24,'text-anchor':'middle','font-size':12.5,fill:'#334155'}});
+  tx.textContent=lb;
+}});
+add('line',{{x1:P.l,y1:P.t+ph,x2:W-P.r,y2:P.t+ph,stroke:'#cbd5e1','stroke-width':1.5}});
+if(D.chart_type==='line'&&D.series.length===2&&D.series[0].values.length===n&&D.series[1].values.length===n){{
+  const top=D.series[0].values.map((v,i)=>xAt(i).toFixed(1)+','+yAt(v).toFixed(1));
+  const bot=[...D.series[1].values].reverse().map((v,ri)=>xAt(n-1-ri).toFixed(1)+','+yAt(v).toFixed(1));
+  add('polygon',{{points:[...top,...bot].join(' '),fill:'#f59e0b1a'}});
+}}
+if(D.chart_type==='bar'){{
+  const sc=D.series.length,gw=pw/n,bw=Math.min(44,(gw*0.72)/sc);
+  D.series.forEach((s,si)=>{{
+    const col=PALETTE[si%PALETTE.length];
+    s.values.slice(0,n).forEach((v,i)=>{{
+      const x=P.l+i*gw+(gw-bw*sc)/2+si*bw,y=yAt(v),y0=yAt(0);
+      add('rect',{{x:x,y:Math.min(y,y0),width:bw-2,height:Math.max(2,Math.abs(y0-y)),rx:4,fill:col}});
+      const lb=add('text',{{x:x+(bw-2)/2,y:y-6,'text-anchor':'middle','font-size':11.5,'font-weight':'600',fill:col}});
+      lb.textContent=(Number.isInteger(v)?v:v.toFixed(1))+D.unit;
+    }});
+  }});
+}}else{{
+  D.series.forEach((s,si)=>{{
+    const col=PALETTE[si%PALETTE.length],pts=s.values.slice(0,n).map((v,i)=>[xAt(i),yAt(v),v]);
+    add('polyline',{{points:pts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' '),fill:'none',stroke:col,'stroke-width':2.6}});
+    pts.forEach(([x,y,v])=>{{
+      add('circle',{{cx:x,cy:y,r:4.5,fill:col,stroke:'#faf9f6','stroke-width':2}});
+      const dy=si===1&&D.series.length===2?17:-10;
+      const lb=add('text',{{x:x,y:y+dy,'text-anchor':'middle','font-size':12,'font-weight':'600',fill:col}});
+      lb.textContent=(Number.isInteger(v)?v:v.toFixed(1))+D.unit;
+    }});
+  }});
+}}
+</script></body></html>"""
+
+    async with async_playwright() as pw:
+        browser = await _launch_headless_chrome(pw)
+        try:
+            page = await browser.new_page(viewport={"width": 1200, "height": 680}, device_scale_factor=2)
+            await page.set_content(chart_html, wait_until="load")
+            return await page.screenshot(type="png")
+        finally:
+            await browser.close()
+
+
+@tool(
+    description=(
+        "Render a crisp 2400x1360 high-DPI PNG line or bar chart image with labeled data points, CJK fonts, "
+        "shaded range (for 2 line series like high/low temp), and source footer, then immediately publish it "
+        "inline in chat AND into the Bot Library (资料库). Use whenever the user asks for a PNG chart, temperature "
+        "trend image, or plot image."
+    )
+)
+async def render_data_chart(
+    ctx,
+    title: Annotated[str, Field(description="Chart title", min_length=1, max_length=120)],
+    x_labels: Annotated[list[str], Field(min_length=1, max_length=60, description="X-axis labels")],
+    series: Annotated[list[ChartSeries], Field(min_length=1, max_length=6, description="Numeric data series")],
+    chart_type: Annotated[str, Field(description="'line' or 'bar'")] = "line",
+    y_label: Annotated[str, Field(description="Optional Y-axis title")] = "",
+    unit: Annotated[str, Field(description="Value unit suffix, e.g. '°C', '%'")] = "",
+    subtitle: Annotated[str, Field(description="Optional subtitle")] = "",
+    source_note: Annotated[str, Field(description="Data source & query timestamp note for footer")] = "",
+    filename: Annotated[str, Field(description="Optional filename ending in .png")] = "",
+) -> str:
+    png_bytes = await build_chart_png_bytes(
+        title=title,
+        x_labels=list(x_labels),
+        series=[{"name": s.name, "values": s.values} for s in series],
+        chart_type=chart_type,
+        y_label=y_label,
+        unit=unit,
+        subtitle=subtitle,
+        source_note=source_note,
+    )
+    name = _safe_filename(filename or title, ".png", "chart")
+    return await _deliver_bytes(ctx, name, png_bytes, "image/png", f"高清数据图表（2400×1360）")

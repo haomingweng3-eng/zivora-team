@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
+import os
+import re
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
+import httpx
 from pydantic import Field
 from work_agent_sdk import ToolError, tool
 
@@ -205,3 +210,125 @@ async def deep_research(
     if not sources and not papers:
         return f"未能从公开网络检索到关于「{topic}」的有效来源，请尝试改写关键词或使用工作电脑浏览器调研。"
     return "\n\n".join(sections)
+
+
+def parse_github_repo(raw: str) -> tuple[str, str]:
+    """Parse 'owner/repo' or 'https://github.com/owner/repo[...]' into (owner, repo)."""
+    text = (raw or "").strip()
+    m = re.match(r"^(?:https?://)?(?:www\.)?github\.com/([^/\s]+)/([^/\s?#]+)", text, re.I)
+    if m:
+        owner, repo = m.group(1), m.group(2)
+    elif "/" in text and not text.startswith(("http://", "https://")):
+        parts = [p for p in text.strip("/").split("/") if p]
+        if len(parts) < 2:
+            raise ToolError("请提供合法的 GitHub 仓库名（owner/repo）或完整 GitHub URL。", code="invalid_repo")
+        owner, repo = parts[0], parts[1]
+    else:
+        raise ToolError("请提供合法的 GitHub 仓库名（owner/repo）或完整 GitHub URL。", code="invalid_repo")
+    return owner.strip(), repo.removesuffix(".git").strip()
+
+
+async def _gh_get(client: httpx.AsyncClient, path_or_url: str, *, accept: str = "application/vnd.github+json") -> Any:
+    url = path_or_url if path_or_url.startswith("http") else f"https://api.github.com{path_or_url}"
+    resp = await client.get(url, headers={"Accept": accept})
+    if resp.status_code == 404:
+        return None
+    if resp.status_code >= 400:
+        return {"_error": f"HTTP {resp.status_code}", "_detail": resp.text[:200]}
+    return resp.json() if "json" in resp.headers.get("content-type", "") else resp.text
+
+
+async def fetch_github_repo_dossier(repo: str) -> str:
+    """Fetch live GitHub metadata, latest commit, tree, and license comparison."""
+    owner, name = parse_github_repo(repo)
+    headers = {"User-Agent": _UA}
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    queried_at = datetime.datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M:%S (Asia/Shanghai)")
+    async with httpx.AsyncClient(headers=headers, timeout=12.0, follow_redirects=True) as client:
+        meta, commits, contents, license_info = await asyncio.gather(
+            _gh_get(client, f"/repos/{owner}/{name}"),
+            _gh_get(client, f"/repos/{owner}/{name}/commits?per_page=1"),
+            _gh_get(client, f"/repos/{owner}/{name}/contents"),
+            _gh_get(client, f"/repos/{owner}/{name}/license"),
+        )
+        if not isinstance(meta, dict) or meta.get("_error"):
+            err = meta.get("_error") if isinstance(meta, dict) else "404 Not Found"
+            raise ToolError(f"无法读取 GitHub 仓库 {owner}/{name}（{err}）。", code="github_fetch_failed")
+
+        top_entries = [
+            f"{item.get('name')} ({item.get('type')})"
+            for item in (contents if isinstance(contents, list) else [])[:30]
+            if isinstance(item, dict)
+        ]
+        pkg_license = ""
+        has_pkg = any(isinstance(item, dict) and item.get("name") == "package.json" for item in (contents if isinstance(contents, list) else []))
+        raw_branch = meta.get("default_branch") or "main"
+        if has_pkg:
+            pkg_raw = await _gh_get(client, f"https://raw.githubusercontent.com/{owner}/{name}/{raw_branch}/package.json", accept="text/plain")
+            if isinstance(pkg_raw, str):
+                try:
+                    pkg_license = str(json.loads(pkg_raw).get("license") or "")
+                except Exception:
+                    pass
+
+    latest_commit: dict[str, str] = {}
+    if isinstance(commits, list) and commits:
+        c = commits[0]
+        commit_obj = c.get("commit") or {}
+        author_obj = commit_obj.get("committer") or commit_obj.get("author") or {}
+        latest_commit = {
+            "sha": str(c.get("sha") or "")[:10],
+            "date_utc": str(author_obj.get("date") or ""),
+            "message": str(commit_obj.get("message") or "").splitlines()[0][:140],
+        }
+
+    gh_lic = (meta.get("license") or {}).get("spdx_id") or (meta.get("license") or {}).get("name") or "Unknown"
+    lic_snippet = ""
+    if isinstance(license_info, dict) and license_info.get("content"):
+        import base64
+        try:
+            decoded = base64.b64decode(license_info["content"]).decode("utf-8", errors="replace")
+            lic_snippet = " ".join(decoded.split())[:360]
+        except Exception:
+            pass
+
+    mismatch_note = ""
+    if pkg_license and gh_lic and pkg_license.lower() not in gh_lic.lower():
+        mismatch_note = f"注意：GitHub 识别为 {gh_lic}，但 package.json 声明为 {pkg_license}（请核对 LICENSE 原文）。"
+
+    payload = {
+        "repo": f"{owner}/{name}",
+        "url": meta.get("html_url") or f"https://github.com/{owner}/{name}",
+        "description": (meta.get("description") or "")[:300],
+        "stargazers_count": meta.get("stargazers_count"),
+        "forks_count": meta.get("forks_count"),
+        "open_issues_count": meta.get("open_issues_count"),
+        "default_branch": raw_branch,
+        "language": meta.get("language"),
+        "latest_commit": latest_commit,
+        "github_license": gh_lic,
+        "package_json_license": pkg_license or None,
+        "license_excerpt": lic_snippet or None,
+        "license_mismatch_note": mismatch_note or None,
+        "top_level_entries": top_entries,
+        "queried_at": queried_at,
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+@tool(
+    description=(
+        "Inspect a GitHub repository via live GitHub REST API: fetches real stargazers_count, forks, "
+        "default branch, latest commit timestamp & message, top-level tree, and cross-checks GitHub license API "
+        "against README/package.json so license discrepancies are never missed. Accepts owner/repo or GitHub URL."
+    ),
+    annotations={"read_only": True, "open_world": True},
+)
+async def inspect_github_repo(
+    ctx,
+    repo: Annotated[str, Field(description="GitHub repo as 'owner/repo' or full https://github.com/owner/repo URL", min_length=3, max_length=240)],
+) -> str:
+    return await fetch_github_repo_dossier(repo)

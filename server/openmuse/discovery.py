@@ -13,11 +13,12 @@ _INTENT_HINTS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("calendar", re.compile(r"日程|日历|会议|纪要|约会|安排|计划|课表|下周|周日程|ics|calendar|meeting|schedule", re.I)),
     ("maps", re.compile(r"地图|路线|怎么去|导航|附近|餐厅|景点|美食|商圈|route|place|map", re.I)),
     ("routines", re.compile(r"定时|提醒|每天|每周|每月|例行|监控|网页变化|自动化|重复劳动|webhook|routine|schedule|scout", re.I)),
-    ("canvas", re.compile(r"画布|看板|互动页|页面|主页|持久化|仪表盘|图表|可视化|柱状图|折线图|饼图|预算|分配|canvas|page|board|chart|budget", re.I)),
+    ("canvas", re.compile(r"画布|看板|互动页|页面|主页|持久化|仪表盘|图表|可视化|柱状图|折线图|走势图|温度图|饼图|预算|分配|高清图|canvas|page|board|chart|budget|png", re.I)),
     ("office", re.compile(r"ppt|pptx|幻灯片|演示文稿|excel|xlsx|电子表格|word|docx|pdf|zip|压缩|打包|文档|报告", re.I)),
     ("todos", re.compile(r"待办|清单|todo|任务列表|记一下要做", re.I)),
-    ("visual", re.compile(r"深度研究|调研|对比分析|选购|推荐|路线|行程|周末|旅游|找图|搜图|配图|图片|照片|实拍|论文|文献|arxiv|paper|image|research", re.I)),
-    ("learn", re.compile(r"学习技能|记住流程|沉淀技能|新技能|创建伙伴|新建伙伴|创建bot|模板|skill|partner", re.I)),
+    ("visual", re.compile(r"深度研究|调研|对比分析|选购|推荐|路线|行程|周末|旅游|找图|搜图|配图|图片|照片|实拍|论文|文献|github\.com|开源|仓库|star|commit|许可证|arxiv|paper|image|research", re.I)),
+    ("learn", re.compile(r"学习技能|记住|分析套路|固定流程|以后每次|沉淀技能|新技能|创建伙伴|新建伙伴|创建bot|模板|skill|partner", re.I)),
+    ("mcp", re.compile(r"mcp|ext-apps|ui://|远程工具|连接器", re.I)),
     ("video", re.compile(r"b站|bilibili|视频|热榜|up主", re.I)),
 )
 
