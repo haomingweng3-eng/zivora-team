@@ -40,6 +40,10 @@
     <div id="device-header"><h2>工作电脑</h2><button type="button" id="device-refresh" disabled>刷新</button></div>
     <div id="computer" class="muted" aria-live="polite">读取中…</div>
   </section>
+  <details class="pref" id="background"><summary>例行任务 · 连接器权限</summary>
+    <p class="muted">勾选后，伙伴可在后台向该服务发送查询并读取结果。仅允许可信服务。新工具默认关闭，写入操作不可授权。</p>
+    <div id="grants" aria-live="polite"></div>
+  </details>
   <details class="pref"><summary>用量</summary><div id="usage" class="muted">读取中…</div></details>
   <details class="pref"><summary>通知</summary><div id="notify" class="muted">读取中…</div></details>
   <details class="pref"><summary>团队</summary><div id="teams" class="muted">读取中…</div></details>
@@ -110,6 +114,48 @@
   }
   (async () => {
     if (!(await ensure())) { document.querySelectorAll('.muted').forEach(e => e.textContent = '需要登录'); return; }
+    const panel = document.getElementById('background');
+    const grants = document.getElementById('grants');
+    async function loadGrants() {
+      const data = await get('/api/mcp/background');
+      grants.textContent = !data ? '读取失败，请重新展开。' : !data.servers.length ? '请先在「连接应用」中添加 MCP 服务。' : '';
+      for (const server of data?.servers || []) {
+        const title = document.createElement('h3');
+        title.textContent = server.name + ' · ' + server.scope;
+        grants.append(title);
+        if (!server.tools.length) grants.append(server.enabled ? '暂无可授权的只读工具' : '连接已停用');
+        for (const name of new Set([...server.tools, ...server.granted])) {
+          const label = document.createElement('label'), input = document.createElement('input');
+          label.className = 'row';
+          input.type = 'checkbox';
+          input.checked = server.granted.includes(name);
+          input.onchange = async () => {
+            const background = server.granted.filter(n => server.tools.includes(n) && n !== name);
+            if (input.checked) background.push(name);
+            grants.inert = true;
+            try {
+              const r = await fetch('/api/mcp/servers/'+encodeURIComponent(server.id), {
+                method:'PATCH', headers:{...H(), 'Content-Type':'application/json'},
+                body: JSON.stringify({background, version:server.version})
+              });
+              if (!r.ok) throw Error();
+              const updated = (await r.json()).server;
+              server.version = updated.updated_at;
+              server.granted = background;
+              if (!server.tools.includes(name)) label.remove();
+            } catch {
+              await loadGrants();
+              grants.prepend('保存失败，请核对当前权限后重试。');
+            } finally { grants.inert = false; }
+          };
+          label.append(name, input);
+          grants.append(label);
+        }
+      }
+    }
+    panel.ontoggle = () => { if (panel.open) loadGrants(); };
+    if (panel.open) loadGrants();
+
     refresh.onclick = refreshDevice;
     void refreshDevice();
     document.addEventListener('visibilitychange', () => {
