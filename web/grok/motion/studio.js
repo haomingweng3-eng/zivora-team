@@ -9,10 +9,10 @@ function reset() {
 }
 select.onchange=()=>{reset();schedule()};
 reset();
-for (const [i,id] of Object.keys(ZivoraSpec.clips).entries()) {
+for (const id of Object.keys(ZivoraSpec.clips)) {
   const b = document.createElement('button');
   b.textContent = ZivoraSpec.labels[id];
-  b.setAttribute('aria-pressed',i===0);
+  b.setAttribute('aria-pressed',id==='idle');
   b.onclick=()=>{
     document.querySelector('nav [aria-pressed=true]').setAttribute('aria-pressed',false);
     b.setAttribute('aria-pressed',true);
@@ -43,3 +43,18 @@ function run(now) {
   if (playing) schedule();
 }
 schedule();
+
+const input=document.querySelector('#definition'),feedback=document.querySelector('#feedback');
+document.querySelector('#brief').onclick=async()=>{
+  await navigator.clipboard.writeText(OpenBot.buildBrief(input.value).full);
+  feedback.textContent='提示词已复制，包含形态规范和 JSON 示例。';
+};
+document.querySelector('#trial').onclick=()=>{
+  const result=OpenBot.parseImport(input.value);
+  if(!result.ok){feedback.textContent=result.errors.join(' · ');return}
+  const asset={...result.values[0],id:'studio-preview'};
+  draw=ZivoraMotion.player(canvas,asset,'#4fc4eb');
+  select.selectedIndex=-1;
+  feedback.textContent='正在试演 '+asset.name+' · 仅本次预览';
+  schedule();
+};

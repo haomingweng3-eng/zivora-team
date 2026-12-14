@@ -1,3 +1,4 @@
+import Network
 import WebKit
 import AppKit
 import SQLite3
@@ -44,15 +45,68 @@ final class Whale: NSView {
     let activity = Activity(CommandLine.arguments.dropFirst().first ?? NSHomeDirectory() + "/.orca/demo-data/openmuse.db")
     private let surface = Surface(frame: .zero, configuration: WKWebViewConfiguration())
     private var previous = ""
-    private let pets = [("mini","小虎鲸"),("ray","蝠鲼"),("star","海星"),("shell","扇贝"),("tako","小章鱼"),("jelly","水母")]
-    private var pet = UserDefaults.standard.string(forKey:"oceanPet") ?? "mini"
-    @objc func choosePet(_ item:NSMenuItem) {
-        pet = pets[item.tag].0
-        UserDefaults.standard.set(pet, forKey:"oceanPet")
+    private let port = Int(CommandLine.arguments.dropFirst(2).first ?? "") ?? 18875
+    private var listener: NWListener?
+    private var current: NWConnection?
+    private var pet: [String:Any] = [:]
+    private var chat = ""
+    private var key: String { "ocean.v2.\(port)" }
+    private func restore() {
+        let data = UserDefaults.standard.dictionary(forKey:key)
+        pet = data?["look"] as? [String:Any] ?? ["avatar_id":UserDefaults.standard.string(forKey:"oceanPet") ?? "mini"]
+        chat = data?["chat"] as? String ?? ""
         previous = ""
-        tick()
+    }
+    private func receive(_ connection:NWConnection) {
+        connection.receiveMessage { data, _, _, error in
+            guard error == nil, let data else {
+                if self.current === connection { self.current=nil; self.restore() }
+                connection.cancel()
+                return
+            }
+            if let packet = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+               let look = packet["look"] as? [String:Any],
+               let chat = packet["chat"] as? String, look["avatar_id"] is String,
+               PropertyListSerialization.propertyList(look,isValidFor:.binary) {
+                self.current=connection
+                self.chat=chat
+                self.pet=look
+                if packet["preview"] as? Bool != true {
+                    UserDefaults.standard.set(["chat":chat,"look":look],forKey:self.key)
+                }
+                self.previous=""
+                self.tick()
+            }
+            self.receive(connection)
+        }
+    }
+    private func listen() {
+        restore()
+        let params=NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:19863)
+        let ws=NWProtocolWebSocket.Options()
+        ws.autoReplyPing=true
+        ws.maximumMessageSize=4096
+        ws.setClientRequestHandler(.main) { [port] _,headers in
+            let origin=headers.first { $0.name.lowercased()=="origin" }?.value ?? ""
+            let allowed=["http://127.0.0.1:\(port)","http://localhost:\(port)"].contains(origin)
+            return .init(status:allowed ? .accept : .reject,subprotocol:nil)
+        }
+        params.defaultProtocolStack.applicationProtocols.insert(ws,at:0)
+        listener=try? NWListener(using:params)
+        listener?.newConnectionHandler={ [weak self] connection in
+            connection.start(queue:.main)
+            self?.receive(connection)
+        }
+        listener?.start(queue:.main)
+    }
+    @objc func customize() {
+        var url=URLComponents(string:"http://127.0.0.1:\(port)/")!
+        url.queryItems=[URLQueryItem(name:"appearance",value:chat)]
+        NSWorkspace.shared.open(url.url!)
     }
     func start() {
+        listen()
         surface.frame = bounds
         surface.autoresizingMask = [.width,.height]
         surface.setValue(false, forKey: "drawsBackground")
@@ -102,12 +156,7 @@ final class Whale: NSView {
         let label = ["thinking":"思考中","working":"正在执行","waiting":"等待你确认","done":"已完成","blocked":"任务受阻"][activity.mode] ?? "待命"
         menu.addItem(withTitle:"知意而行 · "+label,action:nil,keyEquivalent:"")
         menu.addItem(.separator())
-        for (i, character) in pets.enumerated() {
-            let item = menu.addItem(withTitle:character.1,action:#selector(choosePet(_:)),keyEquivalent:"")
-            item.target = self
-            item.tag = i
-            item.state = character.0 == pet ? .on : .off
-        }
+        menu.addItem(withTitle:"装扮当前伙伴…",action:#selector(customize),keyEquivalent:"").target=self
         menu.addItem(.separator())
         menu.addItem(withTitle:"退出桌宠",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"")
         NSMenu.popUpContextMenu(menu,with:event,for:self)

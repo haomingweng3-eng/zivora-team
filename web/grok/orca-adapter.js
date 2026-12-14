@@ -185,7 +185,7 @@
       Number(b.bot_id?.startsWith('bot_guide_')) - Number(a.bot_id?.startsWith('bot_guide_')) ||
       Number(b.proactive_unread) - Number(a.proactive_unread));
     const visible = named;
-    firstChat = visible.find(chat => chat.preview && !chat.bot_id?.startsWith('bot_guide_') && !chat.preview.startsWith('You: ')) ??
+    firstChat = visible.find(chat=>chat.id===new URLSearchParams(location.search).get("appearance")) ?? visible.find(chat => chat.preview && !chat.bot_id?.startsWith('bot_guide_') && !chat.preview.startsWith('You: ')) ??
       visible.find(chat => chat.preview);
     const rows = [
       ...visible.map(chat => toAgent(chat.id, chat.title, chat, bots.find(bot => bot.id === chat.bot_id))),
@@ -199,7 +199,7 @@
   const presentWorkspace = new MutationObserver(() => {
     if (initialSelection || !firstChat) return;
     const title = document.querySelector('button[aria-label="查看对话详情"]');
-    if (!title) {
+    if (!title || (new URLSearchParams(location.search).has("appearance") && document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId!==firstChat.id)) {
       const row = [...document.querySelectorAll('button[aria-label]')].find(button =>
         button.getAttribute('aria-label') === firstChat.title);
       row?.click();
@@ -967,14 +967,13 @@
 
   const sleepingAgents = new Set();
 
-  const seaLife = [ZivoraSpec.mini,...ZivoraSpec.family];
+  const seaLife = ZivoraSpec.all;
   function seaSpecies(id) {
-    const bot = agents.get(id)?.bot;
-    const key = [...id].reduce((h,c) => (Math.imul(h,31)+c.charCodeAt(0))>>>0, 0);
-    const style = window.zivoraDesktop.styleFor(id);
-    const preferred = style.pet;
-    const asset = seaLife.find(a=>a.id===preferred) || seaLife[bot?.id?.startsWith('bot_guide_') ? 0 : key % seaLife.length];
-    return {pet:asset.id,asset,style};
+    const botId=agents.get(id)?.bot?.id || agents.get(id)?.chat?.bot_id || id;
+    const key=[...botId].reduce((h,c)=>(Math.imul(h,31)+c.charCodeAt(0))>>>0,0);
+    const style=window.zivoraDesktop.styleFor(botId,id,seaLife[botId.startsWith('bot_guide_')?0:key%16].id);
+    const asset=seaLife.find(a=>a.id===style.avatar_id)||ZivoraSpec.mini;
+    return {pet:asset.id,asset,style,botId};
   }
   function oceanMark(mark,id,state) {
     if (!mark || !id || mark.closest('.sand-chat-header__avatar')) return;
@@ -1213,10 +1212,12 @@
       }
     }
     // A virtualized sidebar row can disappear or be reused while the chat stays open.
-    const selected = watched?.agentId ?? selectedAgentId;
+    const selected = document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId
+      ?? watched?.agentId ?? selectedAgentId;
     if (selected && agents.has(selected)) {
       window.zivoraAgentId = selected;
-      window.zivoraDesktop?.sync(watched, insertDraft, { face, speciesId: seaSpecies(selected).pet });
+      const {pet,style,botId}=seaSpecies(selected);
+      window.zivoraDesktop?.sync(watched, insertDraft, {face,speciesId:pet,style,botId});
     }
     for (const button of document.querySelectorAll('[data-shell-region="sidebar"] button[aria-label], nav button[aria-label], aside button[aria-label]')) {
       const label = (button.getAttribute('aria-label') || '').trim();
@@ -1542,14 +1543,14 @@
     },
     resolveAgentCreation: () => ({ kind: 'temporal', scope: 'personal' }),
     async createAgent(args) {
-      const pet = document.querySelector('.sand-create-bot-dialog .z-ocean-choice[aria-pressed=true]')?.value;
+      const look = window.zivoraDesktop.creationLook();
       const bot = await json('/api/bots', 'POST', profile(args));
+      if(look) window.zivoraDesktop.save(bot.id,look);
       const chat = await json('/api/chats', 'POST', {
         title: bot.name,
         bot_id: bot.id,
         kickstart: args?.introductionSuppressed !== true,
       });
-      if (pet) localStorage.setItem('zivora.style.'+chat.id,JSON.stringify({pet}));
       return { agent: toAgent(chat.id, chat.title, chat, bot), transcript: [] };
     },
     async updateAgent(args) {
@@ -2004,6 +2005,10 @@
     const botId = agent?.bot?.id;
     const chatId = agent?.chat?.id;
     if (botId) {
+      item('伙伴外观…', () => {
+        closeOrcaMenu();
+        window.zivoraDesktop.edit(seaSpecies(rowId));
+      });
       item('重命名 Bot', async () => {
         closeOrcaMenu();
         const next = window.prompt('新的 Bot 名称', title);

@@ -2,7 +2,7 @@
   const spec = window.ZivoraSpec;
   // Articulated appendages share the body plane. The eye plane follows the
   // engine's gaze independently, so a turn doesn't distort the pupils.
-  function creature(ctx, asset, coat, phase) {
+  function creature(ctx, asset, coat, phase, ink, pale, shadow) {
     const fill = (path, color=coat) => {
       ctx.fillStyle=color;
       ctx.fill(typeof path==='string'?new Path2D(path):path);
@@ -14,6 +14,76 @@
     const beat=Math.sin(phase), lag=Math.sin(phase-.84);
     const body=asset.body.path;
     switch(id){
+      case 'dolphin':
+        ctx.save();ctx.translate(18,72);ctx.rotate(.28*lag);
+        fill('M2 -5 Q-13 -15 -12 -5 Q-12 4 -5 6 Q-2 20 9 15 Q12 13 2 -5Z');ctx.restore();
+        fill(body);
+        ctx.save();ctx.clip(new Path2D(body));
+        fill('M17 81 Q31 53 65 57 Q87 57 94 50 V85H17Z',pale);ctx.restore();
+        fill(`M38 51 Q${25+beat*3} 53 30 68 Q46 66 47 55Z`,shadow);break;
+      case 'turtle':
+        for(const x of [29,71])dot(x,77,8,coat,10,(x-50)*-.03+beat*.12);
+        fill(body);
+        fill('M20 65 C25 46 75 46 80 65 Q76 84 50 84 Q24 84 20 65Z',shadow);
+        fill('M38 63 L50 57 L62 63 L60 75 L50 79 L40 75Z',coat);
+        for(const x of [30,70])dot(x,68,5,coat,7);
+        dot(50,37,26,coat,25);break;
+      case 'puffer':
+        for(let i=0;i<11;i++){
+          if(i===6)continue;
+          ctx.save();ctx.translate(52,51);ctx.rotate(i*2*Math.PI/11);
+          fill(`M29 -7 Q${49+beat*2} 0 29 7Z`);ctx.restore();
+        }
+        fill(body);
+        ctx.save();ctx.clip(new Path2D(body));
+        fill('M14 60 Q52 76 90 60 V92 H14Z',pale);ctx.restore();
+        for(const [x,y] of [[34,32],[45,26],[57,30],[70,33],[75,55],[28,55]])dot(x,y,2.4,shadow);break;
+      case 'seahorse':
+        fill('M30 25 Q15 9 35 16 Q38 4 47 14 Q59 2 59 20Z');
+        fill(`M37 51 Q${11+beat*3} 55 23 71 Q28 75 39 64Z`,shadow);
+        fill(body);dot(36,63,5,pale,12,.12);dot(57,21,3,pale);break;
+      case 'seal':
+        fill(body);dot(50,70,19,pale,13);
+        for(const side of [-1,1]){
+          ctx.save();ctx.translate(50,49);ctx.scale(side,1);
+          for(const y of [0,5])fill(`M17 ${y} l17 ${y-3} q2 2 0 2 L17 ${y+1.5}Z`,shadow);
+          ctx.restore();
+        }
+        dot(50,48,3.7,ink,2.4);break;
+      case 'crab':
+        for(const side of [-1,1]){
+          ctx.save();ctx.translate(50,56);ctx.scale(side,1);ctx.lineWidth=6;ctx.strokeStyle=coat;ctx.lineCap='round';
+          for(let i=0;i<3;i++){
+            ctx.beginPath();ctx.moveTo(21,i*7);ctx.quadraticCurveTo(40-5*i,i*8-6,40-5*i,6+i*10+beat*2);ctx.stroke();
+          }
+          ctx.restore();
+        }
+        fill(body);dot(17,37,2.6,pale,4,-.6);dot(83,37,2.6,pale,4,.6);break;
+      case 'whale-shark':
+        fill('M32 31 Q26 3 48 14 L61 25Z');
+        fill(body);
+        ctx.save();ctx.clip(new Path2D(body));
+        fill('M19 57 Q52 75 94 61 V87 H19Z',pale);
+        for(const [x,y] of [[31,39],[42,33],[54,29],[65,31],[75,36],[31,49],[39,43],[81,47]])dot(x,y,2.2,pale);
+        ctx.restore();fill(`M37 55 Q${22+beat*4} 79 30 81 Q46 81 50 60Z`,shadow);break;
+      case 'clownfish':
+        fill('M32 36 Q37 6 61 23 L61 33Z');fill(body);
+        ctx.save();ctx.clip(new Path2D(body));
+        fill('M35 19 Q21 48 35 80 L47 80 Q32 49 47 19Z M69 17 Q83 50 69 83 L80 83 Q94 50 80 17Z',cream);
+        ctx.restore();dot(32,53,7,shadow,5,-.3+beat*.42);break;
+      case 'squid':
+        for(let i=0;i<5;i++){
+          const x=28+i*11;
+          ctx.lineWidth=8;ctx.lineCap='round';ctx.strokeStyle=coat;
+          ctx.beginPath();ctx.moveTo(x,58);ctx.quadraticCurveTo(x,81,x+4*lag+(i-2)*3,86-Math.abs(i-2)*4+beat*2);ctx.stroke();
+        }
+        fill(body);dot(43,24,5,pale,2.5,-.74);break;
+      case 'penguin':
+        for(const x of [37,63])dot(x,82,10,'#ffb13d',5);
+        fill(body);dot(50,69,20,cream,16);
+        fill('M44 49 Q50 46 56 49 Q51 60 44 49Z','#ffb13d');break;
+      default: fill(body);break;
+
       case 'mini': {
         ctx.save();ctx.translate(20,61);ctx.rotate(.31*lag);
         fill('M4 5 C-7 8 -14 3 -14 -5 C-14 -10 -6 -9 -3 -6 C-5 -15 4 -21 7 -17 C11 -11 7 -3 4 5Z');
@@ -21,10 +91,10 @@
         fill(body);
         ctx.save();ctx.clip(new Path2D(body));
         fill('M24 79 C42 53 66 74 94 55 L96 90 H24Z',cream);
-        dot(35,43,7,'#b0eafa',3.7,-.74);
+        dot(35,43,7,pale,3.7,-.74);
         ctx.restore();
         ctx.save();ctx.translate(43,61);ctx.rotate(.33*beat);
-        fill('M-6 -3 C-8 1 -13 14 -9 16 C-4 19 8 8 6 1 Q4 -5 -6 -3Z','#537ccc');
+        fill('M-6 -3 C-8 1 -13 14 -9 16 C-4 19 8 8 6 1 Q4 -5 -6 -3Z',shadow);
         ctx.restore();
         break;
       }
@@ -32,24 +102,24 @@
         const tip=8*beat;
         fill(`M45 70 Q50 94 ${62+7*lag} 88 Q${52+4*beat} 86 55 70Z`);
         fill(`M8 ${36+tip} C8 ${22+tip} 19 33 29 26 C41 16 59 16 71 26 C81 33 92 ${22-tip} 92 ${36-tip} C92 53 70 76 50 76 C30 76 8 53 8 ${36+tip}Z`);
-        fill('M24 63 Q50 74 76 63 Q50 89 24 63Z','#c9f5ff');
+        fill('M24 63 Q50 74 76 63 Q50 89 24 63Z',pale);
         for(const x of [21,79])dot(x,41,2.3,'#ffffffaa');
         break;
       }
       case 'star':
         ctx.save();ctx.translate(50,52);ctx.rotate(.085*beat);ctx.translate(-50,-52);
         fill(body);
-        for(const [x,y] of [[50,21],[21,41],[79,41],[32,76],[68,76]])dot(x,y,2.9,'#ffdf82');
+        for(const [x,y] of [[50,21],[21,41],[79,41],[32,76],[68,76]])dot(x,y,2.9,pale);
         ctx.restore();break;
       case 'shell':
         ctx.save();ctx.translate(50,78);ctx.scale(1+.035*lag,1-.045*beat);ctx.translate(-50,-78);
         fill(body);
         for(const x of [17,35,65,83]){
           const y=x===17||x===83?35:20;
-          fill(`M${x-2} ${y+2} Q${x} ${y-2} ${x+2} ${y+2} L${50+(x-50)*.72} ${y+16}Z`,'#d844774d');
+          fill(`M${x-2} ${y+2} Q${x} ${y-2} ${x+2} ${y+2} L${50+(x-50)*.72} ${y+16}Z`,shadow);
         }
         ctx.restore();
-        dot(50,77,7,'#ffe2ee');dot(48,75,2.8,'white');break;
+        dot(50,77,7,pale);dot(48,75,2.8,'white');break;
       case 'tako':
         for(let i=0;i<4;i++){
           const x=21+i*19,y=76+5*Math.sin(phase+i*1.7)+(i===1||i===2?3:-5);
@@ -73,6 +143,11 @@
   const title = document.title;
   let sample = 0, frames = 0;
   function player(canvas, asset = spec.mini, color = spec.palette[asset.id], style = {}) {
+    const rgb=OpenBot.parseHex(color);
+    const ink=style.eye_color||OpenBot.toHex(OpenBot.autoEyeColor(rgb));
+    const dark=OpenBot.autoEyeColor(rgb)[0]>128;
+    const pale=OpenBot.toHex(OpenBot.tint(rgb,.64));
+    const shadow=OpenBot.toHex(dark ? OpenBot.tint(rgb,.26) : OpenBot.shade(rgb,.34));
     const clips = {};
     for (const [id, animate] of Object.entries(spec.clips)) {
       // Keep the face visible through completion, even for a short-lived chat reaction.
@@ -117,9 +192,9 @@
       now *= style.speed || 1;
       const state = clips[action] || clips.idle;
       const mood = action === 'done' ? 'happy' : 'neutral';
-      const step = driver.step({now, target, state, mood, reducedMotion});
+      const step = driver.step({now, target:style.follow===false?null:target, state, mood, reducedMotion});
       const frame = OpenBot.avatarFrame(asset, {time:now/1000, state, mood, ...step,
-        depth:spec.depth, reducedMotion, ...inspect});
+        color,eyeColor:ink,depth:spec.depth, reducedMotion, ...inspect});
       const size = Math.max(1,Math.min(1024,Math.round(canvas.clientWidth * devicePixelRatio)));
       if (canvas.width !== size) canvas.width = canvas.height = size;
       ctx.setTransform(1,0,0,1,0,0);
@@ -139,17 +214,15 @@
       const period=periods[action]||3.1;
       phase+=(now-(previousTime??0))*Math.PI*2/(period*1000);
       previousTime=now;
-      creature(ctx,asset,color,reducedMotion?0:phase);
+      creature(ctx,asset,color,reducedMotion?0:phase,ink,pale,shadow);
       ctx.restore();
-      const dark = parseInt(color.slice(1,3),16)*.3+parseInt(color.slice(3,5),16)*.59+parseInt(color.slice(5),16)*.11 < 130;
-      const ink=dark?'#fffdf8':spec.palette.eyes;
       const eyes=frame.shapes.filter(s=>s.kind==='eye');
       if (!eyes.length) return;
       ctx.save();
       ctx.transform(...eyes[0].matrix);
       const {x,y,spacing}=asset.eyes;
       const small=canvas.clientWidth<48;
-      if(action!=='sleep'){
+      if(action!=='sleep' && asset.id!=='penguin' && !OpenBot.gallery.some(a=>a.id===asset.id)){
         ctx.lineWidth=2.5;ctx.strokeStyle=ink;ctx.lineCap='round';
         ctx.beginPath();
         if(action==='listening'||action==='waiting'||asset.id==='tako'&&action==='idle'){
@@ -199,7 +272,10 @@
     if ([...live.values()].some(a=>!a.quiet) && !document.hidden && !reduced.matches) raf = requestAnimationFrame(update);
   }
   function bind(canvas,state,target=null,asset,color,quiet=false,style={}) {
-    if (!live.has(canvas) || live.get(canvas).asset !== asset || live.get(canvas).key!==JSON.stringify(style)) live.set(canvas,{asset,key:JSON.stringify(style),draw:player(canvas,asset,style.color||color,style)});
+    const key=JSON.stringify(style);
+    if (live.get(canvas)?.asset !== asset || live.get(canvas)?.key!==key) {
+      live.set(canvas,{asset,key,draw:player(canvas,asset,style.body_color||color,style)});
+    }
     const actor=live.get(canvas);
     if (actor.state!==state || quiet!==actor.quiet) actor.drawn=false;
     Object.assign(actor,{state,target,quiet});
