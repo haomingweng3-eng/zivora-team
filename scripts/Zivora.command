@@ -13,7 +13,7 @@ if ! ready; then
   for i in {1..30}; do ready && break; sleep 1; done
   ready || { echo "启动失败，请查看 ~/.orca/demo-server.log"; exit 1; }
 fi
-if [[ "${ZIVORA_MINI:-1}" == 1 ]]; then bash ./Mini.command || echo "Mini 启动失败，主窗口仍可使用"; fi
+if [[ "${ZIVORA_MINI:-0}" == 1 ]]; then bash ./Mini.command || echo "Mini 启动失败，主窗口仍可使用"; fi
 if [[ -d "/Applications/Google Chrome.app" ]]; then
   open -na "Google Chrome" --args --user-data-dir="$HOME/.orca/zivora-profile" --no-first-run --no-default-browser-check --app="$url/"
 else

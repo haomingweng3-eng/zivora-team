@@ -16,7 +16,7 @@
     table.style.minWidth = (96 + options.length * 152) + "px";
     const scroll = el('div', '', 'z-matrix');
     const footer = el('footer');
-    const action = el('button', '引用到对话');
+    const action = el('button', '引用');
     const status = el('span');
     status.setAttribute('aria-live', 'polite');
     const state = choices.get(message.id) || {selected:new Set(), diff:false};
@@ -52,8 +52,8 @@
         button.setAttribute('aria-pressed',state.selected.has(i));
         for (const row of table.rows) row.cells[i+1].classList.toggle('chosen',state.selected.has(i));
       });
-      action.disabled = !state.selected.size;
-      status.textContent = state.selected.size ? '已选 ' + state.selected.size + ' 项 · '+[...state.selected].map(i=>options[i].name).join('、') : '选择一项继续追问';
+      footer.hidden=action.disabled=!state.selected.size;
+      status.textContent = state.selected.size ? [...state.selected].map(i=>options[i].name).join('、') : '';
     }
     filter.hidden = !body.querySelector('[data-same=true]') || !body.querySelector('[data-same=false]');
     filter.onclick = () => { state.diff = !state.diff; render(); };
@@ -70,7 +70,7 @@
       return [{name,unit:cells[0][2],values:cells.map(c=>Number(c[1].replaceAll(',','')))}];
     });
     if(series.length && options.length>1 && options.length<=20) {
-      import('./viz/plot.js?v=2').then(({plot})=>{
+      import('./viz/plot.js?v=3').then(({plot})=>{
         if(card.isConnected)plot(card,{title,series,labels:options.map(o=>o.name)},i=>buttons[i].click());
       }).catch(()=>{});
     }
@@ -187,12 +187,6 @@
         log.animate([{opacity:.3,translate:'0 6px'},{opacity:1,translate:'0 0'}],{duration:220,easing:'ease-out'});
     }
     if(!avatar?.face) schedulePetSync();
-    const header = document.querySelector('.sand-agents-sidebar__header');
-    if (header && !header.querySelector('.z-brand')) {
-      const brand = el('div','Zivora','z-brand');
-      brand.title = '知意而行 · 知你所想，行你所愿';
-      header.prepend(brand);
-    }
     for (const m of watched?.messages.values() ?? []) {
       if (m.kind !== 'openmuse.comparison' || !m.data?.options?.length) continue;
       const row = document.querySelector('[data-row-key^="'+CSS.escape(m.id)+'@"]');
@@ -279,17 +273,18 @@
     }
     const auto=check('自动眼色','auto_eyes');
     check('视线跟随','follow');
-    controls.append(button('恢复默认配色',()=>{Object.assign(look,ZivoraSpec.defaultLook(look.avatar_id));update()}));
+    const reset=button('恢复默认配色',()=>{Object.assign(look,ZivoraSpec.defaultLook(look.avatar_id));update()});
     const states=el('div','','z-poses');
     for(const [k,v] of Object.entries(ZivoraSpec.labels)) {
       const b=button(v,()=>{pose=k;root.trial=k;sendLook();for(const item of states.children)item.setAttribute('aria-pressed',item===b);draw()});
       b.setAttribute('aria-pressed',k===pose);states.append(b);
     }
-    const note=el('div','动作试演 · 不会启动任务','z-audition');
     const settings=el('div','','z-settings');
-    settings.append(title,select('神态',{plain:'自然',smile:'微笑',wink:'眨眼'},look.expression,v=>{look.expression=v;update()}),
+    settings.append(select('神态',{plain:'自然',smile:'微笑',wink:'眨眼'},look.expression,v=>{look.expression=v;update()}),
       select('节奏',{'0.7':'沉静',1:'自在','1.25':'活泼'},look.speed,v=>{look.speed=look.energy=Number(v);update()}));
-    info.append(settings,note,states);top.append(stage,info);root.append(top,grid);
+    const more=el('details','','z-more');
+    more.append(el('summary','表情与动作'),settings,states,controls);
+    info.append(title);top.append(stage,info);root.append(top,grid);
     stage.onpointermove=e=>{
       const r=stage.getBoundingClientRect();
       gaze={x:Math.tanh((e.clientX-r.left-r.width/2)/80),y:Math.tanh((e.clientY-r.top-r.height/2)/80)};draw();
@@ -316,15 +311,12 @@
         const b=button('',()=>apply(value));b.value=value;b.title=name;b.setAttribute('aria-label',label+' '+name);
         b.style.backgroundColor=value;row.append(b);
       }
-      const native=el('input'),hex=el('input');
+      const native=el('input');
       native.type='color';native.setAttribute('aria-label','自定义'+label+'颜色');native.oninput=()=>apply(native.value);
-      hex.type='text';hex.maxLength=7;hex.setAttribute('aria-label',label+' HEX');
-      hex.oninput=()=>{if(/^#?[a-f0-9]{6}$/i.test(hex.value))apply('#'+hex.value.replace('#',''))};
-      hex.onblur=()=>hex.value=look[key];
-      hex.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();hex.blur()}};
-      row.append(native,hex);root.append(row);
+      native.title='自定义'+label+'颜色';
+      row.append(native);root.append(row);
     }
-    root.append(controls);update();return root;
+    const bar=el('div','','z-options');bar.append(more,reset);root.append(bar);update();return root;
   }
   function edit({botId,style}=lastPet) {
     if(!botId||document.querySelector('.z-character')) return;

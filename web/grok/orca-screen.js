@@ -72,7 +72,7 @@
               ? '正在唤醒工作电脑浏览器…'
               : packet.phase === 'waiting_for_frame'
                 ? '正在加载工作电脑画面…'
-                : '工作电脑待命中 · 打开网页后将在此实时显示';
+                : '待命';
             view.placeholder.hidden = false;
             view.canvas.style.opacity = '0';
           }
@@ -91,7 +91,7 @@
           }
           view.address.hidden = view.switcher.hidden = true;
           if (view.placeholder) {
-            view.placeholder.lastElementChild.textContent = packet.reason || packet.message || '工作电脑待命中 · 打开网页后将在此实时显示';
+            view.placeholder.lastElementChild.textContent = packet.reason || packet.message || '待命';
             view.placeholder.hidden = false;
           }
           view.canvas.style.opacity = '0';
@@ -106,8 +106,8 @@
           view.switcher.hidden = mode !== 'control' || blank || !view.connected;
           view.address.hidden = !blank || mode !== 'control' || !view.connected;
           if (view.placeholder) {
-            if (blank && mode === 'control') view.placeholder.lastElementChild.textContent = '在工作电脑中打开网页';
-            else if (blank) view.placeholder.lastElementChild.textContent = '工作电脑待命中 · 打开网页后将在此实时显示';
+            if (blank && mode === 'control') view.placeholder.lastElementChild.textContent = '打开网页';
+            else if (blank) view.placeholder.lastElementChild.textContent = '待命';
             view.placeholder.hidden = !blank;
           }
           view.canvas.style.opacity = blank ? '0' : '1';
@@ -188,7 +188,7 @@
     const companion = document.createElement('canvas');
     const status = document.createElement('span');
     status.setAttribute('role','status');
-    status.textContent = '工作电脑待命中 · 打开网页后将在此实时显示';
+    status.textContent = '待命';
     placeholder.append(companion,status);
     const {asset,style} = window.orcaRenderer.seaSpecies(agentId);
     new IntersectionObserver(([entry],observer)=>{
