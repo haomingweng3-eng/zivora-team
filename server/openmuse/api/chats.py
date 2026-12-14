@@ -233,6 +233,9 @@ async def chat_messages(chat_id: str, limit: int = 200, user: User = CurrentUser
             continue
         if role not in ("user", "assistant") or not text.strip():
             continue
+        text = ui.strip_dsml(text) if role == "assistant" else ui.strip_notes(text)
+        if not text.strip():
+            continue
         item = {"role": role, "text": text[:8000], "tool": getattr(message, "tool_name", "") or ""}
         # 群聊里成员身份是通过 user 消息注入的：「（群聊）你现在以群成员「X」的身份回应」
         owner_match = _MEMBER_HINT.search(text)

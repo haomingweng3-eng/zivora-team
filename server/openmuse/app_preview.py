@@ -6,7 +6,7 @@ from playwright.async_api import async_playwright
 from work_agent_sdk import ToolError
 
 
-async def review_page(html: str) -> list[dict]:
+async def review_page(html: str, *, interactive: bool = False) -> list[dict]:
     errors, views = [], []
     async with async_playwright() as pw:
         options = {} if pathlib.Path(pw.chromium.executable_path).exists() else {"channel": "chrome"}
@@ -26,6 +26,9 @@ async def review_page(html: str) -> list[dict]:
                 page = await context.new_page()
                 page.set_default_timeout(4500)
                 page.on("pageerror", lambda exc: errors.append(str(exc)[:180]))
+                await page.add_init_script("""window.addEventListener('error',e=>{
+                    if (e.message) window.__previewError={line:e.lineno, col:e.colno, message:e.message};
+                });""")
                 await page.set_viewport_size(dict(width=width, height=height))
                 await page.goto(url)
                 for step in range(2):
@@ -48,13 +51,33 @@ async def review_page(html: str) -> list[dict]:
                     for match in re.finditer(r'(?:占比|占|构成比|比例为)\s*([0-9]+(?:\.[0-9]+)?)\s*%', text):
                         if float(match[1]) > 100:
                             errors.append(f"Impossible part-of-whole percentage: {match[0]}")
+                    problem = await page.evaluate("window.__previewError")
+                    if problem:
+                        lines = html.splitlines()
+                        index = problem['line'] - 1
+                        pos = problem.get('col') or 1
+                        line = lines[index] if 0 <= index < len(lines) else ""
+                        errors.append(f"{problem['message']} near: {line[max(0,pos-110):pos+90]}")
                     views.append(dict(width=width, after_action=bool(step), text=text[:320]))
                     if step:
                         break
+                    if interactive:
+                        controls = page.locator(
+                            "button:visible, input:visible, select:visible, textarea:visible, "
+                            "[role=button]:visible, [tabindex]:visible, summary:visible, canvas:visible, [onclick]:visible"
+                        )
+                        if not await controls.count():
+                            errors.append("No visible interactive controls. Check render(), early returns and empty containers.")
+                            break
+                        choice = page.locator("input[type=radio]:visible:enabled, input[type=checkbox]:visible:enabled").first
+                        if await choice.count():
+                            await choice.check()
+                            await page.wait_for_timeout(80)
                     button = page.locator('button:visible:enabled:not([aria-pressed=true]):not([aria-selected=true])').first
-                    if not await button.count():
+                    if await button.count():
+                        await button.click()
+                    elif not interactive:
                         break
-                    await button.click()
                 await page.close()
         finally:
             await browser.close()
