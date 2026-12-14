@@ -81,6 +81,15 @@ class BrowserAvailability(Hooks):
                 return Deny(BROWSER_UNAVAILABLE, code="browser_unavailable")
             return None
 
+        # Background completion is a durable agent.result input. Yield the parent
+        # now, so polling cannot consume the worker's decisions or steer it with
+        # stale instructions. Explicit user follow-ups arrive as a separate turn.
+        if any(isinstance(m, ToolResultMessage) and not m.error and (
+            (m.tool_name == "agent" and isinstance(m.data, dict) and m.data.get("status") == "running")
+            or m.tool_name == "message_agent"
+        ) for m in messages):
+            return Reply("[quiet]")
+
         results = [
             message.data for message in messages
             if isinstance(message, CustomMessage) and message.kind == "agent.result"
