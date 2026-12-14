@@ -1,5 +1,6 @@
 """Opt-in Codex CLI inference. Only the Zivora runner dispatches proposed actions."""
 import asyncio
+import base64
 import json
 import os
 from pathlib import Path
@@ -22,19 +23,35 @@ SCHEMA = {"type": "object", "additionalProperties": False,
 
 class CodexCLI(Model):
     def __init__(self):
-        super().__init__("codex-cli", input_types=("text",), native_tool_search=False, max_retries=0)
+        super().__init__("codex-cli", input_types=("text", "image"), native_tool_search=False, max_retries=0)
 
     async def stream(self, request):
         tools = chat_tools(request)
         payload = dict(messages=chat_messages(request), tools=tools, final_schema=request.output_schema)
-        prompt = INSTRUCTIONS + "\n" + json.dumps(payload, ensure_ascii=False)
         with TemporaryDirectory(prefix="zivora-inference-") as directory:
             root = Path(directory)
+            images = []
+            for message in payload["messages"]:
+                blocks = message.get("content")
+                if not isinstance(blocks, list):
+                    continue
+                for i, block in enumerate(blocks):
+                    if block.get("type") != "image_url":
+                        continue
+                    uri = block["image_url"]["url"]
+                    header, encoded = uri.split(",", 1)
+                    ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}[header[5:].split(";")[0]]
+                    image = root / f"attachment-{len(images)+1}.{ext}"
+                    image.write_bytes(base64.b64decode(encoded, validate=True))
+                    images.append(image)
+                    blocks[i] = {"type": "text", "text": f"[Attached image {len(images)}]"}
+            image_args = [arg for image in images for arg in ("--image", str(image))]
+            prompt = INSTRUCTIONS + "\n" + json.dumps(payload, ensure_ascii=False)
             (root / "schema.json").write_text(json.dumps(SCHEMA))
             process = await asyncio.create_subprocess_exec(
                 "codex", "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
                 "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec",
-                "-c", 'web_search="disabled"', "--output-schema", "schema.json", "-o", "reply.json", "-",
+                "-c", 'web_search="disabled"', "--output-schema", "schema.json", "-o", "reply.json", *image_args, "-",
                 cwd=root, env={k: os.environ[k] for k in ("HOME", "PATH", "LANG", "TMPDIR") if k in os.environ},
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             try:
