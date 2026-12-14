@@ -237,6 +237,24 @@
     };
   }
 
+  function choiceSteps(steps) {
+    return steps.map(s => ({
+      prompt:s.question, options:s.options.map(label=>({label,value:label})),
+      multiSelect:s.multi_select ?? s.multi, allowCustom:true,
+    }));
+  }
+
+  function choicePicks(steps, value) {
+    // The desktop widget submits a block per question, headed by its prompt.
+    const blocks = String(value).split('\n\n');
+    if (blocks.length !== steps.length) return null;
+    const picks = blocks.map((block, i) => {
+      const [question, ...values] = block.split('\n');
+      return question === steps[i].question ? values.map(s => s.trim()).filter(Boolean) : [];
+    });
+    return picks.every(row => row.length) ? picks : null;
+  }
+
   function requestEntry(request, chatId) {
     const { id, type, data, sensitive } = request;
     if (!['Approval', 'AskUser', 'Takeover', 'AskForm'].includes(type)) return;
@@ -292,6 +310,10 @@
     ] : body.options ?? [];
     pendingRequests.set(id, { request, chatId, remember, card });
     let widget = request.widget ?? (card ? cardWidget(card) : null);
+    if (type === 'AskUser' && body.steps?.length > 1) {
+      const steps = choiceSteps(body.steps);
+      widget = {...steps[0], steps};
+    }
     if (type === 'Takeover' && body.target === 'browser') {
       const host = URL.parse(body.url)?.hostname;
       widget = { ...widget, prompt: host || '工作电脑', helpText: body.reason,
@@ -328,10 +350,17 @@
     for (const message of snapshot.messages ?? []) {
       if (message.superseded) continue;
       const timestampMs = (message.created_at ?? Date.now() / 1000) * 1000;
+      if (message.kind === 'openmuse.choice' && message.data?.steps?.length > 1) {
+        const steps = choiceSteps(message.data.steps);
+        entries.push({kind:'send-message', id:message.id, timestampMs,
+          respondedValue:message.data.steps.map(s=>[s.question,...s.answers].join('\n')).join('\n\n'),
+          message:{type:'widget',widget:{...steps[0],steps}}});
+        continue;
+      }
       if (message.kind === 'openmuse.choice' && message.data?.answers?.length) {
         const {question, options, answers, multi} = message.data;
         entries.push({kind: 'send-message', id: message.id, timestampMs,
-          respondedValue: multi ? JSON.stringify(answers) : answers[0],
+          respondedValue: answers.join('\n'),
           message: {type: 'widget', widget: {prompt: question, multiSelect: multi,
             options: options.map(label => ({label, value: label}))}}});
         continue;
@@ -1616,7 +1645,12 @@
         const choice = values[0];
         if (!['deny', 'once', 'always'].includes(choice) || (choice === 'always' && !pending.remember)) return null;
         answer = { approved: choice !== 'deny', remember: choice === 'always' };
+      } else if (pending.request.data.steps?.length > 1) {
+        const picks = choicePicks(pending.request.data.steps, value);
+        if (!picks) return null;
+        answer = {picks};
       } else {
+        if (pending.request.data.multi_select && values.length === 1) values = values[0].split('\n');
         const labels = new Set(pending.request.data.options.map(option => option.label));
         const selected = values.filter(value => labels.has(value));
         answer = { selected: pending.request.data.multi_select ? selected : selected.slice(0, 1),
@@ -2392,7 +2426,7 @@
     const pending = pendingRequests.get(entryId);
     if (!pending || !watched || pending.chatId !== watched.chatId || pending.request.type !== 'AskUser') return;
     const data = pending.request.data;
-    if (data?.multi_select || pending.card) return;
+    if (data?.multi_select || data?.steps?.length || pending.card) return;
     const label = button.textContent.trim();
     if (!label || !data?.options?.some(option => option.label === label)) return;
     event.preventDefault();
