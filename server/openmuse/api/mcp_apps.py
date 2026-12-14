@@ -33,6 +33,8 @@ Permission = Literal["auto_review", "needs_approval", "always_allow"]
 
 
 class ServerChanges(BaseModel):
+    background: list[str] | None = None
+    version: float | None = None
     enabled: bool | None = None
     custom_instructions: str | None = Field(default=None, max_length=4000)
     tools: dict[str, Permission | Literal["blocked"]] | None = None
@@ -76,6 +78,20 @@ async def mcp_view(upload_id: str, user: User = CurrentUser):
     return {**config, "server_id": server["id"], "name": server["name"],
             "tools": [{"name": t["name"], "description": t["description"], "inputSchema": t["input_schema"],
                        "confirm": mcp_bridge.needs_confirmation(t, server)} for t in mcp_bridge.visible_tools(server, "app")]}
+
+
+@router.get("/mcp/background")
+async def background_access(user: User = CurrentUser):
+    records = []
+    for bot in [{"id": "", "name": "所有伙伴"}, *app_state().db.bots(user.id)]:
+        for srv in mcp_registry.list_servers(user.id, bot["id"]):
+            if srv["bot_id"] != bot["id"]:
+                continue
+            records.append(dict(id=srv["id"], name=srv["name"], scope=bot["name"],
+                                version=srv["updated_at"], enabled=srv["enabled"],
+                                granted=srv["permissions"].get("$background", []),
+                                tools=[t["name"] for t in mcp_bridge.routine_candidates(srv)]))
+    return {"servers": records}
 
 
 @router.get("/mcp/servers")

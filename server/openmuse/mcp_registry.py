@@ -271,6 +271,7 @@ def upsert_server(
                 custom_instructions = excluded.custom_instructions,
                 disabled_tools_json = excluded.disabled_tools_json,
                 enabled = excluded.enabled,
+                permissions_json = json_remove(mcp_servers.permissions_json, '$."$background"'),
                 cached_tools_json = excluded.cached_tools_json,
                 updated_at = excluded.updated_at
             """,
@@ -324,7 +325,17 @@ def update_settings(user_id: int, server_id: str, changes: dict[str, Any]) -> di
             server = _row_to_dict(row)
             perms = server["permissions"]
             disabled = set(server["disabled_tools"])
+            if "background" in changes:
+                from openmuse.mcp_bridge import routine_candidates
+                if changes.get("version") != server["updated_at"]:
+                    raise ValueError("连接已变更，请刷新后重试。")
+                granted = set(changes["background"])
+                if granted - {t["name"] for t in routine_candidates(server)}:
+                    raise ValueError("仅可授权已启用、无需确认的只读工具。")
+                perms["$background"] = sorted(granted)
             for name, mode in changes.get("tools", {}).items():
+                if name.startswith("$"):
+                    raise ValueError("保留的权限名称。")
                 if name not in disabled and not any(t["name"] == name for t in server["cached_tools"]):
                     raise ValueError("工具不存在，请先刷新。")
                 if mode == "blocked":
@@ -336,6 +347,9 @@ def update_settings(user_id: int, server_id: str, changes: dict[str, Any]) -> di
                         perms.pop(name, None)
                     else:
                         perms[name] = mode
+            if "$background" in perms:
+                perms["$background"] = [n for n in perms["$background"] if n not in disabled
+                                        and perms.get(n) != "needs_approval"]
             for group in ("reads", "writes"):
                 if group in changes:
                     perms["$" + group] = changes[group]

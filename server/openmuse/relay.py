@@ -190,6 +190,7 @@ class Relay:
                 "source": event.source,
                 "schedule_id": event.metadata.get("schedule_id"),
                 "routine_key": event.metadata.get("routine_key"),
+                "watch_evidence": event.metadata.get("watch_evidence", False),
                 "routine_prompt": event.metadata.get("routine_prompt", ""),
                 "external_event": event.metadata.get("external_event"),
                 "started_at": event.ts,
@@ -277,6 +278,7 @@ class Relay:
             source = (current or {}).get("source") or (run["source"] if run and run["turn_id"] == event.turn_id else "")
             if queue_result(self.state, chat_id, result, source=source, schedule_id=(current or {}).get("schedule_id"),
                             task=(current or {}).get("routine_prompt", ""),
+                            watch_evidence=(current or {}).get("watch_evidence", False),
                             external_event=(current or {}).get("external_event")):
                 self.wake_delegations()
             if result.final and (key := (current or {}).get("routine_key")):

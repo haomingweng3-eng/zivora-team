@@ -196,7 +196,7 @@ def observe_page(db, user, chat_id: str, schedule_id: str, url: str, text: str, 
 
 
 def queue_result(state, chat_id: str, result, *, source: str, schedule_id: str | None = None,
-                 task: str = "", external_event: dict | None = None) -> bool:
+                 task: str = "", external_event: dict | None = None, watch_evidence: bool = False) -> bool:
     from openmuse.files import upload_path
     from openmuse.ui import is_quiet
 
@@ -226,12 +226,15 @@ def queue_result(state, chat_id: str, result, *, source: str, schedule_id: str |
     settings = user.settings if user else {}
     timezone = settings.get("timezone") or state.settings.timezone
     payload = execution_report(task, summary, files, result=result, file_path=lambda key: upload_path(chat.user_id, key))
+    if source == "schedule" and payload["outcome"] == "completed" and payload["details"]:
+        # The inbox should show the finding, not a truncated copy of the instruction.
+        payload["summary"] = payload["details"].pop(0)
     if external_event and (event_url := external_event.get("source_url")):
         title = external_event.get("title", "")
         payload["source"] = {"label": title if not CREDENTIAL.search(title) else "来源记录", "url": event_url}
     if source == "schedule" and not exhausted and not external_event:
         subject = hashlib.sha256(f"routine:{chat.user_id}:{chat.id}:{schedule_id or ''}".encode()).hexdigest()
-        due = notification_due(settings, now + MERGE_SECONDS, timezone)
+        due = notification_due(settings, now + (MERGE_SECONDS if watch_evidence else 0), timezone)
         observation = [summary, payload["outcome"], code or ""]
         state.db.observe_briefing(chat.id, subject, observation, ["initial"], now, due,
                                   lambda before, after: payload if before != after else None)

@@ -112,6 +112,15 @@ async def list_server_tools(server: dict[str, Any], user_id: int, timeout: float
     return [t for t in items if t["name"] not in disabled]
 
 
+def routine_candidates(server):
+    return [t for t in visible_tools(server) if not needs_confirmation(t, server)]
+
+
+def routine_tools(server):
+    granted = server.get("permissions", {}).get("$background", [])
+    return [t for t in routine_candidates(server) if t["name"] in granted]
+
+
 async def call_server_tool(
     server: dict[str, Any],
     user_id: int,
@@ -127,11 +136,12 @@ async def call_server_tool(
     tool = next((t for t in visible_tools(server, audience) if t["name"] == tool_name), None)
     if not tool:
         raise PermissionError(f"Tool {tool_name!r} is unavailable to {audience}.")
+    scheduled = getattr(getattr(ctx, "turn", None), "source", "") == "schedule"
+    if scheduled and (not server.get("id") or tool not in routine_tools(server)):
+        raise PermissionError("此工具未授权后台读取。")
     if server.get("id"):
         from openmuse import policy
         read_only = not needs_confirmation(tool, server)
-        if ctx and getattr(getattr(ctx, "turn", None), "source", "") == "schedule" and not read_only:
-            raise PermissionError("例行任务不能使用需确认的工具。")
         if ctx is None and not read_only and not (audience == "app" and confirmed):
             raise PermissionError("需要先在对话里确认此操作。")
         if ctx is not None:
@@ -145,6 +155,13 @@ async def call_server_tool(
 
     async def run() -> dict[str, Any]:
         async with _open_session(**_connection_args(server, user_id)) as session:
+            if scheduled:
+                # Recheck the live definition and current consent after the network handshake.
+                live = await _inspect(session, set())
+                current = mcp_registry.get_owned_server(user_id, server["id"])
+                if (not current or current["updated_at"] != server["updated_at"]
+                        or tool not in routine_tools({**current, "cached_tools": live})):
+                    raise PermissionError("连接或工具定义已变化，请刷新后重新检查授权。")
             result = await session.call_tool(tool_name, arguments)
             content = [block.model_dump(mode="json", by_alias=True, exclude_none=True) for block in result.content]
             text = "\n".join(c["text"] for c in content if c["type"] == "text")
