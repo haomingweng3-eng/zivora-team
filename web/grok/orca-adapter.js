@@ -834,11 +834,6 @@
         if (!last || last.role === 'user' || !last.text) resyncStream(current);
       }, 1200);
     }
-    if (phase === 'working') current.lastDetail = activity;
-    else if (phase === 'thinking' && current.lastDetail) {
-      phase = 'working';
-      activity = current.lastDetail;
-    } else if (phase !== 'thinking') current.lastDetail = null;
     if (current.phase === phase && current.activity?._tool === activity?._tool &&
         current.activity?.textKind === activity?.textKind &&
         current.activity?.text === activity?.text) return;
@@ -996,11 +991,17 @@
   function tideMode(current) {
     if (current?.source?.readyState !== EventSource.OPEN ||
         !['thinking', 'working', 'streaming', 'waiting'].includes(current.phase)) return '';
-    if (current.requests.size) return 'waiting';
+    if (current.requests.size || current.phase==='waiting') return 'waiting';
     if (current.workers.size) return 'background';
-    return current.phase === 'waiting' ? 'waiting' : 'working';
+    return current.phase;
   }
 
+  let observedMark;
+  const markVisibility=new IntersectionObserver(entries=>{
+    for(const entry of entries) {
+      if(entry.target===observedMark) entry.target.toggleAttribute('data-in-view',entry.intersectionRatio>=.5);
+    }
+  },{threshold:.5,rootMargin:'-60px 0px -60px'});
   function syncTide(mode = tideMode(watched)) {
     const dock = document.querySelector('main.sand-chat .sand-chat-input-dock');
     if (!dock) return;
@@ -1016,19 +1017,23 @@
       status.setAttribute('role', 'status');
       status.setAttribute('aria-atomic', 'true');
       // Keep the changing count outside the live region to avoid announcing every completion.
-      line.append(status, document.createElement('span'));
+      const mark=document.createElement('i');
+      mark.setAttribute('aria-hidden','true');
+      for(let i=0;i<3;i++)mark.append(document.createElement('i'));
+      line.append(mark,status,document.createElement('span'));
       dock.prepend(line);
     }
     const count = watched.requests.size || watched.workers.size;
-    let label = mode === 'background' ? '后台处理中' : watched.phase === 'thinking' ? '思考中' :
-      watched.phase === 'streaming' ? '正在回复' : watched.activity?.text || '正在执行';
+    let label = mode === 'background' ? '后台处理中' : mode === 'thinking' ? '思考中' :
+      mode === 'streaming' ? '正在回复' : watched.activity?.text || '正在执行';
     if (mode === 'waiting') {
       const type = watched.requests.size === 1 ? watched.requests.values().next().value.type : null;
       label = tideLabels.get(type) ?? '等你处理';
     }
     const extra = count > 1 ? '· ' + count + ' 项' : '';
     if (line.dataset.mode !== mode) line.dataset.mode = mode;
-    if (line.firstChild.textContent !== label) line.firstChild.textContent = label;
+    const status=line.querySelector('[role=status]');
+    if(status.textContent!==label)status.textContent=label;
     if (line.lastChild.textContent !== extra) line.lastChild.textContent = extra;
     if (line.hidden) line.hidden = false;
   }
@@ -1194,8 +1199,15 @@
       ?? watched?.agentId ?? selectedAgentId;
     const active = selected && selected===watched?.agentId ? watched : null;
     const mode = tideMode(active);
-    const face = mode === 'waiting' ? 'waiting' :
-      mode ? (mode==='working' && active.phase==='thinking' ? 'thinking' : 'working') : active?.reaction || 'idle';
+    const face = mode==='background' ? 'working' : mode==='streaming' ? 'idle' :
+      mode || active?.reaction || 'idle';
+    const mark = document.querySelector('main.sand-chat .sand-activity-mark');
+    if(mark!==observedMark){
+      markVisibility.disconnect();
+      observedMark=mark;
+      if(mark)markVisibility.observe(mark);
+    }
+    if(mark&&active) oceanMark(mark.querySelector('.sand-grok-bot-mark'),selected,face==='idle'?'active':face);
     syncTide(mode);
     for (const request of watched?.requests.values() ?? []) {
       if (request.type !== 'Takeover' || request.data?.target !== 'browser') continue;
@@ -1355,7 +1367,6 @@
               clearTimeout(initialTimer);
               current.notice = null;
               current.workers.clear();
-              current.lastDetail = null;
               for (const item of data.messages) trackWorker(current, item);
               current.messages = new Map(data.messages.map(item => [item.id, item]));
               restoreWork(current, data);
@@ -1404,7 +1415,6 @@
                   const text = data.message.tool === 'export_calendar_file' ? '正在整理日历文件' : '正在整理邮件草稿';
                   setActivity(current, 'working', mapActivity('working', 'set_status', { text }));
                 } else if (data.message.status === 'completed' || data.message.error) {
-                  current.lastDetail = null;
                   setActivity(current, 'thinking', mapActivity('thinking'));
                 }
               } else if (data.message.role === 'assistant' && data.message.status === 'in_progress') {
@@ -1435,7 +1445,6 @@
               break;
             case 'turn':
               if (data.state === 'running') {
-                current.lastDetail = null;
                 current.notice = null;
                 current.scheduledTurn = data.source === 'schedule' ? data.turn_id : null;
                 setActivity(current, 'thinking', mapActivity('thinking'));

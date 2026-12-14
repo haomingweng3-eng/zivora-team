@@ -82,9 +82,6 @@
   .z-log {padding-top:20px!important;box-sizing:border-box}
   .z-list {scroll-padding-bottom:64px!important}
   .sand-agents-list__list::after {content:"";display:block;height:44px;flex:none}
-  .zivora-tide[data-mode=working]:not([hidden]) {block-size:22px;padding-bottom:3px}
-  .zivora-tide[data-mode=working]::before {margin:0}
-  .zivora-tide:not([hidden])::before {inline-size:42px}
   .sand-agent-item:active {background-color:var(--z-soft)!important}
 }
 @media(max-width:759px){.z-log {--z-head:64px;padding-top:20px!important}}
