@@ -1,0 +1,126 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--accent:light-dark(#006761,#7ce2d1);--paper:light-dark(#fff,#131b21);--tint:light-dark(#edf7f5,#183335);--line:light-dark(#d9e5e4,#304548);--soft:light-dark(#546c6f,#a5b8bb);--ink:light-dark(#142d31,#ebf5f4);--warn:light-dark(#944714,#ffb78e)}
+body{color:var(--ink);background:var(--paper);font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+main{padding:15px 3px 6px;overflow-wrap:anywhere}
+header,footer,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+header{color:var(--soft);font-size:14px;font-variant-numeric:tabular-nums}
+nav{gap:4px;flex-wrap:nowrap;padding:12px 0 14px}
+nav span{flex:1;height:5px;background:var(--line);border-radius:5px}
+nav .done,.go,.letter{background:var(--accent)}
+nav .wrong{background:var(--warn)}
+nav .current{outline:1px solid var(--accent);outline-offset:1px}
+h2{margin:9px 0 5px;font-size:22px;line-height:1.5;letter-spacing:-.01em}
+p{margin:0 0 15px;white-space:pre-wrap}
+pre{font:14px/1.65 ui-monospace,Menlo,monospace;white-space:pre-wrap;background:var(--tint);color:var(--ink);padding:12px 16px;border-radius:10px}
+button{font:inherit;line-height:1.5;color:inherit;background:transparent;border:1px solid var(--line);border-radius:12px;cursor:pointer;padding:9px 16px}
+button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button:not(:disabled):hover{border-color:var(--accent);color:var(--accent);background:var(--tint)}
+button.option{display:flex;align-items:baseline;gap:13px;text-align:left;width:100%;margin:9px 0;padding:13px 16px}
+.letter{display:inline-grid;place-items:center;flex:0 0 26px;height:26px;border-radius:7px;font-size:14px;font-weight:600;background:var(--tint);color:var(--accent)}
+button:disabled{cursor:default;color:var(--soft)}
+button.chosen,.feedback{background:var(--tint);border-color:var(--accent);color:var(--ink)}
+button.chosen .letter,.go{color:var(--paper);background:var(--accent);border-color:var(--accent)}
+.feedback{margin:18px 0 0;border-radius:14px;padding:15px 18px}
+.feedback b{display:block;margin-bottom:5px;color:var(--accent)}
+.feedback.wrong b{color:var(--warn)}
+.feedback p{margin:0}
+a{display:inline-block;font-size:14px;color:var(--accent);text-underline-offset:4px;margin:7px 16px 1px 0}
+footer{margin-top:19px;gap:10px}
+.go{margin-left:auto}
+h2:focus{outline:0}
+</style>
+<main aria-live="polite"></main>
+<script>
+'use strict';
+const steps=__STEPS__, main=document.querySelector('main');
+const stored=Zivora.state.guide||{};
+const keys=steps.map((s,i)=>{
+  // Rewording the explanation or fixing a citation should keep previous answers.
+  let h=0;
+  for (const c of JSON.stringify([s.prompt,s.example,s.options,s.correct_index])) h=(Math.imul(h,31)+c.codePointAt(0))|0;
+  return String(i)+'-'+String(h>>>0);
+});
+const answers=keys.map((key,i)=>{
+  const n=stored.answers?.[key];
+  return Number.isInteger(n)&&n>=0&&n<steps[i].options.length?n:null;
+});
+let index=Number.isInteger(stored.index)&&stored.index>=0&&stored.index<=steps.length?stored.index:0;
+const wrong=(s,i)=>answers[i]!=null&&s.correct_index!=null&&s.correct_index!==answers[i];
+const missing=answers.indexOf(null);
+if (missing>=0 && index>missing) index=missing;
+function node(parent,tag,value,css) {
+  const x=document.createElement(tag);
+  if (value!=null) x.textContent=value;
+  if (css) x.className=css;
+  parent.append(x);
+  return x;
+}
+function save() {
+  Zivora.save({guide:{index, answers:Object.fromEntries(keys.map((k,i)=>[k,answers[i]]))}});
+}
+function move(i,reset=false) {
+  index=i;
+  if (reset) answers[i]=null;
+  save(); render();
+}
+function button(box,text,act,css){
+  const b=node(box,'button',text,css);
+  b.onclick=act;
+  return b;
+}
+function render(){
+  main.replaceChildren();
+  const answered=answers.filter(n=>n!=null).length;
+  const misses=steps.filter(wrong).length;
+  const graded=steps.every(s=>s.correct_index!=null);
+  const head=node(main,'header'), end=index===steps.length;
+  node(head,'span',end?'本轮完成':'第 '+(index+1)+' 步，共 '+steps.length+' 步');
+  node(head,'span',(graded?'答对 '+(answered-misses):'已选 '+answered)+' / '+steps.length);
+  const nav=node(main,'nav');
+  nav.setAttribute('aria-label','进度');
+  steps.forEach((s,i)=>node(nav,'span',null,(wrong(s,i)?'wrong':answers[i]!=null?'done':'')+(index===i?' current':'')));
+  if (end){
+    node(main,'h2',misses?'还有 '+misses+' 步可以重试':'已完成全部 '+steps.length+' 步');
+    steps.forEach((s,i)=>{
+      const row=button(main,'',()=>move(i),'option');
+      node(row,'span',wrong(s,i)?'↺':'✓','letter');
+      node(row,'span',s.title+'　'+s.options[answers[i]]);
+    });
+    const foot=node(main,'footer');
+    button(foot,'重新开始',()=>{answers.fill(null);move(0)});
+    if (misses) button(foot,'重试未答对的题',()=>move(steps.findIndex(wrong),true),'go');
+    return;
+  }
+  const s=steps[index], picked=answers[index];
+  const title=node(main,'h2',s.title);
+  title.tabIndex=-1;
+  node(main,'p',s.prompt);
+  if (s.example) node(main,'pre',s.example);
+  s.options.forEach((opt,k)=>{
+    const b=button(main,'',()=>{answers[index]=k;save();render();},'option'+(picked===k?' chosen':''));
+    b.disabled=picked!=null;
+    node(b,'span',String.fromCharCode(65+k),'letter');
+    node(b,'span',opt);
+  });
+  if (picked!=null){
+    const bad=wrong(s,index);
+    const box=node(main,'div',null,'feedback'+(bad?' wrong':''));
+    node(box,'b',s.correct_index==null?'已记录':bad?'再想一想 · 正确选项为 '+String.fromCharCode(65+s.correct_index):'答对了');
+    if (s.explanation) node(box,'p',s.explanation);
+    for(const url of s.sources||[]){
+      const dest=new URL(url);
+      const a=node(box,'a',dest.hostname.replace(/^www\./,'')+' 原文 ↗');
+      a.href=dest.href; a.title=dest.href; a.rel='noopener noreferrer';
+    }
+  }
+  const foot=node(main,'footer');
+  if (index>0) button(foot,'上一步',()=>move(index-1));
+  if (picked!=null) {
+    button(foot,s.correct_index==null?'重新选择':'重做本题',()=>move(index,true));
+    button(foot,index===steps.length-1?'查看结果':'下一步',()=>move(index+1),'go');
+  }
+}
+render();
+</script>
