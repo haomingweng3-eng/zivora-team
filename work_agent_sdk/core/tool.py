@@ -135,7 +135,10 @@ def _json_result(data: Any) -> ToolResult:
 
 def without_titles(schema: Any) -> Any:
     if isinstance(schema, dict):
-        return {key: without_titles(value) for key, value in schema.items() if key != "title"}
+        # JSON Schema annotations are strings. In a properties map, 'title'
+        # can itself be a required argument with its own schema.
+        return {key: without_titles(value) for key, value in schema.items()
+                if not (key == "title" and isinstance(value, str))}
     if isinstance(schema, list):
         return [without_titles(value) for value in schema]
     return schema
