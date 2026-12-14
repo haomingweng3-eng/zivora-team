@@ -2263,6 +2263,12 @@
 
   function mountRoutineButton() {
     renderRoutineSummary();
+    const accountButton=document.querySelector('[data-sidebar-account-pill]');
+    if(accountButton && accountButton.title!=='账户菜单'){
+      accountButton.title='账户菜单';
+      accountButton.removeAttribute('aria-labelledby');
+      accountButton.setAttribute('aria-label','账户菜单');
+    }
     const target = document.querySelector('button[aria-label="连接应用"]');
     if (!target || document.getElementById('orca-routine-button')) return;
     const button = document.createElement('button');
