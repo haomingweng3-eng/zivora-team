@@ -159,7 +159,43 @@
       }
     });
   }
+  function syncCreateDialog() {
+    const dialog = document.querySelector('.sand-create-bot-dialog');
+    if (!dialog || dialog.querySelector('.z-ocean-picker')) return;
+    const shapeGroup = dialog.querySelector('[aria-label="角色形状"]');
+    const colorGroup = dialog.querySelector('[aria-label="角色颜色"]');
+    const name = dialog.querySelector('input[aria-label="Bot 名称"]');
+    if (!shapeGroup || !colorGroup || !name) return;
+    shapeGroup.classList.add('z-native-choice');
+    colorGroup.classList.add('z-native-choice');
+    const picker = el('section','','z-ocean-picker');
+    const intro = el('div','','z-ocean-picker__intro');
+    intro.append(el('strong','选择你的海洋伙伴'),el('span','同一套角色会出现在聊天头像、资料页和桌宠中'));
+    const grid = el('div','','z-ocean-picker__grid');
+    const family = [ZivoraSpec.mini,...ZivoraSpec.family];
+    family.forEach((asset,index)=>{
+      const button = el('button','','z-ocean-choice');
+      button.type='button'; button.value=asset.id; button.setAttribute('aria-label',asset.name);
+      const canvas=el('canvas'); canvas.width=96; canvas.height=96;
+      const label=el('span',asset.name);
+      button.append(canvas,label); grid.append(button);
+      ZivoraMotion.bind(canvas,'idle',null,asset,ZivoraSpec.palette[asset.id]||ZivoraSpec.palette.body,true);
+      button.onclick=()=>{
+        for(const item of grid.children)item.setAttribute('aria-pressed',item===button);
+        shapeGroup.querySelectorAll('button')[index % shapeGroup.querySelectorAll('button').length]?.click();
+        colorGroup.querySelectorAll('button')[index % colorGroup.querySelectorAll('button').length]?.click();
+        const preview=dialog.querySelector('.sand-grok-bot-mark');
+        const previewCanvas=preview?.querySelector('.z-create-pet') || el('canvas','','z-create-pet');
+        if(preview && !previewCanvas.parentNode) preview.append(previewCanvas);
+        if(previewCanvas) ZivoraMotion.bind(previewCanvas,'idle',null,asset,ZivoraSpec.palette[asset.id]||ZivoraSpec.palette.body,false);
+      };
+    });
+    picker.append(intro,grid);
+    name.after(picker);
+    grid.firstElementChild?.click();
+  }
   new MutationObserver(schedulePetSync).observe(document.documentElement, { childList: true, subtree: true });
+  new MutationObserver(syncCreateDialog).observe(document.documentElement, { childList: true, subtree: true });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => syncPet());
   else syncPet();
 

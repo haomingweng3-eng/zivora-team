@@ -248,3 +248,81 @@ body:has(.z-workspace) .sand-chat-header__controls button[aria-expanded=true]{ba
 .z-workspace nav small{display:block;font-size:12px;color:var(--z-muted);margin-top:2px}
 .z-workspace .zivora-screen-hint canvas{width:58px;height:58px}
 .z-workspace .zivora-screen-hint:not([hidden]){font-size:13px!important}
+
+/* Zivora finish pass. Keep the native renderer and its interaction contract,
+   then give the desktop shell a quieter ocean tone and a stronger reading edge. */
+:root{
+  --z-accent:#8fd8c8;
+  --z-accent-strong:#5fb4a7;
+  --z-focus:#b9f1e5;
+}
+@media(min-width:760px){
+  body{background:#0d0e0e}
+  .sand-agents-sidebar{border-right:1px solid #ffffff0d!important}
+  .sand-agents-sidebar__header{position:relative!important;background:linear-gradient(180deg,#111313 0%,#0e0f0f 100%)!important}
+  .z-brand{position:relative;min-height:30px;padding-left:32px;margin-left:4px!important;letter-spacing:-.65px!important}
+  .z-brand::before{content:"";position:absolute;left:0;top:3px;width:22px;height:22px;border-radius:11px 8px 11px 8px;background:var(--z-accent);transform:rotate(-12deg);box-shadow:inset -5px -4px 0 #4d9790,0 3px 14px #77d6c733}
+  .z-brand::after{content:"知意而行";display:block;margin-top:2px;color:#707b7b;font-size:10px;line-height:1;font-weight:450;letter-spacing:.08em}
+  .sand-agents-list__list{padding:8px 10px 18px!important}
+  .sand-agent-item{border:1px solid transparent!important;transition:background-color .16s, border-color .16s, transform .16s!important}
+  .sand-agent-item:hover{transform:translateX(2px);border-color:#ffffff0d!important}
+  .sand-agent-item[aria-current=page]{border-color:#ffffff0c!important;box-shadow:0 8px 24px #0002}
+  .sand-agent-item__avatar-disc{box-shadow:0 0 0 1px #ffffff0d,0 3px 12px #0003!important}
+  .sand-chat{background:
+    radial-gradient(900px 420px at 52% -10%,#23343522 0%,transparent 70%),
+    linear-gradient(180deg,#111313 0%,#0d0e0e 72%)!important}
+  .sand-chat-header{height:68px!important;background:#101111d9!important;border-bottom:1px solid #ffffff0b!important;backdrop-filter:blur(18px)!important}
+  .sand-chat-header__identity{border-radius:14px!important}
+  .sand-chat-header__identity:hover{background:#ffffff08!important}
+  .sand-chat-header__avatar{box-shadow:0 0 0 1px #ffffff10,0 5px 16px #0003}
+  .sand-virtual-transcript__inner{padding-bottom:28px!important}
+  .sand-message-prose :is(p,li){letter-spacing:.005em}
+  .sand-message:not([data-role=user]):has(.sand-message-prose){max-width:760px!important}
+  .sand-message[data-role=user]{box-shadow:0 8px 24px #0002, inset 0 0 0 1px #ffffff08!important}
+  .sand-message-block:has(.z-compare){filter:drop-shadow(0 10px 24px #0002)}
+  .z-compare{box-shadow:0 0 0 1px #ffffff08,0 14px 34px #0002!important}
+  .z-compare header{background:linear-gradient(180deg,#ffffff05,transparent)!important}
+  .z-compare footer button,.z-event footer button:last-child,.z-workspace footer button{background:var(--z-accent-strong)!important;color:#071311!important;box-shadow:0 4px 12px #5fb4a733}
+  .z-compare footer button:hover,.z-event footer button:last-child:hover,.z-workspace footer button:hover{background:var(--z-focus)!important}
+  .sand-prompt-shell{border-radius:18px!important;background:#1a1d1d!important;box-shadow:0 0 0 1px #ffffff14,0 12px 30px #0003!important}
+  .sand-prompt-shell:focus-within{box-shadow:0 0 0 1px #8fd8c866,0 12px 30px #0004!important}
+  .sand-prompt-shell button:hover{background:#ffffff0c!important}
+  .sand-chat-input-dock{padding-inline:clamp(18px,calc((100% - 780px) / 2),120px)!important}
+  .sand-file-card-wrap:has([data-format]){background:#171a1a!important;box-shadow:0 0 0 1px #ffffff09!important}
+}
+@media(prefers-reduced-motion:no-preference) and (min-width:760px){
+  .sand-agent-item[aria-current=page] .z-actor{animation:z-roster-breathe 4.2s ease-in-out infinite}
+  @keyframes z-roster-breathe{0%,100%{filter:drop-shadow(0 0 0 #8fd8c800)}50%{filter:drop-shadow(0 0 9px #8fd8c833)}}
+}
+@media(min-width:520px){
+  .sand-agents-sidebar__header:not(:has(.z-brand))::after{content:"Zivora  ·  知意而行";position:absolute;left:68px;top:21px;color:#e8eded;font:600 16px/24px -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;letter-spacing:-.35px;pointer-events:none}
+}
+.sand-create-bot-dialog .z-native-choice{display:none!important}
+.z-ocean-picker{margin:14px 0 4px;padding:14px 14px 12px;border:1px solid #ffffff12;border-radius:18px;background:linear-gradient(145deg,#192626,#151818);color:#eff5f3}
+.z-ocean-picker__intro{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px}
+.z-ocean-picker__intro strong{font-size:14px;font-weight:600;letter-spacing:-.1px}
+.z-ocean-picker__intro span{color:#8e9d9a;font-size:11px}
+.z-ocean-picker__grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
+.z-ocean-choice{min-width:0;padding:7px 3px 6px;border:1px solid transparent;border-radius:13px;background:#ffffff06;color:#b9c7c3;cursor:pointer;display:grid;place-items:center;gap:2px;font:11px/1.2 system-ui}
+.z-ocean-choice:hover{background:#ffffff0d;color:#f4fbf8}
+.z-ocean-choice[aria-pressed=true]{border-color:#8fd8c8aa;background:#8fd8c81a;color:#dffff7;box-shadow:0 0 0 2px #8fd8c81a}
+.z-ocean-choice canvas{width:48px;height:48px;display:block}
+.sand-create-bot-dialog .sand-grok-bot-mark:has(.z-create-pet)>:not(.z-create-pet){visibility:hidden}
+.sand-create-bot-dialog .sand-grok-bot-mark:has(.z-create-pet){position:relative;overflow:visible}
+.z-create-pet{position:absolute;inset:-18%;width:136%;height:136%;pointer-events:none}
+@media(max-width:600px){
+  .z-ocean-picker__grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .z-ocean-picker__intro{display:block}.z-ocean-picker__intro span{display:block;margin-top:3px}
+}
+@media(min-width:520px){
+  .sand-agents-sidebar__footer{display:block!important;padding:12px 14px!important}
+  .sand-agents-sidebar__footer>[data-sidebar-account]{display:grid!important;grid-template-columns:42px minmax(0,1fr) minmax(0,1fr)!important;gap:8px!important;align-items:center!important;width:100%!important}
+  .sand-agents-sidebar__footer>[data-sidebar-account] button{min-width:0!important;max-width:none!important;width:100%!important;margin:0!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important}
+  .sand-agents-sidebar__footer button[aria-label="连接应用"]{padding-inline:10px!important}
+  .sand-agents-sidebar__footer button[aria-label="例行任务"]{padding-inline:10px!important}
+}
+@media(min-width:520px) and (max-width:759px){
+  .sand-agents-sidebar__footer button[aria-label="连接应用"]{font-size:0!important}
+  .sand-agents-sidebar__footer button[aria-label="连接应用"]::after{content:"应用";font-size:12px;line-height:1}
+  .sand-agents-sidebar__footer button[aria-label="例行任务"]{font-size:12px!important;line-height:1!important}
+}
