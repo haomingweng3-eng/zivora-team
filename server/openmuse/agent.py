@@ -176,7 +176,7 @@ def turn_work_summary(current: list[Any], message: Any) -> str:
 
 def remember_work(ctx: Any, user: User | None, summary: str, message_id: str | None = None) -> None:
     chat = app_state().db.chat(ctx.root_id)
-    if user is None or chat is None or not chat.bot_id or not user.settings.get("memory", True):
+    if user is None or chat is None or chat.hidden or not chat.bot_id or not user.settings.get("memory", True):
         return
     record_work_log(user.id, chat.bot_id, summary, message_id=message_id)
 
@@ -1018,9 +1018,12 @@ def workflow_hint(skills, text):
 
 ISOLATED_PEER_DENY = frozenset({"learn_skill", "load_workflow_skill", "delegate_to_bot", "recall_past", "search_work_log", "read_mac_file",
                                 "call_dynamic_tool", "manage_mcp_servers", "create_api_plugin", "manage_plugins",
-                                "find_saved_artifacts", "load_saved_artifact", "upsert_persistent_page", "list_persistent_pages",
+                                "upsert_persistent_page", "list_persistent_pages",
                                 "list_test_emails", "read_test_email", "list_memories", "save_memory", "forget_memory",
-                                "ask_secure", "ask_user", "create_calendar_event", "shell", "agent"})
+                                "ask_secure", "ask_user", "create_calendar_event", "shell", "agent",
+                                "tool_search", "create_partner_bot", "create_webhook_routine", "manage_routine",
+                                "watch_page", "scout_automations", "list_calendar_events", "manage_todos",
+                                "send_test_email", "save_test_mail_attachment", "draft_email", "revise_email"})
 
 
 class Safety(Hooks):

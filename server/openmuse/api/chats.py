@@ -192,9 +192,12 @@ async def chat_messages(chat_id: str, limit: int = 200, user: User = CurrentUser
     session = await open_session(own_chat(user, chat_id))
     history = await session.history()
     items = []
+    scheduled = state.db.scheduled_turns(chat_id)
     pending_cards: list[dict] = []
     current_owner: str | None = None
     for message in history[-max(1, min(limit, 500)):]:
+        if message.turn_id in scheduled and message.role != "custom":
+            continue
         role = message.role
         text = message.text or ""
         # 卡片真正的载体是 CustomMessage("openmuse.richcard", data=...)——见 agent.py 的 show_card
@@ -258,16 +261,15 @@ async def chat_messages(chat_id: str, limit: int = 200, user: User = CurrentUser
     from collections import Counter as _Counter
 
     roles = _Counter(str(getattr(m, "role", "?")) for m in history)
-    # 附件真正的载体是 uploads（share_file 走这条路，from_agent=1），不在消息体里
-    try:
-        artifacts = [
-            {"id": row["id"], "name": row["name"], "mime": row["mime"], "size": row["size"],
-             "url": f"/api/uploads/{row['id']}"}
-            for row in state.db.uploads_of_chat(chat_id)
-            if row["from_agent"]  # sqlite3.Row 没有 .get()，之前因此被 except 吞掉
-        ]
-    except Exception:  # noqa: BLE001
-        artifacts = []
+    from openmuse.pages_store import list_user_pages
+    artifacts = [
+        {"id": row["id"], "name": row["name"], "mime": row["mime"], "size": row["size"],
+         "revision": row["revision"], "url": f"/api/uploads/{row['id']}"}
+        for row in state.db.artifacts(user.id, chat_id=chat_id)
+    ]
+    artifacts.extend({"id": page["id"], "name": page["title"] + ".html", "mime": "text/html",
+                      "revision": page["revision"], "size": None, "url": page["url"], "kind": "page"}
+                     for page in list_user_pages(user.id) if page["chat_id"] == chat_id)
     # 历史卡片里的航司 logo 指向外网 kiwi（现在返回 303 空体），统一改成本地生成
     for item in items:
         for wrapped in (item.get("cards") or []):

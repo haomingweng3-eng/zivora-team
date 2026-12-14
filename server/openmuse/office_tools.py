@@ -42,10 +42,11 @@ async def _deliver_bytes(ctx, filename: str, data: bytes, mime: str, caption: st
         url=f"/api/uploads/{saved['id']}",
         caption=caption,
     )
-    summary = f"已生成 {filename}（{caption}），下载地址 /api/uploads/{saved['id']}"
+    summary = f"已生成 {filename}（{caption}），artifact_id={saved['id']}，下载地址 /api/uploads/{saved['id']}"
     sender = await ctx.session.root() if ctx.parent_id is not None else ctx
+    key = f"{ctx.session_id}:{ctx.turn_id}:{saved['id']}"
     await sender.add_message(
-        CustomMessage("openmuse.file", data={**saved, "caption": caption, "card": preview}, for_model=summary)
+        CustomMessage("openmuse.file", data={**saved, "caption": caption, "card": preview, "delivery_key": key}, for_model=summary)
     )
     return summary
 
@@ -190,10 +191,16 @@ async def create_pptx(
     )
 
 
+class LinkCell(BaseModel):
+    text: str
+    hyperlink: str = Field(pattern=r"^https?://[^\s]+$")
+
+
 class SheetSpec(BaseModel):
     name: str = Field(description="Worksheet tab name (max 31 chars)")
     headers: list[str] = Field(min_length=1, description="Column headers")
-    rows: list[list[Any]] = Field(default_factory=list, description="Data rows; Excel formulas like '=SUM(B2:B5)' are supported")
+    rows: list[list[str | int | float | bool | LinkCell | None]] = Field(
+        default_factory=list, description="Cells can be text, numbers, formulas, URLs or {text, hyperlink} links.")
 
 
 @tool(
@@ -249,7 +256,12 @@ async def create_xlsx(
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center", vertical="center")
         for row in spec.rows:
-            ws.append(list(row))
+            ws.append([c.text if isinstance(c, LinkCell) else c for c in row])
+            for col, value in enumerate(row, 1):
+                if isinstance(value, LinkCell):
+                    cell = ws.cell(ws.max_row, col)
+                    cell.data_type = "s"
+                    cell.hyperlink = value.hyperlink
             total_rows += 1
         for col in ws.columns:
             width = max(display_width(c.value) for c in col)
@@ -259,8 +271,9 @@ async def create_xlsx(
             for cell in row:
                 value = str(cell.value or "")
                 cell.font = body_font
-                if re.fullmatch(r"https?://[^\s]+", value):
+                if not cell.hyperlink and re.fullmatch(r"https?://[^\s]+", value):
                     cell.hyperlink = value
+                if cell.hyperlink:
                     cell.font = link_font
                 cell.alignment = Alignment(vertical="center", wrap_text=True)
                 width = ws.column_dimensions[cell.column_letter].width - 3

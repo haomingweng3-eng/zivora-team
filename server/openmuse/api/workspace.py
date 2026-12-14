@@ -153,13 +153,15 @@ async def bot_definition(bot_id: str, user: User = CurrentUser):
     bot = db.bot(user.id, bot_id)
     if bot is None:
         raise HTTPException(404, "Bot not found")
-    chats = [chat for chat in db.chats(user.id) if chat.bot_id == bot_id]
+    from openmuse import mcp_registry, plugin_runtime
+    from openmuse.pages_store import list_user_pages
+    chats = [chat for chat in db.chats(user.id) if chat.bot_id == bot_id and not chat.hidden]
     memories = db.memories(user.id, bot_id)
     routines = [row for row in db.routine_bindings(user.id) if (row.get("bot_id") in (None, bot_id))]
-    skills = [dict(row) for row in db._all(
-        "SELECT id, name, description, updated_at FROM skills WHERE user_id = ? ORDER BY updated_at DESC LIMIT 50",
-        user.id,
-    )] if db._one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'skills'") else []
+    skills = [{"id": s["id"], "name": s["name"], "description": s["body"],
+               "revision": s["revision"], "updated_at": s["created_at"]}
+              for s in db.skills(user.id) if s["reviewed"]]
+    servers = mcp_registry.list_servers(user.id, bot_id)
     definition = {
         "sessions": [{"id": chat.id, "title": chat.title, "updated_at": chat.updated_at} for chat in chats],
         "room_members": [],
@@ -169,11 +171,16 @@ async def bot_definition(bot_id: str, user: User = CurrentUser):
         "routines": routines,
         "recipe_skills": skills,
         "mcp_settings": {},
-        "mcp_servers": [],
+        "mcp_servers": [{"id": s["id"], "name": s["name"], "enabled": s["enabled"],
+                         "bot_id": s["bot_id"], "transport": s["transport"],
+                         "tools": [t["name"] for t in s["cached_tools"]]} for s in servers],
+        "plugins": [{"name": p["name"], "slug": p["slug"], "id": p["id"]}
+                    for p in plugin_runtime.list_bot_plugins(user.id, bot_id)],
+        "pages": list_user_pages(user.id, bot_id=bot_id),
         "memory_folders": [],
         "profile_records": [],
         "avatar": {"shape": bot.get("shape"), "color": bot.get("color")},
-        "missing": ["room_members", "member_of_rooms", "template_imports", "mcp_servers", "memory_folders", "profile_records"],
+        "missing": ["room_members", "member_of_rooms", "template_imports", "memory_folders", "profile_records"],
     }
     return definition
 

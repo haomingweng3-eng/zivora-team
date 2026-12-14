@@ -67,12 +67,40 @@ def document_text(data: bytes, path: str, page_start: int = 1, page_end: int | N
         if document.element.xpath(".//w:ins | .//w:del"):
             parts.append("[Tracked changes exist; this extraction is not a complete revision review.]")
         return "\n\n".join(parts)
-    if suffix in {".doc", ".ppt", ".pptx", ".xls", ".xlsx", ".odt", ".rtf"}:
+    if suffix == ".xlsx":
+        from openpyxl import load_workbook
+        wb = load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False)
+        try:
+            lines = []
+            for sheet in wb:
+                lines.append(f"[Worksheet: {sheet.title}]")
+                for i, row in enumerate(sheet.iter_rows(values_only=True), 1):
+                    if any(value is not None for value in row):
+                        lines.append(f"{i}\t" + json.dumps(row, ensure_ascii=False, default=str))
+            return "\n".join(lines)
+        finally:
+            wb.close()
+    if suffix == ".pptx":
+        from pptx import Presentation
+        lines = []
+        for index, slide in enumerate(Presentation(BytesIO(data)).slides, 1):
+            lines.append(f"[Slide {index}]")
+            for shape in slide.shapes:
+                if shape.has_text_frame:
+                    lines.append(shape.text)
+                if shape.has_table:
+                    lines.extend(" | ".join(c.text for c in row.cells) for row in shape.table.rows)
+            if slide.has_notes_slide:
+                notes = slide.notes_slide.notes_text_frame
+                if notes and notes.text:
+                    lines.append("[Notes] " + notes.text)
+        return "\n".join(lines)
+    if suffix in {".doc", ".ppt", ".xls", ".odt", ".rtf"}:
         raise ValueError(f"{suffix} is not supported by read_document; provide PDF, DOCX or UTF-8 text.")
     return data.decode("utf-8")
 
 
-@tool(description="Read workspace text, JSON, PDF or DOCX. For large tool results use the saved .tool-outputs path and json_pointer, search or offset without calling the external service again. PDF defaults to 20 pages.", requires=["workspace"], annotations={"read_only": True})
+@tool(description="Read workspace text, JSON, PDF, DOCX, XLSX sheets/formulas or PPTX slides/notes. For large tool results use the saved .tool-outputs path and json_pointer, search or offset without calling the external service again. PDF defaults to 20 pages.", requires=["workspace"], annotations={"read_only": True})
 async def read_document(
     ctx,
     path: Annotated[str, Field(description="Relative workspace path")],

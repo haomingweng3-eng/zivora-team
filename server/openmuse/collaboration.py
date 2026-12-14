@@ -275,6 +275,10 @@ async def recover_delegations(state) -> None:
                                       summary="未能交付。" if reason else "收到助手反馈，结果待核对。")
                     if draft:
                         report["next_action_hint"] = draft["next_action_hint"]
+                        if report["outcome"] == "completed" and report["details"]:
+                            # Show the verified finding, not the (possibly long)
+                            # private assignment or an internal artifact ID.
+                            report["summary"] = report["details"].pop(0)
                         goal = state.db.goal_for_chat(user.id, origin.id)
                         if goal and draft.get("goal_facts") and result and result.status == "completed":
                             state.db.observe_goal(user.id, origin.id, "delegate", job["id"],

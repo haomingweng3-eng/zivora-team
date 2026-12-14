@@ -335,6 +335,7 @@ async def upsert_persistent_page(
     sender = await ctx.session.root() if ctx.parent_id is not None else ctx
     await sender.add_message(CustomMessage("openmuse.file", data={
         "id": page["id"], "name": name, "url": page["url"], "mime": "text/html",
+        "delivery_key": f"{ctx.session_id}:{ctx.turn_id}:{page['id']}:{page['revision']}",
         "revision": page["revision"], "caption": caption, "card": preview,
     }, for_model=summary))
     return summary
