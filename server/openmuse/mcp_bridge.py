@@ -118,7 +118,7 @@ async def call_server_tool(
     tool_name: str,
     arguments: dict[str, Any],
     timeout: float = 35.0,
-    *, ctx: Any = None, audience: str = "model",
+    *, ctx: Any = None, audience: str = "model", confirmed: bool = False,
 ) -> dict[str, Any]:
     if not server.get("enabled", True) or tool_name in (server.get("disabled_tools") or []):
         raise PermissionError("MCP server or tool is disabled.")
@@ -129,14 +129,13 @@ async def call_server_tool(
         raise PermissionError(f"Tool {tool_name!r} is unavailable to {audience}.")
     if server.get("id"):
         from openmuse import policy
-        hints = tool.get("annotations") or {}
-        read_only = hints.get("read_only") is True and hints.get("destructive") is not True
-        if ctx is None and not read_only:
+        read_only = not needs_confirmation(tool)
+        if ctx is None and not read_only and not (audience == "app" and confirmed):
             raise PermissionError("需要先在对话里确认此操作。")
         if ctx is not None:
             await policy.authorize_outbound(
                 ctx, user_id, action="mcp.call", target=server["url"] or server["command"],
-                params={"server": server["id"], "tool": tool_name, "arguments": arguments},
+                params={"server": server["id"], "config": server["updated_at"], "tool": tool_name, "arguments": arguments},
                 title=f"允许 {server['name']} 执行 {tool_name}？",
                 detail={"服务": server["name"], "工具": tool_name, "参数": policy.redact_outbound(arguments)},
                 require_confirmation=not read_only,
@@ -204,140 +203,17 @@ async def read_server_resource(
     return await asyncio.wait_for(run(), timeout=timeout)
 
 
-def inject_mcp_app_bridge(
-    html: str,
-    *,
-    server_id: str,
-    server_name: str,
-    resource_uri: str,
-    tool_name: str = "",
-    tool_input: dict[str, Any] | None = None,
-    tool_result: dict[str, Any] | None = None,
-) -> str:
-    """Inject an ext-apps compatible JSON-RPC postMessage host bridge for ui:// views.
+def app_result(result: dict[str, Any]) -> dict[str, Any]:
+    """MCP wire format. _meta is sent to the view, never the language model."""
+    wire = {"content": result["content"], "isError": result["is_error"], "_meta": result["_meta"]}
+    if result["structured_content"] is not None:
+        wire["structuredContent"] = result["structured_content"]
+    return wire
 
-    Allows MCP App views loaded inside Zivora's sandboxed frame/preview to
-    complete `ui/initialize`, receive `ui/notifications/tool-input` &
-    `ui/notifications/tool-result`, and proxy `tools/call` / `resources/read`
-    through Zivora's authenticated `/api/mcp-apps/{server_id}/...` endpoints.
-    """
-    if not html:
-        return html
-    config_json = json.dumps(
-        {
-            "serverId": server_id,
-            "serverName": server_name,
-            "resourceUri": resource_uri,
-            "toolName": tool_name,
-            "toolInput": tool_input or {},
-            "toolResult": tool_result,
-        },
-        ensure_ascii=False,
-    ).replace("</", "<\\/")
-    bridge_script = f"""<script>
-(function() {{
-  if (window.__ZIVORA_MCP_APP_BRIDGE__) return;
-  window.__ZIVORA_MCP_APP_BRIDGE__ = true;
-  const cfg = {config_json};
-  const sendToView = (msg) => {{
-    try {{ window.postMessage(msg, "*"); }} catch (_) {{}}
-  }};
-  window.addEventListener("message", async (ev) => {{
-    const data = ev && ev.data;
-    if (!data || typeof data !== "object" || data.jsonrpc !== "2.0" || !data.method) return;
-    if (data.__zivoraHandled) return;
-    const id = data.id;
-    const method = data.method;
-    const params = data.params || {{}};
-    if (method === "ui/initialize") {{
-      sendToView({{
-        jsonrpc: "2.0",
-        id,
-        __zivoraHandled: true,
-        result: {{
-          protocolVersion: "2026-01-26",
-          hostInfo: {{ name: "Zivora", version: "1.0.0" }},
-          hostCapabilities: {{
-            serverTools: {{ listChanged: false }},
-            serverResources: {{ listChanged: false }},
-            openLinks: {{}}
-          }},
-          hostContext: {{
-            theme: "dark",
-            displayMode: "inline",
-            toolInfo: cfg.toolName ? {{ tool: {{ name: cfg.toolName }} }} : undefined
-          }}
-        }}
-      }});
-      return;
-    }}
-    if (method === "ui/notifications/initialized") {{
-      if (cfg.toolInput && Object.keys(cfg.toolInput).length) {{
-        sendToView({{ jsonrpc: "2.0", method: "ui/notifications/tool-input", __zivoraHandled: true, params: {{ arguments: cfg.toolInput }} }});
-      }}
-      if (cfg.toolResult) {{
-        sendToView({{ jsonrpc: "2.0", method: "ui/notifications/tool-result", __zivoraHandled: true, params: cfg.toolResult }});
-      }}
-      return;
-    }}
-    if (method === "tools/call" && cfg.serverId) {{
-      try {{
-        const resp = await fetch(`/api/mcp-apps/${{encodeURIComponent(cfg.serverId)}}/tools/call`, {{
-          method: "POST",
-          headers: {{ "Content-Type": "application/json" }},
-          credentials: "same-origin",
-          body: JSON.stringify({{ tool: params.name, arguments: params.arguments || {{}} }})
-        }});
-        const payload = await resp.json();
-        if (!resp.ok) throw new Error(payload.detail || "MCP tool call failed");
-        sendToView({{
-          jsonrpc: "2.0",
-          id,
-          __zivoraHandled: true,
-          result: {{
-            content: payload.content || [{{ type: "text", text: payload.text || "" }}],
-            structuredContent: payload.structured_content,
-            isError: Boolean(payload.is_error)
-          }}
-        }});
-      }} catch (err) {{
-        sendToView({{ jsonrpc: "2.0", id, __zivoraHandled: true, error: {{ code: -32000, message: String(err && err.message || err) }} }});
-      }}
-      return;
-    }}
-    if (method === "resources/read" && cfg.serverId) {{
-      try {{
-        const resp = await fetch(`/api/mcp-apps/${{encodeURIComponent(cfg.serverId)}}/resources/read`, {{
-          method: "POST",
-          headers: {{ "Content-Type": "application/json" }},
-          credentials: "same-origin",
-          body: JSON.stringify({{ uri: params.uri }})
-        }});
-        const payload = await resp.json();
-        if (!resp.ok) throw new Error(payload.detail || "MCP resource read failed");
-        sendToView({{
-          jsonrpc: "2.0",
-          id,
-          __zivoraHandled: true,
-          result: {{ contents: [{{ uri: payload.uri, mimeType: payload.mime, text: payload.html || "" }}] }}
-        }});
-      }} catch (err) {{
-        sendToView({{ jsonrpc: "2.0", id, __zivoraHandled: true, error: {{ code: -32000, message: String(err && err.message || err) }} }});
-      }}
-      return;
-    }}
-    if (method === "ui/open-link" && params.url) {{
-      try {{ window.open(String(params.url), "_blank", "noopener,noreferrer"); }} catch (_) {{}}
-      if (id !== undefined) sendToView({{ jsonrpc: "2.0", id, __zivoraHandled: true, result: {{}} }});
-    }}
-  }});
-}})();
-</script>"""
-    if "<head>" in html:
-        return html.replace("<head>", f"<head>\n{bridge_script}", 1)
-    if "<body>" in html:
-        return html.replace("<body>", f"<body>\n{bridge_script}", 1)
-    return bridge_script + "\n" + html
+
+def needs_confirmation(tool: dict[str, Any]) -> bool:
+    hints = tool.get("annotations") or {}
+    return hints.get("read_only") is not True or hints.get("destructive") is True
 
 
 # ---------------------------------------------------------------------------

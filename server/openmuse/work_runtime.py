@@ -8,6 +8,7 @@ Consolidates:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from typing import Annotated, Any
 
@@ -21,8 +22,54 @@ from openmuse.state import app_state
 from openmuse.web_search_tools import _assert_public_url
 
 
-async def invoke_mcp(ctx, server, user_id, name, arguments):
+def _view_key(ctx, server, name, arguments):
+    value = json.dumps([server["id"], server["updated_at"], name, arguments or {}], sort_keys=True)
+    return f"{ctx.session_id}:{ctx.turn_id}:" + hashlib.sha256(value.encode()).hexdigest()
+
+
+async def deliver_app(ctx, server, user_id, uri, title, name="", arguments=None, result=None):
+    from openmuse.files import safe_name
+
+    if not uri.startswith("ui://"):
+        raise ToolError("需要有效的 ui:// 资源地址。", code="invalid_arguments")
+    resource = await mcp_bridge.read_server_resource(server, user_id, uri)
+    if not resource["html"] or not resource["mime"].startswith("text/html"):
+        raise ToolError("该服务没有返回可显示的交互页面。", code="invalid_resource")
+
+    def save():
+        # Keep the original HTML inert outside the sandbox. Privileges depend
+        # on this database binding, never on a filename or markup inside it.
+        saved = save_upload(user_id, safe_name(title)[:70] + ".html", resource["html"].encode("utf-8"),
+                            chat_id=ctx.root_id, mime="text/html", from_agent=True)
+        config = {
+            "uri": uri, "tool": name, "input": arguments or {},
+            "result": mcp_bridge.app_result(result) if result else None,
+        }
+        app_state().db._run("INSERT INTO mcp_app_views VALUES (?,?,?,?)",
+                            saved["id"], server["id"], server["updated_at"], json.dumps(config, ensure_ascii=False))
+        return saved
+
+    saved = await ctx.step("save_mcp_app", save)
+    caption = f"{server['name']} · 交互应用"
+    preview = cards.file_preview(artifact_id=saved["id"], name=saved["name"], mime=saved["mime"],
+                                 size=saved["size"], url=f"/api/uploads/{saved['id']}", caption=caption)
+    sender = await ctx.session.root() if ctx.parent_id is not None else ctx
+    key = _view_key(ctx, server, name or uri, arguments)
+    await sender.add_message(CustomMessage("openmuse.file", data={**saved, "caption": caption, "card": preview,
+                                                                 "delivery_key": key, "mcp_view": True},
+                                           for_model=f"交互应用已在聊天卡片交付：{title}"))
+    return {"title": title, "uri": uri, "delivered_in_chat": True, "id": saved["id"]}
+
+
+async def invoke_mcp(ctx, server, user_id, name, arguments, *, title="", uri=""):
     """One execution path for registered names, dynamic fallback and explicit calls."""
+    if title or uri or any(t["name"] == name and t.get("ui_resource_uri") for t in server["cached_tools"]):
+        destination = await ctx.session.root() if ctx.parent_id is not None else ctx.session
+        key = _view_key(ctx, server, name, arguments)
+        for m in reversed(await destination.history()):
+            if (isinstance(m, CustomMessage) and m.kind == "openmuse.file" and m.data.get("mcp_view")
+                    and m.data.get("delivery_key") == key):
+                return f"已在本轮交付交互视图 {m.data['name']}，可直接从上面的卡片打开。"
     try:
         result = await mcp_bridge.call_server_tool(server, user_id, name, arguments, ctx=ctx)
     except PermissionError as exc:
@@ -31,14 +78,23 @@ async def invoke_mcp(ctx, server, user_id, name, arguments):
         raise ToolError(result["text"][:4000], code="mcp_tool_error")
     # _meta belongs to the app only. Avoid sending both text and a second copy of the same payload.
     content = result["structured_content"]
-    return json.dumps(content, ensure_ascii=False) if content is not None else result["text"]
+    text = json.dumps(content, ensure_ascii=False) if content is not None else result["text"]
+    view = result["ui_resource_uri"] or uri
+    if view:
+        try:
+            await deliver_app(ctx, server, user_id, view, title or f"{server['name']} · {name}", name, arguments, result)
+        except Exception as exc:
+            return f"{text}\n[Tool succeeded but the view failed to load ({type(exc).__name__}). Do not repeat the tool.]"
+        return text + "\n[Interactive app delivered in the conversation. No need to call again.]"
+    return text
 
 
 @tool(
     description=(
         "Manage and use external MCP servers (Streamable HTTP, SSE, or stdio) and MCP Apps (ui://). "
         "Actions: 'add' (register & inspect server), 'list', 'inspect' (refresh tools/resources), "
-        "'call' (invoke tool), 'read_resource', 'open_app' (render ui:// view in chat), 'remove'."
+        "'call' (invoking a UI tool also delivers the interactive view), 'read_resource', "
+        "'open_app' (render a standalone ui:// resource or invoke a UI tool once), 'remove'."
     ),
     annotations={"open_world": True},
 )
@@ -176,64 +232,15 @@ async def manage_mcp_servers(
 
     if act == "open_app":
         uri = resource_uri.strip()
-        tool_result_payload: dict[str, Any] | None = None
-        parsed_args: dict[str, Any] = {}
-        if arguments_json.strip():
-            try:
-                parsed_args = json.loads(arguments_json)
-            except json.JSONDecodeError:
-                parsed_args = {}
         if tool_name.strip():
-            tool_result_payload = await mcp_bridge.call_server_tool(
-                server, user.id, tool_name.strip(), parsed_args if isinstance(parsed_args, dict) else {}, ctx=ctx
-            )
-            if not uri:
-                uri = str(tool_result_payload.get("ui_resource_uri") or "")
-        if not uri:
-            cached = server.get("cached_tools") or []
-            matched = next((t for t in cached if t.get("name") == tool_name.strip() and t.get("ui_resource_uri")), None)
-            if matched:
-                uri = str(matched["ui_resource_uri"])
-        if not uri.startswith("ui://"):
-            raise ToolError("Could not resolve a ui:// resource URI for this MCP App.", code="invalid_arguments")
-        res = await mcp_bridge.read_server_resource(server, user.id, uri)
-        html = mcp_bridge.inject_mcp_app_bridge(
-            res.get("html") or "",
-            server_id=server["id"],
-            server_name=server["name"],
-            resource_uri=uri,
-            tool_name=tool_name.strip(),
-            tool_input=parsed_args if isinstance(parsed_args, dict) else {},
-            tool_result=tool_result_payload,
-        )
-        saved = save_upload(
-            user.id,
-            "mcp_app.html",
-            html.encode("utf-8"),
-            chat_id=ctx.root_id,
-            mime="text/html",
-            from_agent=True,
-        )
-        card_data = cards.file_preview(
-            artifact_id=saved["id"],
-            name=f"{title}.html",
-            mime="text/html",
-            size=saved["size"],
-            url=f"/api/uploads/{saved['id']}",
-            caption=f"MCP App ({server['name']} · {res['mime']})",
-        )
-        await ctx.add_message(
-            CustomMessage("openmuse.file", data={**saved, "caption": title, "card": card_data}, for_model=title)
-        )
-        return json.dumps(
-            {
-                "ok": True,
-                "uri": uri,
-                "preview_url": f"/api/uploads/{saved['id']}",
-                "bridged": True,
-            },
-            ensure_ascii=False,
-        )
+            try:
+                args = json.loads(arguments_json or "{}")
+            except json.JSONDecodeError:
+                raise ToolError("参数必须是 JSON 对象。", code="invalid_arguments") from None
+            if not isinstance(args, dict):
+                raise ToolError("参数必须是 JSON 对象。", code="invalid_arguments")
+            return await invoke_mcp(ctx, server, user.id, tool_name.strip(), args, title=title, uri=uri)
+        return json.dumps(await deliver_app(ctx, server, user.id, uri, title), ensure_ascii=False)
 
     raise ToolError(f"Unsupported action {act!r}.", code="invalid_arguments")
 

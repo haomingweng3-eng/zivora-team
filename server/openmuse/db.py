@@ -82,6 +82,12 @@ CREATE TABLE IF NOT EXISTS uploads (
     size INTEGER NOT NULL,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mcp_app_views (
+    upload_id TEXT PRIMARY KEY REFERENCES uploads(id) ON DELETE CASCADE,
+    server_id TEXT NOT NULL,
+    server_version REAL NOT NULL,
+    config TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS runs (
     turn_id TEXT PRIMARY KEY,
     chat_id TEXT NOT NULL,

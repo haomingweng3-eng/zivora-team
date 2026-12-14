@@ -1,6 +1,7 @@
 """REST endpoints for user MCP servers and MCP Apps (ui://) Host-View bridge."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field
 from openmuse import mcp_bridge, mcp_registry, policy
 from openmuse.auth import CurrentUser
 from openmuse.db import User
+from openmuse.state import app_state
 
 router = APIRouter(prefix="/api")
 
@@ -30,10 +32,39 @@ class McpServerIn(BaseModel):
 class McpToolCallIn(BaseModel):
     tool: str = Field(min_length=1, max_length=120)
     arguments: dict[str, Any] = Field(default_factory=dict)
+    view_id: str = ""
+    confirmed: bool = False
 
 
 class McpResourceReadIn(BaseModel):
     uri: str = Field(min_length=1, max_length=512)
+    view_id: str = ""
+
+
+def _view(user, upload_id, server_id=""):
+    db = app_state().db
+    row = db._one(
+        "SELECT v.*, c.bot_id FROM mcp_app_views v JOIN uploads u ON v.upload_id=u.id "
+        "JOIN chats c ON c.id=u.chat_id WHERE u.user_id=? AND c.user_id=? AND c.hidden=0 AND v.upload_id=?",
+        user.id, user.id, upload_id,
+    )
+    if not row or (server_id and server_id != row["server_id"]):
+        raise HTTPException(404, "应用不存在")
+    server = mcp_registry.get_server(user.id, row["server_id"], bot_id=row["bot_id"], include_secrets=True)
+    if not server or not server["enabled"] or server["updated_at"] != row["server_version"]:
+        raise HTTPException(409, "应用连接已变更，请重新打开服务。")
+    config = json.loads(row["config"])
+    if config["tool"] and config["tool"] not in [t["name"] for t in mcp_bridge.visible_tools(server, "model")]:
+        raise HTTPException(403, "应用已停用")
+    return server, config
+
+
+@router.get("/mcp-apps/views/{upload_id}")
+async def mcp_view(upload_id: str, user: User = CurrentUser):
+    server, config = _view(user, upload_id)
+    return {**config, "server_id": server["id"], "name": server["name"],
+            "tools": [{"name": t["name"], "description": t["description"], "inputSchema": t["input_schema"],
+                       "confirm": mcp_bridge.needs_confirmation(t)} for t in mcp_bridge.visible_tools(server, "app")]}
 
 
 @router.get("/mcp/servers")
@@ -91,7 +122,7 @@ async def delete_mcp_server(server_id: str, user: User = CurrentUser):
 
 @router.post("/mcp-apps/{server_id}/tools/call")
 async def mcp_app_call_tool(server_id: str, body: McpToolCallIn, user: User = CurrentUser):
-    server = mcp_registry.get_owned_server(user.id, server_id)
+    server = _view(user, body.view_id, server_id)[0] if body.view_id else mcp_registry.get_owned_server(user.id, server_id)
     if server is None or not server.get("enabled"):
         raise HTTPException(404, "MCP server not found or disabled")
     action, reason, _ = await policy.verdict(
@@ -101,7 +132,10 @@ async def mcp_app_call_tool(server_id: str, body: McpToolCallIn, user: User = Cu
     if action == "deny":
         raise HTTPException(403, f"Blocked by policy: {reason}" if reason else "Blocked by policy")
     try:
-        return await mcp_bridge.call_server_tool(server, user.id, body.tool, body.arguments, audience="app")
+        result = await mcp_bridge.call_server_tool(
+            server, user.id, body.tool, body.arguments, audience="app", confirmed=bool(body.view_id and body.confirmed)
+        )
+        return mcp_bridge.app_result(result) if body.view_id else result
     except PermissionError as err:
         raise HTTPException(403, str(err)) from None
     except Exception as err:  # noqa: BLE001
@@ -110,10 +144,18 @@ async def mcp_app_call_tool(server_id: str, body: McpToolCallIn, user: User = Cu
 
 @router.post("/mcp-apps/{server_id}/resources/read")
 async def mcp_app_read_resource(server_id: str, body: McpResourceReadIn, user: User = CurrentUser):
-    server = mcp_registry.get_owned_server(user.id, server_id)
+    if body.view_id:
+        server, view = _view(user, body.view_id, server_id)
+        if body.uri != view["uri"]:
+            raise HTTPException(403, "此视图没有读取其他资源的权限。")
+    else:
+        server = mcp_registry.get_owned_server(user.id, server_id)
     if server is None or not server.get("enabled"):
         raise HTTPException(404, "MCP server not found or disabled")
     try:
-        return await mcp_bridge.read_server_resource(server, user.id, body.uri)
+        result = await mcp_bridge.read_server_resource(server, user.id, body.uri)
+        if body.view_id:
+            return {"contents": [{"uri": result["uri"], "mimeType": result["mime"], "text": result["html"]}]}
+        return result
     except Exception as err:  # noqa: BLE001
         raise HTTPException(502, f"MCP resource read failed: {err}") from None

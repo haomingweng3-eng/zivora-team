@@ -1638,6 +1638,59 @@
   // Keep the native file viewer and its source tab. Never load generated code
   // in the host origin or put bearer credentials in an iframe URL.
   const previewFrames = new WeakMap();
+  // Only a server-bound upload may use this host bridge. Ordinary HTML shares
+  // the same opaque-origin sandbox but never acquires an MCP connection.
+  const appFrames = new WeakMap();
+  window.addEventListener('message', async event => {
+    const app = appFrames.get(event.source);
+    if (!app?.current() || event.origin !== 'null' || event.data?.jsonrpc !== '2.0') return;
+    const {id,method,params={}} = event.data;
+    const send = body => {
+      if (app.current()) event.source.postMessage({jsonrpc:'2.0', ...body}, '*');
+    };
+    const reply = result => send({id,result});
+    const reject = (code,message) => { if (id != null) send({id,error:{code,message}}); };
+    const api = (path,body) => json('/api/mcp-apps/'+encodeURIComponent(app.server_id)+path,'POST',
+      {...body,view_id:app.viewId});
+    try {
+      if (method === 'ping') return reply({});
+      if (method === 'ui/initialize') {
+        app.initializing = true;
+        return reply({
+          protocolVersion:'2026-01-26',hostInfo:{name:'Zivora',version:'1.0'},
+          hostCapabilities:{serverTools:{},serverResources:{}},
+          hostContext:{theme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light',
+            displayMode:'inline',locale:navigator.language,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone},
+        });
+      }
+      if (method === 'ui/notifications/initialized' && app.initializing) {
+        app.ready = true;
+        app.initializing = false;
+        send({method:'ui/notifications/tool-input',params:{arguments:app.input}});
+        if (app.result) send({method:'ui/notifications/tool-result',params:app.result});
+        return;
+      }
+      if (!app.ready || id == null) return;
+      if (method === 'tools/list') return reply({tools:app.tools.map(({confirm,...schema})=>schema)});
+      if (method === 'tools/call') {
+        const tool = app.tools.find(t => t.name === params.name);
+        if (!tool || app.pending) return reject(-32602,'工具不可用或有正在处理的请求。');
+        const args = params.arguments ?? {};
+        if (typeof args !== 'object' || Array.isArray(args)) return reject(-32602,'参数格式不正确。');
+        app.pending = true;
+        try {
+          if (tool.confirm && !window.confirm('允许 '+app.name+' 执行 '+tool.name+'？\n本次操作可能更改外部数据。\n\n'+JSON.stringify(args,null,2))) {
+            return reject(-32001,'本次操作已取消。');
+          }
+          return reply(await api('/tools/call',{tool:tool.name,arguments:args,confirmed:tool.confirm}));
+        } finally { app.pending = false; }
+      }
+      if (method === 'resources/read' && params.uri === app.uri) {
+        return reply(await api('/resources/read',{uri:app.uri}));
+      }
+      return reject(-32601,'当前宿主未开放该操作。');
+    } catch { reject(-32603,'调用失败，请检查服务连接和授权。'); }
+  });
   // A page receives one capability for its own ID, never the account token.
   const pageFrames = new WeakMap();
   window.addEventListener('message', async event => {
@@ -1665,6 +1718,7 @@
     frame.referrerPolicy = 'no-referrer';
     const current = () => frame.isConnected && frame.getAttribute('src') === src;
     pageFrames.delete(frame.contentWindow);
+    appFrames.delete(frame.contentWindow);
     let ticket = 0;
     async function show(target) {
       const seq = ++ticket;
@@ -1672,6 +1726,12 @@
         const response = await file(target);
         if (!response) throw Error();
         const page = await response.text();
+        if (response.headers.get('X-Zivora-MCP-App') === '1') {
+          const viewId = uploadId(target);
+          const config = await json('/api/mcp-apps/views/' + encodeURIComponent(viewId));
+          if (!current() || seq !== ticket) return;
+          appFrames.set(frame.contentWindow, {...config, viewId, current});
+        }
         if (!current() || seq !== ticket) return;
         frame.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">` + page;
       } catch {
@@ -1684,7 +1744,7 @@
       return;
     }
     await show(path);
-    if (!current() || !watched) return;
+    if (!current() || !watched || appFrames.has(frame.contentWindow)) return;
     const { artifacts } = await json('/api/library?chat_id=' + encodeURIComponent(watched.chatId));
     if (!current()) return;
     const owner = watched;

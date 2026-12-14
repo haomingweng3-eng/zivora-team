@@ -714,6 +714,7 @@ async def get_upload(upload_id: str, user: User = CurrentUser):
     path = upload_path(user.id, upload_id)
     if not path.is_file():
         raise HTTPException(404, "File not found")
+    app_view = row["mime"] == "text/html" and db._one("SELECT 1 FROM mcp_app_views WHERE upload_id=?", upload_id)
     return FileResponse(
         path,
         media_type=row["mime"],
@@ -722,7 +723,8 @@ async def get_upload(upload_id: str, user: User = CurrentUser):
             row["mime"].startswith("image/") or row["mime"] in {"text/html", "application/pdf", "text/plain"}
         ) else "attachment",
         headers={
-            "Cache-Control": "private, max-age=31536000, immutable",
+            "Cache-Control": "private, no-store" if app_view else "private, max-age=31536000, immutable",
+            **({"X-Zivora-MCP-App": "1"} if app_view else {}),
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox",
         },
