@@ -1657,6 +1657,7 @@
     async sendPrompt(args) {
       const { agentId, clientNonce, prompt } = args;
       if (accepted.has(clientNonce)) return accepted.get(clientNonce);
+      const crop = window.zivoraSelection?.get(agentId);
       // Reserve the nonce before watch() or chat creation can yield.
       const promise = Promise.resolve().then(async () => {
         const agent = agents.get(agentId);
@@ -1667,9 +1668,15 @@
         await watch(agentId, agent.chat.id);
         const pending = { nonce: clientNonce, text: prompt.trim() };
         pendingSends.set(agent.chat.id, pending);
-        return json(chatPath(agent.chat.id) + '/messages', 'POST', { text: prompt,
-          attachments: (args.attachmentPaths ?? []).map(uploadId).filter(Boolean) })
+        const attachments = (args.attachmentPaths ?? []).map(uploadId).filter(Boolean);
+        if (crop) {
+          const form = new FormData();
+          form.append('file', crop);
+          attachments.push((await json('/api/uploads', 'POST', form)).id);
+        }
+        return json(chatPath(agent.chat.id) + '/messages', 'POST', { text: prompt, attachments })
           .then(result => {
+            window.zivoraSelection?.sent(crop);
             const echoEntryId = result.message_id ?? pending.messageId;
             if (echoEntryId) noncesByMessage.set(echoEntryId, clientNonce);
             const current = watched;
@@ -2672,6 +2679,14 @@
 
 
   window.orcaRenderer = {
+    async lastScreen(agentId) {
+      const chat=agents.get(agentId)?.chat;
+      if (!chat) return;
+      const response=await request(chatPath(chat.id)+'/last-screen');
+      if (!response.ok) return;
+      return {file:await response.blob(), time:Number(response.headers.get('X-Captured-At'))*1000};
+    },
+    pointAgent: () => document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId ?? watched?.agentId ?? selectedAgentId ?? firstChat?.id,
     seaSpecies,
     rpc,
     request: json,
