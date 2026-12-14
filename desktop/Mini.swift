@@ -44,6 +44,14 @@ final class Whale: NSView {
     let activity = Activity(CommandLine.arguments.dropFirst().first ?? NSHomeDirectory() + "/.orca/demo-data/openmuse.db")
     private let surface = Surface(frame: .zero, configuration: WKWebViewConfiguration())
     private var previous = ""
+    private let pets = [("mini","小虎鲸"),("ray","蝠鲼"),("star","海星"),("shell","扇贝"),("tako","小章鱼"),("jelly","水母")]
+    private var pet = UserDefaults.standard.string(forKey:"oceanPet") ?? "mini"
+    @objc func choosePet(_ item:NSMenuItem) {
+        pet = pets[item.tag].0
+        UserDefaults.standard.set(pet, forKey:"oceanPet")
+        previous = ""
+        tick()
+    }
     func start() {
         surface.frame = bounds
         surface.autoresizingMask = [.width,.height]
@@ -61,7 +69,7 @@ final class Whale: NSView {
         guard previous != stamp else { return }
         previous = stamp
         let gaze: Any = near ? ["x": tanh(x/90),"y": tanh(y/90)] as Any : NSNull()
-        surface.callAsyncJavaScript("window.pose(state, target)",arguments:["state":activity.mode,"target":gaze],in:nil,in:.page) { result in
+        surface.callAsyncJavaScript("window.pose(state, target, pet)",arguments:["pet":pet,"state":activity.mode,"target":gaze],in:nil,in:.page) { result in
             if case .failure = result { self.previous = "" }
         }
     }
@@ -92,7 +100,14 @@ final class Whale: NSView {
     override func rightMouseDown(with event:NSEvent) {
         let menu = NSMenu()
         let label = ["thinking":"思考中","working":"正在执行","waiting":"等待你确认","done":"已完成","blocked":"任务受阻"][activity.mode] ?? "待命"
-        menu.addItem(withTitle:"Mini · "+label,action:nil,keyEquivalent:"")
+        menu.addItem(withTitle:"知意而行 · "+label,action:nil,keyEquivalent:"")
+        menu.addItem(.separator())
+        for (i, character) in pets.enumerated() {
+            let item = menu.addItem(withTitle:character.1,action:#selector(choosePet(_:)),keyEquivalent:"")
+            item.target = self
+            item.tag = i
+            item.state = character.0 == pet ? .on : .off
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle:"退出桌宠",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"")
         NSMenu.popUpContextMenu(menu,with:event,for:self)

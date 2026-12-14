@@ -1542,12 +1542,14 @@
     },
     resolveAgentCreation: () => ({ kind: 'temporal', scope: 'personal' }),
     async createAgent(args) {
+      const pet = document.querySelector('.sand-create-bot-dialog .z-ocean-choice[aria-pressed=true]')?.value;
       const bot = await json('/api/bots', 'POST', profile(args));
       const chat = await json('/api/chats', 'POST', {
         title: bot.name,
         bot_id: bot.id,
         kickstart: args?.introductionSuppressed !== true,
       });
+      if (pet) localStorage.setItem('zivora.style.'+chat.id,JSON.stringify({pet}));
       return { agent: toAgent(chat.id, chat.title, chat, bot), transcript: [] };
     },
     async updateAgent(args) {

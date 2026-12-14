@@ -170,7 +170,7 @@
     colorGroup.classList.add('z-native-choice');
     const picker = el('section','','z-ocean-picker');
     const intro = el('div','','z-ocean-picker__intro');
-    intro.append(el('strong','选择你的海洋伙伴'),el('span','同一套角色会出现在聊天头像、资料页和桌宠中'));
+    intro.append(el('strong','选择伙伴'));
     const grid = el('div','','z-ocean-picker__grid');
     const family = [ZivoraSpec.mini,...ZivoraSpec.family];
     family.forEach((asset,index)=>{
@@ -179,7 +179,7 @@
       const canvas=el('canvas'); canvas.width=96; canvas.height=96;
       const label=el('span',asset.name);
       button.append(canvas,label); grid.append(button);
-      ZivoraMotion.bind(canvas,'idle',null,asset,ZivoraSpec.palette[asset.id]||ZivoraSpec.palette.body,true);
+      ZivoraMotion.bind(canvas,'idle',null,asset,ZivoraSpec.palette[asset.id],true);
       button.onclick=()=>{
         for(const item of grid.children)item.setAttribute('aria-pressed',item===button);
         shapeGroup.querySelectorAll('button')[index % shapeGroup.querySelectorAll('button').length]?.click();
@@ -187,7 +187,7 @@
         const preview=dialog.querySelector('.sand-grok-bot-mark');
         const previewCanvas=preview?.querySelector('.z-create-pet') || el('canvas','','z-create-pet');
         if(preview && !previewCanvas.parentNode) preview.append(previewCanvas);
-        if(previewCanvas) ZivoraMotion.bind(previewCanvas,'idle',null,asset,ZivoraSpec.palette[asset.id]||ZivoraSpec.palette.body,false);
+        if(previewCanvas) ZivoraMotion.bind(previewCanvas,'idle',null,asset,ZivoraSpec.palette[asset.id],false);
       };
     });
     picker.append(intro,grid);

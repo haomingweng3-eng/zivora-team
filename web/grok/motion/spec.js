@@ -1,22 +1,20 @@
 // Geometry is authored once, in the 100-unit Open Bot Avatar coordinate system.
 window.ZivoraSpec = {
   family:[
-    {version:1,id:'ray',name:'蝠鲼',body:{path:'M7 38 Q4 26 22 32 Q31 34 39 27 Q50 17 61 27 Q69 34 78 32 Q96 26 93 38 Q87 63 61 67 Q54 69 54 73 L51 88 Q49 91 48 85 L45 72 Q44 68 37 67 Q12 63 7 38 Z'},eyes:{x:50,y:45,spacing:18,scale:1.1}},
-    {version:1,id:'star',name:'海星',body:{path:'M43 17 Q50 2 57 17 L65 33 L84 35 Q99 37 88 49 L74 62 L77 81 Q79 95 66 88 L50 79 L34 88 Q21 95 23 81 L26 62 L12 49 Q1 37 16 35 L35 33 Z'},eyes:{x:50,y:51,spacing:16,scale:1.05}},
-    {version:1,id:'shell',name:'扇贝',body:{path:'M14 59 Q3 40 20 37 Q16 20 35 24 Q50 5 65 24 Q84 20 80 37 Q97 40 86 59 L67 79 Q50 90 33 79 Z'},eyes:{x:50,y:54,spacing:16,scale:1.15}},
-    {version:1,id:'tako',name:'小章鱼',body:{path:'M18 56 C13 26 34 13 50 13 S87 26 82 56 Q98 83 73 76 Q63 93 50 78 Q36 93 27 76 Q2 83 18 56 Z'},eyes:{x:50,y:44,spacing:16,scale:1.2}},
-    {version:1,id:'jelly',name:'水母',body:{path:'M10 53 C10 29 28 12 50 12 S90 29 90 53 Q90 62 77 62 V76 Q77 90 65 81 L61 64 H57 V84 Q50 95 43 84 V64 H39 L35 81 Q23 90 23 76 V62 Q10 62 10 53 Z'},eyes:{x:50,y:40,spacing:17,scale:1.1}}
+    {version:1,id:'ray',name:'蝠鲼',body:{path:'M8 36 C8 25 19 33 29 26 C41 16 59 16 71 26 C81 33 92 25 92 36 C92 53 70 75 50 75 C30 75 8 53 8 36 Z'},eyes:{x:50,y:45,spacing:21,scale:1.24}},
+    {version:1,id:'star',name:'海星',body:{path:'M50 9 C62 9 61 28 69 30 C77 32 91 28 91 40 C91 50 77 54 76 61 C75 68 84 83 74 87 C65 91 58 79 50 79 C42 79 35 91 26 87 C16 83 25 68 24 61 C23 54 9 50 9 40 C9 28 23 32 31 30 C39 28 38 9 50 9 Z'},eyes:{x:50,y:50,spacing:20,scale:1.17}},
+    {version:1,id:'shell',name:'扇贝',body:{path:'M12 58 C5 48 8 38 17 35 C15 24 24 16 35 20 C42 10 58 10 65 20 C76 16 85 24 83 35 C92 38 95 48 88 58 C79 71 63 84 50 84 C37 84 21 71 12 58 Z'},eyes:{x:50,y:50,spacing:20,scale:1.17}},
+    {version:1,id:'tako',name:'小章鱼',body:{path:'M16 47 C16 25 30 11 50 11 C70 11 84 25 84 47 C84 65 70 74 50 74 C30 74 16 65 16 47 Z'},eyes:{x:50,y:41,spacing:21,scale:1.18}},
+    {version:1,id:'jelly',name:'水母',body:{path:'M9 52 C9 30 25 12 50 12 C75 12 91 30 91 52 C91 66 76 71 66 64 C58 72 42 72 34 64 C24 71 9 66 9 52 Z'},eyes:{x:50,y:41,spacing:21,scale:1.18}}
   ],
   mini: {
-    version:1, id:'mini', name:'Mini',
-    body:{path:'M9 78 C12 60 24 40 38 34 C38 26 34 23 31 19 C27 14 46 9 65 28 C85 28 95 47 89 66 C86 83 64 91 45 86 C32 83 23 73 12 81 Q8 83 9 78 Z'},
-    eyes:{x:72,y:49,spacing:14,scale:1.06}
+    version:1,id:'mini',name:'小虎鲸',
+    body:{path:'M12 58 C27 55 26 38 38 29 C39 24 36 21 34 18 C30 11 47 11 55 22 C76 19 92 34 92 53 C92 71 77 83 56 83 C36 83 28 73 12 65 Q7 62 12 58 Z'},
+    eyes:{x:61,y:48,spacing:19,scale:1.12}
   },
-  // Pigmentation, applied in the same cross-section coordinates as the body.
-  belly:'M19 86 Q42 58 64 66 Q82 73 95 61 L100 100 H19 Z',
-  palette:{ray:'#67b6db',star:'#ffb543',shell:'#fa99af',tako:'#ffa68a',jelly:'#baacf9',body:'#414b55', eyes:'#fffdf7', belly:'#fff2de'},
-  depth:10,
-  labels:{sleep:'休息',idle:'待命',thinking:'思考',working:'工作',waiting:'等待',blocked:'受阻',done:'完成'},
+  palette:{mini:'#28437a',ray:'#50c6f2',star:'#ffb52f',shell:'#ff96bd',tako:'#ff8268',jelly:'#b29bff',eyes:'#172039',belly:'#fffaf0'},
+  depth:7,
+  labels:{sleep:'休息',idle:'待命',listening:'聆听',thinking:'思考',working:'工作',waiting:'等待',blocked:'受阻',done:'完成'},
   // Seconds since entry keep the recoil and the double hop in phase with the event.
   clips:{
     sleep(p) {p.eyes={arc:0,slit:1};p.sy=.9;p.roll=8},
@@ -25,6 +23,7 @@ window.ZivoraSpec = {
       p.lift -= drift * (species === 'jelly' ? 3 : 1.35);
       p.roll += 2*wave(5);
     },
+    listening(p,{wave}) {p.roll=9+2*wave(2);p.lift=-3;p.sy=1.05;p.gazeY=-.35},
     thinking(p,{wave}) {
       p.roll -= 8 + 3*wave(4);
       p.pitch += .12;
