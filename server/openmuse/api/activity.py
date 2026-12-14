@@ -127,6 +127,9 @@ async def activity(user: User = CurrentUser):
         for row in state.db.runs(user.id)
         if row["source"] == "schedule" or row["steps"] > 0
     ]
+    for entry in scheduled:
+        grant = app_state().db._one("SELECT page_id FROM scheduled_page_grants WHERE schedule_id=?", entry["id"])
+        entry["page_id"] = grant["page_id"] if grant else ""
     return {"needs_you": needs_you, "running": running, "scheduled": scheduled, "recent": recent}
 
 
@@ -227,6 +230,25 @@ async def receive_routine_event(schedule_id: str, body: RoutineEvent, authorizat
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
     return Response(status_code=202 if accepted else 204)
+
+
+class PageGrant(BaseModel):
+    page_id: str = ""
+
+
+@router.put("/schedules/{schedule_id}/page")
+async def grant_page(schedule_id: str, body: PageGrant, user: User = CurrentUser):
+    from openmuse.pages_store import get_page
+    _, record = await _own_schedule(user, schedule_id)
+    db = app_state().db
+    if body.page_id:
+        page = get_page(body.page_id, user.id)
+        if not page or page["chat_id"] != record.session_id:
+            raise HTTPException(403, "只能维护本会话的记录")
+        db._run("INSERT OR REPLACE INTO scheduled_page_grants VALUES (?,?,?)", schedule_id, record.session_id, body.page_id)
+    else:
+        db._run("DELETE FROM scheduled_page_grants WHERE schedule_id=?", schedule_id)
+    return {"page_id": body.page_id}
 
 
 @router.post("/schedules/{schedule_id}/{action}")

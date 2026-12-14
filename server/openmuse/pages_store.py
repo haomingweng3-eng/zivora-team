@@ -132,6 +132,14 @@ def get_page(page_id: str, user_id: int, *, bot_id: str | None = None) -> dict[s
         con.close()
 
 
+def scheduled_page(ctx):
+    if getattr(ctx.turn, "source", "") != "schedule":
+        return ""
+    sid = (ctx.turn.metadata or {}).get("schedule_id")
+    row = app_state().db._one("SELECT page_id FROM scheduled_page_grants WHERE schedule_id=? AND chat_id=?", sid, ctx.root_id)
+    return row["page_id"] if row else ""
+
+
 class StalePage(ValueError):
     pass
 
@@ -355,6 +363,14 @@ async def upsert_persistent_page(
     expected_revision: int | None = None,
 ) -> str:
     user_id = await _resolve_user_id(ctx)
+    scheduled = getattr(ctx.turn, "source", "") == "schedule"
+    if scheduled:
+        if not page_id or page_id != scheduled_page(ctx) or expected_revision is None or not merge_sections:
+            raise ToolError("后台仅可按版本合并更新已授权记录。", code="forbidden")
+        current = get_page(page_id, user_id)
+        if not current or current["chat_id"] != ctx.root_id:
+            raise ToolError("记录不属于此会话。", code="forbidden")
+        title, subtitle = current["title"], current["subtitle"]
     parts = [s.model_dump(exclude_unset=True) | {"heading": s.heading.strip()} for s in sections]
     if not title.strip() or any(not s["heading"] for s in parts) or len({s["heading"] for s in parts}) != len(parts):
         raise ToolError("请填写页面标题，并为每个模块指定不同的名称。", code="invalid_title")
@@ -365,6 +381,8 @@ async def upsert_persistent_page(
         ))
     except StalePage as exc:
         raise ToolError(str(exc), code="stale_page") from exc
+    if scheduled:
+        return json.dumps({k: page[k] for k in ("id", "revision", "title", "url")}, ensure_ascii=False)
     return await _deliver_page(ctx, page)
 
 

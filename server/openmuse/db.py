@@ -227,6 +227,9 @@ CREATE TABLE IF NOT EXISTS routine_skills (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS routine_skills_user ON routine_skills(user_id, created_at);
+CREATE TABLE IF NOT EXISTS scheduled_page_grants (
+    schedule_id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, page_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS model_budget (
     root_id TEXT NOT NULL,
     turn_id TEXT NOT NULL,
@@ -306,7 +309,7 @@ class Chat:
 class Database:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -741,11 +744,24 @@ class Database:
             self._db.execute("BEGIN IMMEDIATE")
             return self._account_event(user_id, payload)
 
-    def model_steps_used(self, root_id: str, turn_id: str) -> int:
+    def model_steps_used(self, root_id: str, turn_id: str, worker: str = "") -> int:
+        if worker:
+            from openmuse import policy
+            pool = policy.TOTAL_MODEL_STEPS - policy.ROOT_MODEL_STEPS
+            return max(self.model_steps_used(root_id, turn_id + "/" + worker),
+                       policy.WORK_MODEL_STEPS - pool + self.model_steps_used(root_id, turn_id + "/workers"))
         row = self._one("SELECT steps FROM model_budget WHERE root_id=? AND turn_id=?", root_id, turn_id)
         return row["steps"] if row else 0
 
-    def reserve_model_step(self, root_id: str, turn_id: str, limit: int) -> bool:
+    def reserve_model_step(self, root_id: str, turn_id: str, limit: int, *, worker: str = "") -> bool:
+        if worker:
+            from openmuse import policy
+            with self._lock, self._db:
+                self._db.execute("BEGIN IMMEDIATE")
+                if self.model_steps_used(root_id, turn_id, worker) >= limit:
+                    return False
+                self.reserve_model_step(root_id, turn_id + "/workers", policy.TOTAL_MODEL_STEPS - policy.ROOT_MODEL_STEPS)
+                return self.reserve_model_step(root_id, turn_id + "/" + worker, limit)
         with self._lock:
             return self._db.execute(
                 "INSERT INTO model_budget VALUES (?, ?, 1) ON CONFLICT(root_id,turn_id) DO UPDATE "
