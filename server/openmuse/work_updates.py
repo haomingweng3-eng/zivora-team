@@ -320,7 +320,7 @@ class ResearchTableReview(Hooks):
         from openmuse import policy
 
         remaining, limit, root_key = await policy.execution_budget(ctx)
-        if remaining <= 0 or not app_state().db.reserve_model_step(*root_key, limit):
+        if remaining <= 0 or not app_state().db.reserve_model_step(*root_key[:2], limit, worker=root_key[2] if len(root_key)>2 else ""):
             return None
         try:
             async with asyncio.timeout(remaining):

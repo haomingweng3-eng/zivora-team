@@ -407,13 +407,15 @@ def simulate(rules: list[dict[str, Any]], tool: str, args: dict[str, Any] | None
     return {"action": action, "rule": rule, "tool": tool, "args": args or {}}
 
 
-ROOT_MODEL_STEPS = 18
+ROOT_MODEL_STEPS = 32
+WORK_MODEL_STEPS = 22
+TOTAL_MODEL_STEPS = 72
 MANUAL_ACTIVE_SECONDS = 240
 APPROVAL_SECONDS = 30 * 60
 APPROVAL_STEP = "openmuse.approval.v1"
 
 
-async def execution_budget(ctx) -> tuple[float, int, tuple[str, str]]:
+async def execution_budget(ctx) -> tuple[float, int, tuple[str, ...]]:
     from work_agent_sdk.schedules.service import ROUTINE_ACTIVE_SECONDS, ROUTINE_MODEL_STEPS, ROUTINE_WALL_SECONDS
 
     turn = ctx.turn
@@ -437,6 +439,9 @@ async def execution_budget(ctx) -> tuple[float, int, tuple[str, str]]:
         scheduled_at = metadata.get("scheduled_at") or min((segment["started"] for segment in segments), default=now)
         deadline = metadata.get("deadline", scheduled_at + ROUTINE_WALL_SECONDS)
         remaining = min(remaining, deadline - now)
+    if not scheduled and (job or getattr(ctx, "parent_id", None)):
+        # Children have a local ceiling and a shared pool, leaving the parent its own decisions.
+        return remaining, WORK_MODEL_STEPS, (root_id, root_turn, ctx.session_id)
     return remaining, ROUTINE_MODEL_STEPS if scheduled else ROOT_MODEL_STEPS, (root_id, root_turn)
 
 
