@@ -250,9 +250,9 @@
     if (blocks.length !== steps.length) return null;
     const picks = blocks.map((block, i) => {
       const [question, ...values] = block.split('\n');
-      return question === steps[i].question ? values.map(s => s.trim()).filter(Boolean) : [];
+      return question === steps[i].question ? values.map(s => s.trim()).filter(Boolean) : null;
     });
-    return picks.every(row => row.length) ? picks : null;
+    return picks.every(Array.isArray) ? picks : null;
   }
 
   function requestEntry(request, chatId) {
@@ -350,6 +350,11 @@
     for (const message of snapshot.messages ?? []) {
       if (message.superseded) continue;
       const timestampMs = (message.created_at ?? Date.now() / 1000) * 1000;
+      if (message.kind === 'openmuse.choice' && message.data?.skipped) {
+        entries.push({kind:'send-message', id:message.id, timestampMs, widgetDismissed:true,
+          message:{type:'widget',widget:{prompt:message.data.question,options:[]}}});
+        continue;
+      }
       if (message.kind === 'openmuse.choice' && message.data?.steps?.length > 1) {
         const steps = choiceSteps(message.data.steps);
         entries.push({kind:'send-message', id:message.id, timestampMs,
@@ -1592,9 +1597,10 @@
       pendingRequests.delete(requestId);
       return { ok: true };
     },
-    async respondToWidget({ agentId, entryId, value }) {
+    async respondToWidget({ agentId, entryId, value, dismissed = false }) {
       const pending = pendingRequests.get(entryId);
       if (!pending || agents.get(agentId)?.chat?.id !== pending.chatId) return null;
+      if (dismissed && pending.request.type !== 'AskUser') return null;
       if (pending.request.type === 'AskForm') {
         let submitted = value;
         if (typeof submitted === 'string') {
@@ -1646,7 +1652,7 @@
         if (!['deny', 'once', 'always'].includes(choice) || (choice === 'always' && !pending.remember)) return null;
         answer = { approved: choice !== 'deny', remember: choice === 'always' };
       } else if (pending.request.data.steps?.length > 1) {
-        const picks = choicePicks(pending.request.data.steps, value);
+        const picks = dismissed ? pending.request.data.steps.map(()=>[]) : choicePicks(pending.request.data.steps, value);
         if (!picks) return null;
         answer = {picks};
       } else {

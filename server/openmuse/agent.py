@@ -221,10 +221,10 @@ class AskUser(Request):
     def answer_schema(self) -> dict[str, Any]:
         if not self.steps:
             return super().answer_schema()
-        # The SDK persists this schema with the request. Incomplete choices must
-        # leave the request pending, including after a renderer restart.
+        # The SDK persists this schema with the request. Every step must be
+        # represented, including an explicit skip (an empty row).
         rows = [{
-            "type": "array", "minItems": 1, "uniqueItems": True,
+            "type": "array", "uniqueItems": True,
             "maxItems": len(step.options) + 1 if step.multi_select else 1,
             "items": {"type": "string", "pattern": r"\S", "maxLength": 1500},
         } for step in self.steps]
@@ -338,13 +338,14 @@ async def ask_user(
     else:
         chosen = [label for label in answer.selected if label in first.options]
         picks = [(chosen if multi_select else chosen[:1]) + ([answer.other.strip()] if answer.other.strip() else [])]
-    if len(picks) != len(steps) or any(not row for row in picks):
-        return "No selection was submitted."
+    if len(picks) != len(steps) or not any(picks):
+        await ctx.add_message(CustomMessage("openmuse.choice", data={"skipped": True, "question": first.question}))
+        return "User skipped the choices. No approval was given. Do not repeat the card."
     responses = [{"question": step.question, "options": step.options, "multi": step.multi_select, "answers": row}
                  for step, row in zip(steps, picks, strict=True)]
     data = responses[0] if len(steps) == 1 else {"steps": responses}
     await ctx.add_message(CustomMessage("openmuse.choice", data=data))
-    return "User selections submitted. Continue the requested work within its original scope.\n" + json.dumps(
+    return "User selections submitted (empty answers were skipped). Continue the requested work within its original scope.\n" + json.dumps(
         [{"question": r["question"], "answers": r["answers"]} for r in responses], ensure_ascii=False)
 
 
@@ -1177,9 +1178,20 @@ class Safety(Hooks):
         calls = [m for m in request.messages if m.role == "tool" and m.turn_id == ctx.turn_id]
         # Parallel reads consume one model decision. Leave room for verification and delivery.
         decisions_left = step_limit - app_state().db.model_steps_used(*root)
-        if not scheduled and (decisions_left <= 3 or remaining <= 20):
-            request.tools = [t for t in request.tools if not research_tool(t["name"])]
-            request.system += "\n剩余预算仅够核对、交付和总结。标明未核实项，停止扩大检索范围。"
+        if not scheduled and (decisions_left <= 1 or remaining <= 8):
+            request.tools = []
+            request.deferred_tools = []
+            request.system += "\n这是最后一步。用现有证据直接给出结果、已交付内容和未核实项。"
+        elif not scheduled and (decisions_left <= 3 or remaining <= 20):
+            # The actual turn budget is shared across workers. End discovery
+            # here too, otherwise it can consume the last delivery step.
+            finish = CompletionBudget.delivery_actions | {"report_to_coordinator", "export_query_csv"}
+            if any(research_tool(m.tool_name) for m in calls):
+                request.tools = [t for t in request.tools if t["name"] in finish]
+            else:
+                request.tools = [t for t in request.tools if not research_tool(t["name"])]
+            request.deferred_tools = []
+            request.system += "\n请立即用已有证据交付结果并总结。标明未核实项，停止扩大检索范围。"
         elif len(calls) >= 2 and all(m.error for m in calls[-2:]):
             request.system += "\n最近两次操作失败。根据错误换用另一种可用方法，避免重复同一请求。区分实际浏览器操作与只读网页提取。"
         if not app_state().db.reserve_model_step(*root, step_limit):
