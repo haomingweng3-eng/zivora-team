@@ -52,8 +52,20 @@ def notification_due(settings: dict, earliest: float, timezone: str) -> float:
 def _clean_content(value: str) -> str:
     from openmuse.ui import strip_dsml
     value = strip_dsml(value)
-    return "\n".join(line.strip() for line in value.splitlines() if line.strip()
-                     and not FILLER.fullmatch(line.strip()) and not GENERIC_HEADING.fullmatch(line.strip()))
+    # Preserve Markdown indentation and paragraph breaks, especially inside code.
+    lines = []
+    fence = ""
+    for line in value.splitlines():
+        stripped = line.strip()
+        if fence:
+            if stripped.startswith(fence):
+                fence = ""
+        elif stripped.startswith(("```", "~~~")):
+            fence = stripped[:3]
+        elif FILLER.fullmatch(stripped) or GENERIC_HEADING.fullmatch(stripped):
+            continue
+        lines.append(line)
+    return "\n".join(lines).strip()
 
 
 def execution_report(task, summary, files, *, result, file_path, remaining=(), reason="") -> dict:
