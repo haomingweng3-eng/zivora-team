@@ -50,6 +50,8 @@ def notification_due(settings: dict, earliest: float, timezone: str) -> float:
 
 
 def _clean_content(value: str) -> str:
+    from openmuse.ui import strip_dsml
+    value = strip_dsml(value)
     return "\n".join(line.strip() for line in value.splitlines() if line.strip()
                      and not FILLER.fullmatch(line.strip()) and not GENERIC_HEADING.fullmatch(line.strip()))
 
@@ -94,7 +96,7 @@ def execution_report(task, summary, files, *, result, file_path, remaining=(), r
 
 def render_briefing(data: dict) -> str:
     lines = [_clean_content(data["summary"])]
-    lines.extend(data.get("details") or [])
+    lines.extend(clean for s in data.get("details") or [] if (clean := _clean_content(s)))
     if data.get("outcome") and data.get("files"):
         lines.append("交付文件：" + "、".join(item["name"] for item in data["files"]) + "。")
     lines.extend(data.get("remaining") or [])

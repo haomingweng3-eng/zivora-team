@@ -339,6 +339,7 @@
   function transcript(snapshot, artifacts) {
     const entries = [];
     const seen = new Set();
+    const pageTurns = new Set();
     const attach = (file, time, messageId) => {
       if (!file?.id || !file.name) return;
       const page = /^page_[a-f0-9]+$/.test(file.id);
@@ -407,7 +408,14 @@
             ...(clientNonce && { clientNonce }) });
         }
       }
-      if (message.kind === 'openmuse.file') attach(message.data, timestampMs, message.id);
+      if (message.kind === 'openmuse.file') {
+        if (message.data?.id?.startsWith('page_') && message.turn_id) {
+          const key = message.turn_id + '/' + message.data.id;
+          if (pageTurns.has(key)) continue;
+          pageTurns.add(key);
+        }
+        attach(message.data, timestampMs, message.id);
+      }
       for (const file of message.files ?? []) attach(file, timestampMs);
       for (const image of message.images ?? []) attach({ id: image.id, name: '图片.' + (image.mime?.split('/')[1] ?? 'png') }, timestampMs);
     }
@@ -801,6 +809,8 @@
       setActivity(current, data.state ?? 'idle');
     }
     if (data.error || ['error', 'rejected'].includes(data.state)) {
+      if (['step_budget','time_budget'].includes(data.error?.code) ||
+          /处理步数已用完|这轮处理时间到了/.test(data.error?.message ?? '')) return; // Already reported in the brief.
       const exhausted = ['insufficient_balance', 'insufficient_quota'].includes(data.error?.code) ||
         /402 Payment Required|insufficient (balance|quota)|余额不足|额度不足/i.test(data.error?.message ?? '');
       showFailure(current, 'error-' + (data.turn_id ?? current.chatId), exhausted
