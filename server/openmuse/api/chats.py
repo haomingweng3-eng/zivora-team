@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -8,7 +9,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from work_agent_sdk import CustomMessage, InvalidAnswer, MediaPart, RequestClosed, SessionClosed, TextPart, UserMessage
 from work_agent_sdk.core.messages import image_mime_type
@@ -299,6 +300,31 @@ async def chat_messages(chat_id: str, limit: int = 200, user: User = CurrentUser
             ]}
 
 
+@router.get("/chats/{chat_id}/last-screen")
+async def last_screen(chat_id: str, user: User = CurrentUser):
+    """Only return a captured tool frame from this conversation and its own workers."""
+    session = await open_session(own_chat(user, chat_id))
+    latest = None
+    for worker in [session, *(await session.children())]:
+        for message in reversed(await worker.history()):
+            if message.role != "tool" or not message.tool_name.startswith(("browser_", "computer_")):
+                continue
+            image = next((part for part in reversed(message.content)
+                          if isinstance(part, MediaPart) and part.kind == "image" and part.data), None)
+            if image:
+                if latest is None or message.created_at > latest[0]:
+                    latest = message.created_at, image
+                break
+    if not latest:
+        raise HTTPException(404, "本对话还没有工作电脑截图")
+    timestamp, image = latest
+    data = base64.b64decode(image.data)
+    mime = image_mime_type(data)
+    if not mime:
+        raise HTTPException(422, "无法读取这张截图")
+    return Response(data, media_type=mime, headers={"Cache-Control": "private, no-store", "X-Captured-At": str(timestamp)})
+
+
 @router.get("/chats/{chat_id}/work")
 async def chat_work(chat_id: str, user: User = CurrentUser):
     session = await open_session(own_chat(user, chat_id))
@@ -404,7 +430,7 @@ async def post_message(chat_id: str, body: MessageIn, user: User = CurrentUser):
             if await _copy_to_workspace(user, chat, f"uploads/{name}", data):
                 saved_images.append(f"uploads/{name}")
             content.append(MediaPart.image_bytes(await _for_model(data), path=f"uploads/{name}"))
-            selection = re.fullmatch(r"zivora-(work|screen|image)-(?:region|(\d{1,4})-(\d{1,4}))-\d{13}\.png", row["name"])
+            selection = re.fullmatch(r"zivora-(work|screen|image|history)-(?:region|(\d{1,4})-(\d{1,4}))-\d{13}\.png", row["name"])
             if selection:
                 source, x, y = selection.groups()
                 focus = "entire crop"
@@ -789,7 +815,6 @@ async def collection_image(image_id: str):
     """Serve public museum thumbnails from the desktop origin under COEP."""
     import re
     import httpx
-    from fastapi.responses import Response
 
     if not re.fullmatch(r"[a-f0-9-]{36}", image_id):
         raise HTTPException(404)
