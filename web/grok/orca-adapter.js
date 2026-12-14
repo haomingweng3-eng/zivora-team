@@ -186,7 +186,7 @@
       Number(b.proactive_unread) - Number(a.proactive_unread));
     const visible = named;
     firstChat = visible.find(chat=>chat.id===new URLSearchParams(location.search).get("appearance")) ?? visible.find(chat => chat.preview && !chat.bot_id?.startsWith('bot_guide_') && !chat.preview.startsWith('You: ')) ??
-      visible.find(chat => chat.preview);
+      visible.find(chat => chat.preview) ?? visible[0];
     const rows = [
       ...visible.map(chat => toAgent(chat.id, chat.title, chat, bots.find(bot => bot.id === chat.bot_id))),
       ...bots.filter(bot => !included.has(bot.id) && !retiredTitles.test(bot.name))
@@ -200,8 +200,8 @@
     if (initialSelection || !firstChat) return;
     const title = document.querySelector('button[aria-label="查看对话详情"]');
     if (!title || (new URLSearchParams(location.search).has("appearance") && document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId!==firstChat.id)) {
-      const row = [...document.querySelectorAll('button[aria-label]')].find(button =>
-        button.getAttribute('aria-label') === firstChat.title);
+      const row = document.querySelector('.sand-agent-item[data-agent-id="'+CSS.escape(firstChat.id)+'"]')
+        ?? document.querySelector('.sand-agent-item[data-agent-id]');
       row?.click();
       return;
     }
@@ -544,7 +544,11 @@
         if (panel.isConnected && !panel.matches(':popover-open')) {panel.showPopover();draw('working')}
       },240);
       let state;
-      try { state=await computerStatus({agentId}) } catch {} finally { clearTimeout(timer) }
+      let connection;
+      try {
+        state=await computerStatus({agentId});
+        if(!state.vncUrl) connection=(await json('/api/device')).connection;
+      } catch {} finally { clearTimeout(timer) }
       if(!panel.isConnected || !button.isConnected || agentId!==(watched?.agentId ?? selectedAgentId)) {panel.remove();return}
       if(state?.vncUrl) {
         panel.remove();
@@ -558,8 +562,15 @@
       }
       if(!panel.matches(':popover-open'))panel.showPopover();
       draw('blocked');
-      heading.textContent=state?'工作电脑离线':'暂时无法连接工作电脑';
-      note.textContent=state?'请在已配对的电脑上启动设备服务，然后重新连接。':'请检查网络连接后重试。';
+      const [title,hint]=({
+        unpaired:['工作电脑未配对','当前环境尚未连接设备。'],
+        paused:['工作电脑已暂停','恢复设备后再试。'],
+        offline:['工作电脑离线','请在已配对的电脑上启动设备服务。'],
+        online:['工作电脑在线','当前对话的浏览器不可用。']
+      })[connection] || ['无法获取设备状态','请稍后重试。'];
+      heading.textContent=title;
+      note.textContent=hint;
+      retry.textContent='刷新状态';
       retry.hidden=false;
     };
     retry.onclick();
