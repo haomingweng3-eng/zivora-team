@@ -1792,7 +1792,7 @@
 
   document.addEventListener('click', e => {
     const href = e.target.closest?.('a[href]')?.getAttribute('href');
-    const id = /^\/api\/uploads\/(up_[\w-]+)$/.exec(href)?.[1];
+    const id = /^\/?api\/uploads\/(up_[\w-]+)$/.exec(href)?.[1];
     if (!id) return;
     const path = [...fileNames.keys()].find(path => uploadId(path) === id);
     if (!path) return;

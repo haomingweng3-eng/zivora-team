@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
-import re
 import traceback
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import jsonschema
@@ -269,27 +268,52 @@ class ToolStep:
         limit = int(os.environ.get("WORK_AGENT_MAX_TOOL_TEXT_CHARS", "12000") or 12000)
         if limit <= 0 or len(text) <= limit:
             return text
-        head_len = max(1000, limit // 3)
-        tail_len = max(1000, limit // 3)
-        omitted = len(text) - head_len - tail_len
-        saved_note = ""
-        try:
-            api = getattr(ctx, "api", None) or getattr(self.worker, "api", None)
-            if api is not None and hasattr(api, "files"):
-                out_dir = Path(api.files("workspace")) / ".tool-outputs"
-                safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", call.name)[:40]
-                safe_id = re.sub(r"[^A-Za-z0-9_-]+", "", call.id)[:16] or "out"
-                out_path = out_dir / f"{safe_name}_{safe_id}.txt"
-                await asyncio.to_thread(lambda: (out_dir.mkdir(parents=True, exist_ok=True), out_path.write_text(text, encoding="utf-8")))
-                saved_note = f" Full output ({len(text)} chars) saved to {out_path}."
-        except Exception:
-            saved_note = ""
-        return (
-            f"{text[:head_len]}\n\n"
-            f"... [Dynamic Context Discovery: omitted {omitted} chars from {call.name}.{saved_note} "
-            f"Read or search that file if you need middle sections.] ...\n\n"
-            f"{text[-tail_len:]}"
-        )
+        width = max(1, limit // 3)
+        note = f"[{call.name}: {len(text)} characters. Partial output, full result unavailable.]"
+        data = text.encode("utf-8")
+        if call.name != "read_document" and ctx.has_resource("workspace") and len(data) <= 20 * 1024 * 1024:
+            try:
+                workspace = await ctx.resource("workspace", wait=False)
+                if workspace:
+                    digest = hashlib.sha256(data).hexdigest()[:24]
+                    path = f".tool-outputs/{ctx.root_id}/{digest}.txt"
+                    await workspace.files.write(path, data)
+                    note = f"[{call.name}: {len(text)} characters. Full result saved to {path}.]"
+                    if text.lstrip().startswith(("{", "[")):
+                        try:
+                            preview = _json_outline(json.loads(text), 3)
+                        except (ValueError, RecursionError):
+                            pass
+                        else:
+                            return note + "\nJSON preview (long values abbreviated):\n" + json.dumps(
+                                preview, ensure_ascii=False
+                            )[:width * 2]
+            except Exception:
+                # A workspace can be disconnected while a remote tool returns.
+                pass
+        if call.name == "read_document":
+            note = f"[{len(text)} characters. Read again with offset, search or json_pointer for other sections.]"
+        return f"{note}\n{text[:width]}\n… {len(text)-2*width} characters omitted …\n{text[-width:]}"
+
+
+def _json_outline(value: Any, depth: int) -> Any:
+    """Keep small fields visible, even after a very long description or array."""
+    if isinstance(value, str):
+        return value if len(value) <= 240 else value[:200] + f"… ({len(value)} characters)"
+    if isinstance(value, dict):
+        if depth == 0:
+            return f"({len(value)} keys)"
+        keys = sorted(value, key=lambda k: isinstance(value[k], (dict, list)))
+        out = {k: _json_outline(value[k], depth - 1) for k in keys[:48]}
+        if len(keys) > 48:
+            out["…"] = f"{len(keys)-48} more fields"
+        return out
+    if isinstance(value, list):
+        if depth == 0:
+            return f"({len(value)} items)"
+        sample = [_json_outline(v, depth - 1) for v in value[:4]]
+        return sample + ([f"… {len(value)-4} more items"] if len(value) > 4 else [])
+    return value
 
 
 def _is_parallel(catalog: Catalog, call: CallState) -> bool:

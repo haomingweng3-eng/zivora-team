@@ -42,11 +42,12 @@ async def _deliver_bytes(ctx, filename: str, data: bytes, mime: str, caption: st
         url=f"/api/uploads/{saved['id']}",
         caption=caption,
     )
-    summary = f"已生成 {filename}（{caption}），可直接下载查看。"
-    await ctx.add_message(
+    summary = f"已生成 {filename}（{caption}），下载地址 /api/uploads/{saved['id']}"
+    sender = await ctx.session.root() if ctx.parent_id is not None else ctx
+    await sender.add_message(
         CustomMessage("openmuse.file", data={**saved, "caption": caption, "card": preview}, for_model=summary)
     )
-    return summary + f" File URL: /api/uploads/{saved['id']}"
+    return summary
 
 
 class SlideSpec(BaseModel):
@@ -208,19 +209,40 @@ async def create_xlsx(
     sheets: Annotated[list[SheetSpec], Field(min_length=1, max_length=10)],
     filename: Annotated[str, Field(description="Optional output filename ending in .xlsx")] = "",
 ) -> str:
+    from math import ceil
+    from unicodedata import east_asian_width
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
 
     wb = Workbook()
     header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
     header_font = Font(bold=True, color="F8FAFC", size=11)
-    body_font = Font(size=11)
+    body_font = Font(size=11, color="203745")
+    link_font = Font(size=11, color="006D72", underline="single")
 
+    def display_width(value):
+        return sum(2 if east_asian_width(c) in ("W", "F") else 1 for c in str(value if value is not None else ""))
+
+    # Excel supports one hyperlink per cell. Keep the user's original text
+    # and put individually clickable sources on a separate sheet for mixed cells.
+    references = []
+    for sheet in sheets:
+        for i, row in enumerate(sheet.rows, 2):
+            for value in row:
+                if not isinstance(value, str):
+                    continue
+                urls = re.findall(r"https?://[^\s<>【】「」。，；、）]+", value)
+                if urls and urls != [value]:
+                    references.extend([[sheet.name, i, str(row[0])[:90], url.rstrip(".,)")] for url in urls])
+    sheets = list(sheets)
+    if references:
+        sheets.append(SheetSpec(name="来源链接", headers=["工作表", "原行号", "条目", "网址"], rows=references))
     total_rows = 0
     for idx, spec in enumerate(sheets):
         ws = wb.active if idx == 0 else wb.create_sheet()
         ws.title = re.sub(r"[\[\]:*?/\\]+", "_", spec.name.strip())[:31] or f"Sheet{idx + 1}"
         ws.append(spec.headers)
+        ws.row_dimensions[1].height = 26
         for col_i in range(1, len(spec.headers) + 1):
             cell = ws.cell(row=1, column=col_i)
             cell.fill = header_fill
@@ -229,12 +251,22 @@ async def create_xlsx(
         for row in spec.rows:
             ws.append(list(row))
             total_rows += 1
-        for r in ws.iter_rows(min_row=2):
-            for cell in r:
-                cell.font = body_font
         for col in ws.columns:
-            width = max(len(str(c.value or "")) for c in col)
-            ws.column_dimensions[col[0].column_letter].width = min(max(width + 4, 12), 45)
+            width = max(display_width(c.value) for c in col)
+            ws.column_dimensions[col[0].column_letter].width = min(max(width + 5, 14), 48)
+        for row in ws.iter_rows(min_row=2):
+            lines = 1
+            for cell in row:
+                value = str(cell.value or "")
+                cell.font = body_font
+                if re.fullmatch(r"https?://[^\s]+", value):
+                    cell.hyperlink = value
+                    cell.font = link_font
+                cell.alignment = Alignment(vertical="center", wrap_text=True)
+                width = ws.column_dimensions[cell.column_letter].width - 3
+                lines = max(lines, sum(max(1, ceil(display_width(s) / width)) for s in value.splitlines()))
+            ws.row_dimensions[row[0].row].height = min(400, 18 * lines + 10)
+        ws.auto_filter.ref = ws.dimensions
         ws.freeze_panes = "A2"
 
     buf = io.BytesIO()
@@ -245,7 +277,7 @@ async def create_xlsx(
         name,
         buf.getvalue(),
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        f"{len(sheets)} 个工作表，共 {total_rows} 行数据",
+        f"{len(sheets)} 个工作表，共 {total_rows - len(references)} 行数据",
     )
 
 
