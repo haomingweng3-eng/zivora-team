@@ -62,7 +62,7 @@ from openmuse.office_tools import (
 )
 from openmuse.productivity_tools import create_project_board, create_zip, inspect_zip, manage_todos
 from openmuse.automation_scout import create_partner_bot, scout_automations
-from openmuse.pages_store import list_persistent_pages, upsert_persistent_page
+from openmuse.pages_store import create_canvas_page, list_persistent_pages, upsert_persistent_page
 from openmuse.research_tools import deep_research, inspect_github_repo, search_images, search_papers
 from openmuse.plugin_runtime import create_api_plugin, manage_plugins
 from openmuse.work_runtime import inspect_work_computer, manage_mcp_servers
@@ -347,53 +347,6 @@ async def ask_user(
     await ctx.add_message(CustomMessage("openmuse.choice", data=data))
     return "User selections submitted (empty answers were skipped). Continue the requested work within its original scope.\n" + json.dumps(
         [{"question": r["question"], "answers": r["answers"]} for r in responses], ensure_ascii=False)
-
-
-@tool(
-    description=(
-        "Create or update a canvas page — a shareable, interactive page the user will reopen or share: "
-        "仪表盘、追踪表、计算器、带表格或图表的报告。Returns the store id and a share link. "
-        "Do NOT use it for code, short answers, or one-off long text; those stay in chat. "
-        "user_module must be an ES module exporting a default React component. The canvas components are already "
-        "in scope as globals — write them directly (Page, Section, Table, Columns, Text, CardGrid …) or destructure "
-        "them with `const { Page, Section } = components;`. Never import them and never use JSX; use "
-        "React.createElement. Example: const { Page, Section, Text } = components; "
-        "const App = () => React.createElement(Page, {title: \"标题\"}, "
-        "React.createElement(Section, {heading: \"小节\"}, React.createElement(Text, null, \"内容\"))); "
-        "export { App as default };"
-    ),
-)
-async def create_canvas_page(
-    ctx,
-    page_title: Annotated[str, Field(description="页面标题，短，例如「上海 → 杭州行程看板」")],
-    user_module: Annotated[str, Field(description="ES module 源码，导出默认 React 组件")],
-    store_id: Annotated[str, Field(description="要更新的已有 store id；留空则新建一份")] = "",
-) -> str:
-    from openmuse import canvas_store
-
-    user = await user_of(ctx)
-    if user is None:
-        return "无法确定当前用户，未创建画布。"
-    store = (store_id or "").strip() or canvas_store.new_store_id()
-    if not canvas_store.valid_store_id(store):
-        return "store id 不合法（只允许字母、数字、- 和 _，最多 64 位）。"
-    try:
-        saved = canvas_store.write(store, user_module, user.id)
-    except ValueError as error:  # noqa: BLE001 - 直接回给模型，让它改参数重试
-        return f"画布写入失败：{error}"
-    base = os.environ.get("OPENMUSE_PUBLIC_BASE", "http://127.0.0.1:18875").rstrip("/")
-    return json.dumps(
-        {
-            "ok": True,
-            "store": saved["store"],
-            "rev": saved["rev"],
-            "title": page_title,
-            # 链接恒定：不带 rev，永远指向这份页面的最新版（原版语义：旧链接照样打开更新后的内容）
-            "share_url": f"{base}/grok/canvas-share.html?store={saved['store']}",
-            "hint": "已经存好，可直接把 share_url 给用户；再次更新时把 store_id 传回来复用同一份页面。",
-        },
-        ensure_ascii=False,
-    )
 
 
 MAX_SHARE_BYTES = 20 * 1024 * 1024
@@ -1057,7 +1010,7 @@ def workflow_hint(skills, text):
 
 ISOLATED_PEER_DENY = frozenset({"learn_skill", "load_workflow_skill", "delegate_to_bot", "recall_past", "search_work_log", "read_mac_file",
                                 "call_dynamic_tool", "manage_mcp_servers", "create_api_plugin", "manage_plugins",
-                                "upsert_persistent_page", "list_persistent_pages",
+                                "upsert_persistent_page", "create_canvas_page", "list_persistent_pages",
                                 "list_test_emails", "read_test_email", "list_memories", "save_memory", "forget_memory",
                                 "ask_secure", "ask_user", "create_calendar_event", "shell", "agent",
                                 "tool_search", "create_partner_bot", "create_webhook_routine", "manage_routine",
@@ -1633,7 +1586,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
             train_price_live, search_flights, show_flights, search_trains, search_hotels, booking_links, feizhu_links],
         "maps routes places 地图路线地点 附近 餐厅 景点 导航 交互地图": [map_route, search_places, create_interactive_map],
         "routines reminders webhooks 定时提醒网页监控 每天 每周 自动化侦察": [manage_routine, create_webhook_routine, watch_page, scout_automations],
-        "canvas interactive page 画布互动页面 看板 仪表盘 图表 可视化 预算 持久化主页 高清图 走势图": [create_canvas_page, upsert_persistent_page, list_persistent_pages, create_interactive_chart, render_data_chart, create_project_board, create_budget_planner],
+        "canvas interactive page web app private saved progress 可点击 交互页面 应用 画布互动页面 看板 仪表盘 图表 可视化 预算 持久化主页 高清图 走势图": [create_canvas_page, upsert_persistent_page, list_persistent_pages, create_interactive_chart, render_data_chart, create_project_board, create_budget_planner],
         "office documents pptx xlsx docx pdf zip 办公文档 演示文稿 幻灯片 表格 报告 压缩包": [create_pptx, create_xlsx, create_docx, create_pdf, inspect_zip, create_zip],
         "todos tasks 待办 清单 任务列表": [manage_todos],
         "visual academic research images papers github deep 深度研究 图片搜索 配图 论文 文献 github 开源 仓库 arXiv": [deep_research, inspect_github_repo, search_images, search_papers],

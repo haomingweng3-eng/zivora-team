@@ -1911,7 +1911,7 @@
     const port = event.ports[0];
     if (!target?.current() || event.data?.type !== 'zivora-page' || !port) return;
     const {op, body} = event.data;
-    if (!['read', 'action', 'comment'].includes(op)) return;
+    if (!['read', 'action', 'comment', 'progress', 'revise'].includes(op)) return;
     try {
       const response = await request('/api/pages/' + target.id + (op === 'read' ? '' : '/' + op),
         op === 'read' ? 'GET' : 'POST', op === 'read' ? undefined : body);
@@ -1952,6 +1952,9 @@
       }
     }
     if (/^page_[a-f0-9]+$/.test(id)) {
+      // The trusted shell can open an explicit source link. Its nested app
+      // remains opaque with only allow-scripts and no account capability.
+      frame.setAttribute('sandbox','allow-scripts allow-popups allow-popups-to-escape-sandbox');
       pageFrames.set(frame.contentWindow, {id, current});
       await show(path);
       return;

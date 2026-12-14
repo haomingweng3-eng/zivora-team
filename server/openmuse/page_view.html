@@ -40,11 +40,18 @@ button { cursor:pointer; background:var(--wash); color:var(--sea) }
 footer { border-top:1px solid var(--line); padding-top:8px }
 footer p { margin:7px 0 }
 [role=status]:not(:empty) { position:sticky; top:5px; background:var(--wash); padding:9px 12px; border-radius:9px }
+.app { width:100%; display:block; border:0; min-height:210px; height:450px }
+.progress { margin-left:auto; font-variant-numeric:tabular-nums }
+a { color:var(--sea) }
+.appSection { padding-top:8px }
+.appSection details { margin-top:10px }
+[role=status] { z-index:1 }
 </style></head>
 <body><div role="status" aria-live="polite"></div><main></main>
 <script>
 'use strict';
 let page = __PAGE__;
+const runtime = __RUNTIME__;
 const main = document.querySelector('main'), notice = document.querySelector('[role=status]');
 const date = ts => new Date(ts*1000).toLocaleString('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 function el(parent,tag,text) {
@@ -95,16 +102,87 @@ async function update(op='read',body) {
     main.inert = false;
   }
 }
-function editor(parent,label,submit,limit) {
+function editor(parent,label,submit,limit,action='保存') {
   const d = el(parent,'details');
   el(d,'summary',label);
   const form = el(d,'div'), input = el(form,'input');
   form.className = 'editor';
   input.type = 'text'; input.maxLength = limit; input.required = true;
   input.setAttribute('aria-label',label);
-  const save = el(form,'button','保存');
-  save.onclick = () => { if (input.value.trim()) submit(input.value.trim()); };
+  const save = el(form,'button',action);
+  save.onclick = async () => {
+    if (!input.value.trim() || save.disabled) return;
+    save.disabled = true;
+    try { if (await submit(input.value.trim())) { input.value=''; d.open=false; } }
+    finally { save.disabled = false; }
+  };
   input.onkeydown = e => { if (e.key==='Enter' && !e.isComposing) save.click(); };
+}
+let appFrame, progress, writing = Promise.resolve(), watchRevision;
+function mountApp(sect,html) {
+  sect.className = 'appSection';
+  appFrame = el(sect,'iframe');
+  appFrame.className = 'app';
+  appFrame.title = page.title;
+  appFrame.sandbox = 'allow-scripts';
+  appFrame.referrerPolicy = 'no-referrer';
+  const state = JSON.stringify(page.progress || {}).replaceAll('<','\\u003c');
+  const bridge = runtime.replace('__INITIAL__',()=>state);
+  appFrame.srcdoc = '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+    + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; base-uri \'none\'; form-action \'none\'">'
+    + '<style>:root{color-scheme:light dark}body{margin:0;font:15px/1.6 system-ui}</style><script>'+bridge+'<\/script>'+html;
+}
+window.addEventListener('message',event=>{
+  if (!appFrame?.isConnected || event.source!==appFrame.contentWindow || event.origin!=='null' ||
+      event.data?.type!=='zivora-view') return;
+  const {op,state,height,url} = event.data;
+  if (op==='resize' && Number.isFinite(height)) {
+    appFrame.style.height=Math.min(3600,Math.max(210,height+16))+'px';
+  } else if (op==='error') {
+    notice.textContent='交互内容运行出错。可以在下方请伙伴修改。';
+  } else if (op==='source' && typeof url==='string') {
+    let dest;
+    try { dest=new URL(url); } catch { return; }
+    if (dest.protocol!=='https:' || dest.username || dest.password) return;
+    notice.replaceChildren();
+    const link=el(notice,'a','查看原文 · '+dest.hostname+' ↗');
+    link.href=dest.href; link.target='_blank'; link.rel='noopener noreferrer'; link.title=dest.href;
+    el(notice,'button','关闭').onclick=()=>notice.replaceChildren();
+    link.focus();
+  } else if (op==='save' && state && typeof state==='object' && !Array.isArray(state)) {
+    const source = appFrame, rev = page.revision;
+    progress.textContent='正在保存…';
+    writing = writing.then(async()=>{
+      if (source!==appFrame || rev!==page.revision) return;
+      const r=await api('progress',{revision:rev,version:page.progress_version,data:state});
+      if (r.status!==200) throw Error(r.status===409?'进度有更新，请重新打开。':'本次进度保存失败');
+      page.progress=state; page.progress_version=r.version;
+      progress.textContent='进度已保存';
+    }).catch(e=>{progress.textContent=e.message;});
+  }
+});
+async function revise(section,body) {
+  try {
+    await writing;
+    const revision=page.revision;
+    const result=await api('revise',{body,section_heading:section,revision});
+    if (!result.ok) throw Error(result.status===409?'页面已更新，请先重新打开。':'修改请求未送达。');
+    notice.textContent='已交给原对话中的伙伴，更新后可在这里查看。';
+    clearInterval(watchRevision);
+    let tries=0;
+    watchRevision=setInterval(async()=>{
+      if (++tries>45) {clearInterval(watchRevision);return;}
+      try {
+        const r=await api('read');
+        if (r.page?.revision>revision) {
+          clearInterval(watchRevision);
+          notice.textContent='伙伴已更新页面。';
+          el(notice,'button','查看第 '+r.page.revision+' 版').onclick=()=>update();
+        }
+      } catch {}
+    },3000);
+    return true;
+  } catch (e) { notice.textContent=e.message; return false; }
 }
 function render() {
   const expanded = [...main.querySelectorAll('details[open]')].map(x=>x.firstChild.textContent);
@@ -113,11 +191,14 @@ function render() {
   const header = el(main,'header'), meta = el(header,'small');
   el(meta,'b','第 '+page.revision+' 版');
   el(meta,'span',date(page.updated_at)+' 更新');
+  progress=el(meta,'span',page.progress_version?'已恢复上次进度':'');
+  progress.className='progress';
   el(header,'h1',page.title);
   if (page.subtitle) el(header,'p',page.subtitle);
   for (const s of page.sections) {
     const sect = el(main,'section');
-    el(sect,'h2',s.heading);
+    if (s.app_html) mountApp(sect,s.app_html);
+    else el(sect,'h2',s.heading);
     if (s.summary) el(sect,'p',s.summary);
     if (s.columns?.length || s.rows?.length) {
       const box = el(sect,'div'); box.className = 'table';
@@ -147,6 +228,7 @@ function render() {
       el(label,'span',text.slice(marker?.[0].length||0));
     });
     if (s.items?.length || s.checklist) editor(sect,'添加条目',v=>act('append_item',v),400);
+    if (page.chat_id) editor(sect,'请伙伴修改这里',v=>revise(s.heading,v),500,'发送给伙伴');
   }
   const foot = el(main,'footer');
   for (const c of page.comments) el(foot,'p',(c.section_heading ? c.section_heading+' · ':'')+c.body);
