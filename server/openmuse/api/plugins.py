@@ -168,6 +168,7 @@ class PluginConfigIn(BaseModel):
 
 
 class PluginTestIn(BaseModel):
+    bot_id: str = Field(min_length=1, max_length=120)
     endpoint: str = Field(default="", max_length=64)
     arguments: dict[str, Any] = Field(default_factory=dict)
 
@@ -252,6 +253,13 @@ async def test_plugin(plugin_id: str, body: PluginTestIn | None = None, user: Us
     con = _con()
     try:
         row = _owned_plugin(con, plugin_id, user.id)
+        bot_id = (body.bot_id if body else "").strip()
+        if not bot_id or app_state().db.bot(user.id, bot_id) is None:
+            raise HTTPException(404, "Bot 不存在")
+        if con.execute(
+            "SELECT 1 FROM plugin_installs WHERE plugin_id = ? AND bot_id = ?", (plugin_id, bot_id)
+        ).fetchone() is None:
+            raise HTTPException(404, "插件尚未安装到这个 Bot")
         manifest = json.loads(row["manifest"] or "{}")
         endpoints = [e for e in (manifest.get("endpoints") or []) if isinstance(e, dict)]
         requested = (body.endpoint if body else "").strip()
@@ -261,8 +269,10 @@ async def test_plugin(plugin_id: str, body: PluginTestIn | None = None, user: Us
             raise HTTPException(422, "插件没有可用于连通性测试的 GET endpoint")
         endpoint_name = str(ep.get("name") or "")
         args = body.arguments if body else {}
-        result = await plugin_runtime.execute_plugin_endpoint(user.id, str(row["slug"]), endpoint_name, args)
-        return {"ok": bool(result.get("ok")), "endpoint": endpoint_name, "status_code": result.get("status_code"), "url": result.get("url"), "data": result.get("data")}
+        result = await plugin_runtime.execute_plugin_endpoint(
+            user.id, str(row["slug"]), endpoint_name, args, bot_id=bot_id
+        )
+        return {"ok": bool(result.get("ok")), "bot_id": bot_id, "endpoint": endpoint_name, "status_code": result.get("status_code"), "url": result.get("url"), "data": result.get("data")}
     except HTTPException:
         raise
     except Exception as error:  # noqa: BLE001
