@@ -409,7 +409,11 @@ async def post_message(chat_id: str, body: MessageIn, user: User = CurrentUser):
                 source, x, y = selection.groups()
                 focus = "entire crop"
                 if x and max(int(x), int(y)) <= 1000:
-                    focus = f"point ({x}, {y}) relative to this crop, top-left (0,0), bottom-right (1000,1000)"
+                    focus = f"cyan ring at ({x}, {y}) relative to crop, top-left (0,0), bottom-right (1000,1000)"
+                    focus += ". The next image magnifies only the indicated target. Resolve its identity before delegating"
+                    detail = await asyncio.to_thread(_point_detail, data, int(x), int(y))
+                    if detail:
+                        content.append(MediaPart.image_bytes(detail))
                 selections.append(f"{name}: {source} snapshot, target: {focus}.")
         else:
             path = f"uploads/{_workspace_name(upload_id, row['name'])}"
@@ -644,6 +648,23 @@ async def stream_chat(chat_id: str, request: Request, after: int | None = None, 
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def _point_detail(data: bytes, x: int, y: int) -> bytes | None:
+    from io import BytesIO
+    from PIL import Image
+
+    with Image.open(BytesIO(data)) as image:
+        w, h = image.size
+        if w * h > 4096 ** 2:
+            return None
+        cx, cy = round(w * x / 1000), round(h * y / 1000)
+        dx, dy = max(48, w // 3), max(32, h // 8)
+        detail = image.crop((max(0, cx-dx), max(0, cy-dy), min(w, cx+dx), min(h, cy+dy)))
+        scale = min(2, 1024 / max(detail.size))
+        result = BytesIO()
+        detail.resize(tuple(max(1, round(v*scale)) for v in detail.size)).save(result, "PNG")
+        return result.getvalue()
 
 
 async def _for_model(data: bytes) -> bytes:
