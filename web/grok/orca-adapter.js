@@ -594,6 +594,13 @@
           ...(data.result && { draftSendResult: data.result }) });
         continue;
       }
+      if (message.kind === 'openmuse.schedule_card' && message.data?.blocks?.length) {
+        window.__zivoraSchedules ??= new Map();
+        window.__zivoraSchedules.set(message.id, message.data);
+        entries.push({ kind: 'send-message', id: message.id, timestampMs,
+          message: { type: 'text', content: 'zivora-schedule://' + message.id } });
+        continue;
+      }
       if (message.kind === 'openmuse.comparison' && message.data?.options?.length) {
         entries.push({ kind: 'send-message', id: message.id, timestampMs,
           message: { type: 'text', content: message.data.title } });
@@ -3321,10 +3328,111 @@
   // 这里先跑一次（内部有 getSession 缓存，不会重复登录），拿到 token 后写 localStorage。
   session().catch(() => {});
 
-  // 画布链接 → 消息内嵌预览。原版是在消息里挂 sand-canvas://frame 的 iframe，
-  // 我们这边给分享页加 embed=1（隐藏外壳）后同样的内嵌效果。
+  // 画布链接 → 消息内嵌预览 + 原生交互式周日程卡（类似天气卡直出对话流，不发 .html 文件）。
   const canvasPreviewSeen = new WeakSet();
+  const renderScheduleCard = (data) => {
+    const COLORS = { '课程': '#38bdf8', '科研': '#a78bfa', '汇报': '#fb923c', '会议': '#f472b6', '讨论': '#f472b6', '休息': '#34d399', '学习': '#60a5fa', '电影': '#f59e0b', '出行': '#2dd4bf' };
+    const DAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    const SHORT = { '周一': '一', '周二': '二', '周三': '三', '周四': '四', '周五': '五', '周六': '六', '周日': '日' };
+    const toMin = s => { const [h, m] = String(s || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+    const blocks = (data.blocks || []).map(b => ({ ...b }));
+    let activeDay = '全部';
+
+    const card = document.createElement('div');
+    Object.assign(card.style, {
+      background: '#161619', border: '1px solid rgba(252,252,252,.08)', borderRadius: '16px',
+      padding: '14px 16px', color: '#fcfcfc', width: '100%', maxWidth: '520px',
+      fontFamily: '-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",system-ui,sans-serif',
+      boxSizing: 'border-box',
+    });
+
+    const head = document.createElement('div');
+    Object.assign(head.style, { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' });
+    const titleEl = document.createElement('div');
+    titleEl.textContent = data.title || '本周日程';
+    Object.assign(titleEl.style, { fontSize: '14.5px', fontWeight: '600', letterSpacing: '-0.01em' });
+    const badge = document.createElement('div');
+    const totalHrs = blocks.reduce((s, b) => s + Math.max(0, (toMin(b.end) - toMin(b.start)) / 60), 0);
+    badge.textContent = `${blocks.length} 项 · ${totalHrs.toFixed(1).replace(/\.0$/, '')}h`;
+    Object.assign(badge.style, { fontSize: '11.5px', color: 'rgba(252,252,252,.48)', fontVariantNumeric: 'tabular-nums' });
+    head.append(titleEl, badge);
+
+    const strip = document.createElement('div');
+    Object.assign(strip.style, { display: 'flex', gap: '4px', marginBottom: '12px', flexWrap: 'nowrap', overflowX: 'auto' });
+
+    const body = document.createElement('div');
+    Object.assign(body.style, { display: 'flex', flexDirection: 'column', gap: '6px' });
+
+    const draw = () => {
+      strip.replaceChildren();
+      for (const d of ['全部', ...DAYS]) {
+        const count = d === '全部' ? blocks.length : blocks.filter(b => b.day === d).length;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = d === '全部' ? '全部' : SHORT[d] + (count ? '·' : '');
+        const on = activeDay === d;
+        Object.assign(btn.style, {
+          border: '0', borderRadius: '999px', padding: '5px 10px', cursor: 'pointer',
+          fontSize: '12px', fontWeight: on ? '600' : '500', flex: '0 0 auto',
+          background: on ? 'rgba(252,252,252,.14)' : 'transparent',
+          color: on ? '#fcfcfc' : count ? 'rgba(252,252,252,.64)' : 'rgba(252,252,252,.28)',
+        });
+        btn.onclick = () => { activeDay = d; draw(); };
+        strip.append(btn);
+      }
+
+      body.replaceChildren();
+      const shown = (activeDay === '全部' ? blocks : blocks.filter(b => b.day === activeDay))
+        .slice().sort((a, b) => DAYS.indexOf(a.day) - DAYS.indexOf(b.day) || toMin(a.start) - toMin(b.start));
+      if (!shown.length) {
+        const emp = document.createElement('div');
+        emp.textContent = '这一天暂无安排';
+        Object.assign(emp.style, { fontSize: '12.5px', color: 'rgba(252,252,252,.36)', padding: '14px 4px', textAlign: 'center' });
+        body.append(emp);
+        return;
+      }
+      for (const b of shown) {
+        const row = document.createElement('div');
+        const col = COLORS[b.category] || '#38bdf8';
+        Object.assign(row.style, {
+          display: 'flex', alignItems: 'center', gap: '10px', padding: '9px 11px',
+          borderRadius: '11px', background: 'rgba(255,255,255,.035)',
+          border: '1px solid rgba(252,252,252,.05)',
+        });
+        const bar = document.createElement('span');
+        Object.assign(bar.style, { width: '3px', height: '26px', borderRadius: '99px', background: col, flex: '0 0 auto' });
+        const mid = document.createElement('div');
+        Object.assign(mid.style, { flex: '1', minWidth: '0' });
+        const t = document.createElement('div');
+        t.textContent = b.title || '';
+        Object.assign(t.style, { fontSize: '13.5px', fontWeight: '500', color: '#fcfcfc', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
+        const sub = document.createElement('div');
+        sub.textContent = [activeDay === '全部' ? b.day : null, `${b.start}–${b.end}`, b.note].filter(Boolean).join(' · ');
+        Object.assign(sub.style, { fontSize: '11.5px', color: 'rgba(252,252,252,.48)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' });
+        mid.append(t, sub);
+        const cat = document.createElement('span');
+        cat.textContent = b.category || '日程';
+        Object.assign(cat.style, { fontSize: '11px', color: col, background: 'rgba(255,255,255,.05)', padding: '3px 8px', borderRadius: '999px', flex: '0 0 auto' });
+        row.append(bar, mid, cat);
+        body.append(row);
+      }
+    };
+    draw();
+    card.append(head, strip, body);
+    return card;
+  };
   const decorateCanvasLinks = () => {
+    for (const prose of document.querySelectorAll('.sand-message-prose')) {
+      if (canvasPreviewSeen.has(prose)) continue;
+      const m = /^zivora-schedule:\/\/([^\s]+)$/.exec((prose.textContent || '').trim());
+      if (!m) continue;
+      const data = window.__zivoraSchedules?.get(m[1]);
+      if (!data) continue;
+      canvasPreviewSeen.add(prose);
+      prose.replaceChildren(renderScheduleCard(data));
+      const bubble = prose.closest('.sand-message');
+      if (bubble) { bubble.style.background = 'transparent'; bubble.style.padding = '0'; }
+    }
     for (const link of document.querySelectorAll('a[href*="canvas-share.html"]')) {
       if (canvasPreviewSeen.has(link)) continue;
       const href = link.getAttribute('href') || '';
