@@ -359,7 +359,15 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
           <p className="mt-2 whitespace-pre-wrap break-words leading-5 text-black/65">{m.detail}</p></details>
           {m.file&&<button className="mt-1 flex items-center gap-2 font-medium" disabled={busy} onClick={()=>readFile(m.file!)}><FileText size={15}/>打开手机文件</button>}
         </div>:null):<div key={m.id} className="space-y-2.5 break-words">
-          <div className="w-fit max-w-[94%] rounded-[21px] rounded-bl-md bg-white px-4 py-2.5 text-[15px] leading-7"><ChatMarkdown text={m.text.replace(/\[([^\]\n]+)\]\((?:\.\/)?artifacts\/[^)\n]*\)/g,'**$1**')}/></div>
+          {m.report&&<div className="text-xs font-medium text-teal-700">{m.report}</div>}
+          {m.text&&<div className="w-fit max-w-[94%] rounded-[21px] rounded-bl-md bg-white px-4 py-2.5 text-[15px] leading-7"><ChatMarkdown text={m.text.replace(/\[([^\]\n]+)\]\((?:\.\/)?artifacts\/[^)\n]*\)/g,'**$1**')}/></div>}
+          {!!m.cards?.length&&<div className="grid gap-2">
+            {m.cards.map((c,index)=><article key={index} className="rounded-2xl border border-black/10 bg-white px-4 py-3">
+              <strong className="block text-[15px]">{c.title}</strong>
+              {c.detail&&<div className="mt-1 text-sm text-black/60">{c.detail}</div>}
+              {c.value&&<div className="mt-2 font-semibold text-teal-700">{c.value}</div>}
+            </article>)}
+          </div>}
           {i===t.items.length-1&&<div className={'flex flex-wrap items-center gap-4 pl-2 '+minor}>
             <button aria-label="复制" onClick={()=>{void navigator.clipboard.writeText(m.text);setBanner('已复制')}}><Copy size={14}/></button>
             <button disabled={busy} onClick={()=>editNote(undefined,m.text)}>存入记忆</button>

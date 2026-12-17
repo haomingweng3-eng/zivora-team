@@ -12,6 +12,7 @@ else
   mkdir -p "$OPENMUSE_DEVICE_WORKSPACE"
 fi
 export OPENMUSE_WEB_DIR="${OPENMUSE_WEB_DIR:-$PWD/web}" PYTHONPATH="$PWD:$PWD/server"
+export KMP_DUPLICATE_LIB_OK=TRUE OMP_NUM_THREADS=1
 export OPENMUSE_DEMO_OPEN=1 OPENMUSE_DEMO_EMAIL=local@example.test
 PY="${PYTHON_BIN:-$PWD/.venv/bin/python}"
 cd server

@@ -1068,7 +1068,8 @@
   }
 
   function workerActivity(current) {
-    const text = current.workers.values().next().value;
+    const steps = [...new Set(current.workers.values())].filter(Boolean);
+    const text = steps.slice(0, 2).join(' · ') + (steps.length > 2 ? ' …' : '');
     return text && mapActivity('working', 'set_status', { text });
   }
 
@@ -1217,7 +1218,7 @@
   function scheduleStatus(current) {
     clearTimeout(current.statusTimer);
     const phone = [...current.requests.values()].some(r => r.data?.source === 'mobile_use');
-    const delay = phone ? 2000 : current.workers.size ? 3000 : 20000;
+    const delay = phone ? 2000 : current.workers.size ? 3000 : 6000;
     current.statusTimer = setTimeout(() => reconcileActivity(current), delay);
   }
 
@@ -1243,7 +1244,9 @@
     else if (current.requests.size || status.activity === 'waiting') setActivity(current, 'waiting');
     else if (current.workers.size) setActivity(current, 'working', workerActivity(current));
     else if (status.activity === 'running') {
-      if (!['thinking', 'working', 'streaming'].includes(current.phase))
+      if (status.progress && current.phase !== 'streaming')
+        setActivity(current, 'working', mapActivity('working', 'set_status', {text: status.progress}));
+      else if (!['thinking', 'working', 'streaming'].includes(current.phase))
         setActivity(current, 'thinking', mapActivity('thinking'));
     } else settleActivity(current, status.settlement ?? {state: status.activity});
     // Counts can change without a phase transition or a new transcript.

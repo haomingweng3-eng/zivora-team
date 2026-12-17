@@ -191,7 +191,7 @@ def memory_prompt(records: list[dict]) -> str:
     return "\n" + MEMORY_PREFIX + json.dumps(records, ensure_ascii=False, separators=(",", ":")) + MEMORY_SUFFIX + "\n"
 
 
-def relevant_memories(user_id: int, bot_id: str | None, query: str, focus=()) -> list[dict]:
+def relevant_memories(user_id: int, bot_id: str | None, query: str, focus=(), *, preferences_only=False) -> list[dict]:
     db = app_state().db
     memories = {db.memory_key(item["key"]): dict(item, scope="me") for item in _load_memories(user_id)}
     bot_items = _load_memories(user_id, bot_id) if bot_id is not None else []
@@ -222,6 +222,8 @@ def relevant_memories(user_id: int, bot_id: str | None, query: str, focus=()) ->
         row[-1]["category"] in ("个人安排", "项目决定") for row in scored) else 256
 
     def add(candidate: dict) -> None:
+        if preferences_only and candidate["category"] != "偏好":
+            return
         marker = (candidate["scope"], db.memory_key(candidate["key"]))
         if marker in seen:
             return

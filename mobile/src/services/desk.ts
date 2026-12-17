@@ -1,3 +1,4 @@
+import {progressText,resultCards,type ResultCard} from './taskView'
 import { unifiedBridge as device, type ActionRecord, type Call, type Inference, type ModelMessage } from './bridge'
 import { cloudClient, type CloudArtifact } from './cloudClient'
 import { cloudOutcome, deliver, sameDesktop, type DesktopPartner, type DesktopTask, type Transfer, type WorkComputer } from './taskCoordinator'
@@ -11,13 +12,13 @@ export type SourceRef={key:string;title:string;quote:string;revision?:number;at?
 export type Note={id:string;source:string;date?:string;change?:Quote;kind?:MemoryKind;topic?:string;origin?:SourceRef;reviewedFile?:string;time?:Block;skill?:{receipt:string;date:string;task:string;proof:string}}
 export const noteKind=(n:Note)=>n.skill?'已验证的做法':n.time?'日程':kinds[n.kind||'fact']
 export const noteScope=(n:Note)=>[noteKind(n),n.topic].filter(Boolean).join(' · ')
-export type Item={id:string;role:'user'|'assistant'|'action';text:string;detail?:string;by?:string;file?:string;shared?:boolean;turn?:string}
+export type Item={cards?:ResultCard[];report?:string;id:string;role:'user'|'assistant'|'action';text:string;detail?:string;by?:string;file?:string;shared?:boolean;turn?:string}
 export type Artifact={id:string;newer_id?:string;name:string;kind?:string;mime:string;revision:number}
 type Ask={id:string;type:string;data:{source:string;question:string;revision?:string;content?:string;start?:string;end?:string;title?:string;reference?:string;minutes?:number;reminder_minutes?:number;metric?:string;scope?:string;
   options?:{label:string}[];steps?:unknown[]}}
-type Work={title?:string;activity:string;phone_task_id?:string;revision?:string;seq?:number;requests:Ask[];
-  workers?:{id:string;agent:string;activity:string;name?:string}[];settlement?:{state:string;error?:{message:string}}|null}
-type History={seq?:number;messages:{id:string;role:'user'|'assistant';text:string;author?:string;owner?:string}[];artifacts:Artifact[];
+type Work={progress?:string;title?:string;activity:string;progress?:string;phone_task_id?:string;revision?:string;seq?:number;requests:Ask[];
+  workers?:{id:string;agent:string;activity:string;name?:string;progress?:string}[];settlement?:{state:string;error?:{message:string}}|null}
+type History={seq?:number;messages:{cards?:unknown;job_id?:string;earlier_request?:boolean;id:string;role:'user'|'assistant';text:string;author?:string;owner?:string}[];artifacts:Artifact[];
   actions?:{id:string;tool:string;ok:boolean;status?:string}[]}
 export type Thread={id:string;items:Item[];date:number;chat?:string;host?:string;pending?:boolean;artifacts?:Artifact[];
   partner?:DesktopPartner;title?:string;seq?:number
@@ -776,10 +777,12 @@ export class Partner {
     const serverIds=new Set<string>()
     const synced:Item[]=[]
     for(const m of snap.messages){
-      if(!m.text.trim())continue
+      const cards=m.role==='assistant'?resultCards(m.cards):[]
+      if(!m.text.trim()&&!cards.length)continue
       serverIds.add(m.id)
       const author=m.author||m.owner
-      synced.push({id:m.id,role:m.role,text:m.text,by:author||'Zivora',shared:true})
+      const report=m.job_id?(m.earlier_request?'先前要求的回报':m.job_id.startsWith('wrap_')?'协作汇总':author||'伙伴回报'):undefined
+      synced.push({id:m.id,role:m.role,text:m.text,by:author||'Zivora',shared:true,report,cards})
     }
     const localFiles=t.items.filter(m=>m.role==='action'&&m.file&&!serverIds.has(m.id))
     const pendingUser=t.outgoing?t.items.filter(m=>m.id===t.outgoing?.step&&!serverIds.has(m.id)):[]
@@ -804,10 +807,10 @@ export class Partner {
     this.ensureLink()
     let until=Date.now()+180000
     let count=0
+    this.tick('Zivora 正在处理，可以继续补充')
     while(Date.now()<until) {
       this.check()
       if(this.detached)return
-      this.tick('Zivora 正在处理，可以继续补充')
       let state:Work
       try{state=await this.readStatus(t)}catch{return}
       this.check()
@@ -816,11 +819,11 @@ export class Partner {
       if(state.title)t.title=state.title
       const revision=state.revision||''
       const managed=state.workers?.find(w=>w.agent==='cloud_computer')
-      const peers=state.workers?.filter(w=>w.agent==='peer'&&w.name).map(w=>w.name)
       t.managed=managed&&{id:managed.id,activity:managed.activity}
       if(state.activity!=='idle')t.pending=true
-      if(managed)this.tick(managed.activity==='reconnecting'?'正在重新连接工作电脑':'工作电脑正在处理，可关闭应用')
-      else if(peers?.length)this.tick(peers.join('、')+' 正在协助')
+      if(state.activity!=='idle')this.tick(progressText(state))
+      else if(state.progress)this.tick(state.progress)
+      else if(state.activity==='running')this.tick('Zivora 正在处理，可以继续补充')
       if(t.reply&&(!state.requests.some(req=>req.id===t.reply?.id)||t.reply.revision!==revision))t.reply=undefined
       if(t.executing&&!state.requests.some(req=>req.id===t.executing?.step))t.executing=undefined
       if(managed&&['waiting_approval','waiting_takeover'].includes(managed.activity)){

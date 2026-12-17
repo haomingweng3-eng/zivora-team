@@ -69,6 +69,11 @@ class RecallTest(unittest.TestCase):
             hits = recall.guide_history(None, guide, query)
             self.assertEqual(len(hits), 1)
             self.assertIn("竹板", hits[0]["history"])
+            partner = SimpleNamespace(**vars(guide))
+            partner.bot_id = "b2"
+            self.assertIn("竹板", recall.guide_history(None, partner, "继续处理Aqua-8展架选材")[0]["history"])
+            partner.bot_id = "b1"
+            self.assertFalse(recall.guide_history(None, partner, query))
             self.assertFalse(recall.guide_history(None, guide, "群里之前Aqua-8展架为什么换材料？"))
             for repeat in ("c1", "c2"):
                 add(repeat, query)

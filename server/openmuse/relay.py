@@ -229,6 +229,14 @@ class Relay:
         elif isinstance(event, MessageCompleted):
             message = event.message
             preview = None
+            run = self.running.get(chat_id)
+            if run and run.get("turn_id") == event.turn_id and run.get("source") == "user":
+                if message.role == "assistant":
+                    calls = getattr(message, "tool_calls", ()) or ()
+                    run["progress"] = next((label for c in reversed(calls)
+                                            if (label := ui.activity_label(c.name, c.args))), "")
+                elif message.role == "tool" and getattr(message, "tool_name", "") != "set_status":
+                    run["progress"] = "正在核对结果" if not getattr(message, "error", None) else ""
             if message.role == "user":
                 item = ui.Converter().message(message) or {}
                 text = ui.plain(" ".join(ui.strip_notes(message.text).split()))

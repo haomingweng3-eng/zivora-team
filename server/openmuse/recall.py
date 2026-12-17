@@ -15,7 +15,7 @@ def _paths() -> tuple[str, str]:
     return os.path.join(root, "runner", "work-agent.db"), os.path.join(root, "openmuse.db")
 
 
-def _chat_titles(user_id: int, *, include_rooms=False, room_ids=None) -> dict[str, str]:
+def _chat_titles(user_id: int, *, include_rooms=False, room_ids=None, only_bot=None) -> dict[str, str]:
     """chat_id -> "标题（@Bot 名）"，对齐原版 Guide 能说出是哪个 bot 干的。"""
     _, db_path = _paths()
     try:
@@ -26,6 +26,8 @@ def _chat_titles(user_id: int, *, include_rooms=False, room_ids=None) -> dict[st
         con.close()
         result = {}
         for chat_id, title, bot_id, members in rows:
+            if only_bot is not None and bot_id != only_bot:
+                continue
             bot_name = bots.get(bot_id or "", "")
             label = title or "未命名对话"
             if members and members != "[]":
@@ -108,12 +110,12 @@ def _visible_sql(room, users_only=False):
     return clause
 
 
-def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = "", *, choice_db=None, include_rooms=False, rooms_only=False, prefer_original=False) -> list[dict[str, str]]:
+def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = "", *, choice_db=None, include_rooms=False, rooms_only=False, prefer_original=False, only_bot=None) -> list[dict[str, str]]:
     db_path, _ = _paths()
     if not os.path.exists(db_path):
         return []
     rooms = set()
-    titles = _chat_titles(user_id, include_rooms=include_rooms, room_ids=rooms)
+    titles = _chat_titles(user_id, include_rooms=include_rooms, room_ids=rooms, only_bot=only_bot)
     if rooms_only:
         titles = {cid: titles[cid] for cid in rooms}
     titles.pop(exclude_chat, None)
@@ -168,13 +170,13 @@ def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = ""
         con.close()
 
 
-_LOOKBACK = re.compile(r"刚才|刚刚|刚聊过|上一版|最后一版|之前|上次|那次|那天|当时|原来|来着|最后怎么|还记得|前几天|以前|上回")
+_LOOKBACK = re.compile(r"刚才|刚刚|刚聊过|上一版|最后一版|之前|上次|那次|那天|当时|原来|来着|最后怎么|还记得|前几天|以前|上回|接着做|继续处理|接着上次|延续上次|按原计划|继续上次")
 
 
 def guide_history(db, chat, query):
     """Fetch a small, attributable history window on explicit look-back questions."""
     from openmuse.collaboration import guide_id
-    if (not chat or chat.hidden or chat.member_ids or chat.bot_id != guide_id(chat.user_id)
+    if (not chat or chat.hidden or chat.member_ids or not chat.bot_id
             or not 4 <= len(query) <= 180 or restricted_history(query)
             or not _LOOKBACK.search(query)):
         return []
@@ -185,7 +187,11 @@ def guide_history(db, chat, query):
     if len(words) < 2 and not identifiers:
         return []
     try:
-        matches = search_past(chat.user_id, topic, 6, chat.id, choice_db=db, include_rooms=True,
+        guide = chat.bot_id == guide_id(chat.user_id)
+        if not guide and re.search(r"群里|群聊|群中", query):
+            return []
+        matches = search_past(chat.user_id, topic, 6, chat.id, choice_db=db, include_rooms=guide,
+                              only_bot=None if guide else chat.bot_id,
                               rooms_only=bool(re.search(r"群里|群聊|群中", query)), prefer_original=True)
     except (sqlite3.Error, OSError):
         return []

@@ -296,12 +296,16 @@ async def chat_messages(chat_id: str, limit: int = 200, user: User = CurrentUser
     items = []
     scheduled = state.db.scheduled_turns(chat_id)
     pending_cards: list[dict] = []
+    card_turn = None
     current_owner: str | None = None
     converter = ui.Converter()
     for message in history[-max(1, min(limit, 500)):]:
         if message.turn_id in scheduled and message.role != "custom":
             continue
         role = message.role
+        if role == "user" or message.turn_id != card_turn:
+            pending_cards.clear()
+            card_turn = message.turn_id
         text = message.text or ""
         # 卡片真正的载体是 CustomMessage("openmuse.richcard", data=...)——见 agent.py 的 show_card
         if role == "custom":
@@ -1061,7 +1065,9 @@ async def _work_state(session, info):
             settlement = {"turn_id": latest.id, "state": "stopped", "error": None}
         elif getattr(latest, "kind", "") == "openmuse.room_prompt":
             settlement = None
-    return {"activity": activity, "workers": workers, "requests": requests,
+    run = getattr(app_state().relay, "running", {}).get(session.id, {})
+    progress = run.get("progress", "") if activity == "running" and isinstance(run, dict) else ""
+    return {"activity": activity, "progress": progress, "workers": workers, "requests": requests,
             "phone_task_id": info.metadata.get("phone_task_id"),
             "settlement": settlement}
 
