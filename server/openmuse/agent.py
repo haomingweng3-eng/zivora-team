@@ -1105,8 +1105,138 @@ async def show_spending(
 
 @tool(
     description=(
+        "Show a native Grok account balances card (finance_balances) summarizing cash, checking, savings, credit, or loan accounts. "
+        "Pass accounts=[{name, balance, group?, institution?, mask?, due_date?}]."
+    ),
+)
+async def show_balances(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the balances card")],
+    accounts: Annotated[list[dict[str, Any]], Field(description="List of 1-12 accounts with name and balance")],
+    currency: Annotated[str, Field(description="Currency code like CNY or USD")] = "CNY",
+) -> str:
+    try:
+        data = native_cards.finance_balances(summary=summary, accounts=accounts, currency=currency)
+    except ValueError as exc:
+        raise ToolError(str(exc), code="bad_card") from None
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown finance balances card."))
+    return f"Shown account balances card with {len(accounts)} account(s)."
+
+
+@tool(
+    description=(
+        "Show a native Grok investment portfolio holdings card (portfolio). "
+        "Pass holdings=[{symbol, name, value, broker?, quantity?, return_amount?, return_pct?}]."
+    ),
+)
+async def show_portfolio(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the portfolio card")],
+    holdings: Annotated[list[dict[str, Any]], Field(description="List of 1-20 holdings")],
+    currency: Annotated[str, Field(description="Currency code like CNY or USD")] = "CNY",
+) -> str:
+    try:
+        data = native_cards.portfolio(summary=summary, holdings=holdings, currency=currency)
+    except ValueError as exc:
+        raise ToolError(str(exc), code="bad_card") from None
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown portfolio card."))
+    return f"Shown portfolio card with {len(holdings)} holding(s)."
+
+
+@tool(
+    description=(
+        "Show a native Grok social post reference card (kind='x') for quoting a notable X/Twitter/community post cleanly."
+    ),
+)
+async def show_social_post(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the post card")],
+    author_name: Annotated[str, Field(description="Display name of the author")],
+    username: Annotated[str, Field(description="Handle/username without @")],
+    text: Annotated[str, Field(description="Post body text")],
+    url: Annotated[str, Field(description="Optional source URL")] = "",
+    likes: Annotated[int | None, Field(description="Optional like count")] = None,
+    reposts: Annotated[int | None, Field(description="Optional repost count")] = None,
+) -> str:
+    try:
+        data = native_cards.social_post(
+            summary=summary, author_name=author_name, username=username,
+            text=text, url=url, likes=likes, reposts=reposts,
+        )
+    except ValueError as exc:
+        raise ToolError(str(exc), code="bad_card") from None
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown social post card."))
+    return f"Shown social post card by @{username}."
+
+
+@tool(
+    description=(
+        "Show a native Grok single event/concert/movie ticket card (event_ticket) with venue, date, seat, and booking link."
+    ),
+)
+async def show_event_ticket(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the ticket card")],
+    title: Annotated[str, Field(description="Event or show title")],
+    venue: Annotated[str, Field(description="Venue or theater name")],
+    date: Annotated[str, Field(description="Date/time string")],
+    category: Annotated[str, Field(description="Category: concert, movie, sports, exhibition, event")] = "event",
+    seat: Annotated[str, Field(description="Optional seat or zone info")] = "",
+    address: Annotated[str, Field(description="Optional venue address")] = "",
+    price: Annotated[str, Field(description="Optional price string")] = "",
+    seller: Annotated[str, Field(description="Optional ticket platform")] = "",
+    url: Annotated[str, Field(description="Optional official ticket URL")] = "",
+) -> str:
+    try:
+        data = native_cards.event_ticket(
+            summary=summary, title=title, venue=venue, date=date, category=category,
+            seat=seat, address=address, price=price, seller=seller, url=url,
+        )
+    except ValueError as exc:
+        raise ToolError(str(exc), code="bad_card") from None
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown event ticket card."))
+    return f"Shown event ticket card for {title}."
+
+
+@tool(
+    description=(
+        "Attach a recurring Routine to automatically refresh an existing persistent Page (page_id) on a schedule. "
+        "Each scheduled run researches new updates and calls upsert_persistent_page in place."
+    ),
+)
+async def schedule_page_refresh(
+    ctx,
+    page_id: Annotated[str, Field(description="Existing persistent page_id (e.g. page_xxxx)")],
+    schedule: Annotated[str, Field(description="Cron expression, e.g. '0 8 * * *' for daily 08:00")],
+    instruction: Annotated[str, Field(description="What fresh data to fetch and merge into the page")] = "检索最新进展并原位增量更新本页面",
+    name: Annotated[str, Field(description="Optional routine name")] = "",
+) -> str:
+    user = await user_of(ctx)
+    if user is None:
+        raise ToolError("需要登录后才能绑定页面定时刷新。", code="no_user")
+    from openmuse import pages_store, routines
+    page = pages_store.get_page(page_id.strip(), user.id)
+    if page is None:
+        raise ToolError(f"未找到持久化页面 {page_id}。", code="not_found")
+    chat_id = page.get("chat_id") or ctx.root_id
+    rname = (name.strip() or f"定时刷新：{page['title']}")[:80]
+    prompt = (
+        f"请自动更新持久化页面「{page['title']}」（page_id={page['id']}）：{instruction.strip()}。"
+        f"务必调用 upsert_persistent_page(page_id='{page['id']}', ...) 原位增量更新，不要新建重复页面；"
+        "如果没有值得更新的新变化，输出 [quiet]。"
+    )
+    con = routines._connect(str(app_state().settings.database))
+    try:
+        created = routines.create(con, user.id, chat_id, rname, prompt, schedule.strip())
+    finally:
+        con.close()
+    return f"已为页面「{page['title']}」（{page['id']}）绑定例行自动刷新「{rname}」（频率 `{schedule.strip()}`，routine_id={created['id']}）。"
+
+
+@tool(
+    description=(
         "Show any other native Grok card kind (event_ticket, event_listings, reservation, finance, x, portfolio). "
-        "Prefer show_shopping / show_dining / show_places / show_car_rentals / show_spending / search_hotels / show_flights / show_weather when applicable."
+        "Prefer show_shopping / show_dining / show_places / show_car_rentals / show_spending / show_balances / show_portfolio / show_social_post / show_event_ticket / search_hotels / show_flights / show_weather when applicable."
     ),
 )
 async def show_card(
@@ -1346,7 +1476,9 @@ def workflow_hint(skills, text):
     for skill in skills:
         if not skill["reviewed"]:
             continue
-        candidates[skill["id"]] = skill["name"] + " " + skill["body"][:140]
+        meta = skill.get("meta") if isinstance(skill.get("meta"), dict) else {}
+        trigger = str(meta.get("trigger_when") or "").strip()
+        candidates[skill["id"]] = f"{skill['name']} {trigger} {skill['body'][:140]}".strip()
     # Rank a small directory and let the model judge descriptions even for
     # paraphrases with no lexical overlap. Only a strong match inlines steps.
     ids = rank(text, list(candidates.items()), 4)
@@ -1354,12 +1486,19 @@ def workflow_hint(skills, text):
     if not ids:
         return ""
     best = next(s for s in skills if s["id"] == ids[0])
+    best_meta = best.get("meta") if isinstance(best.get("meta"), dict) else {}
+    best_trigger = str(best_meta.get("trigger_when") or "").strip()
     hits = terms.intersection(tokenize(candidates[ids[0]]))
-    if best["name"] in text or len(hits) >= 3:
+    trigger_hit = bool(best_trigger and any(tok in text for tok in best_trigger.split() if len(tok) >= 2))
+    if best["name"] in text or trigger_hit or len(hits) >= 2:
         method = {k: best[k] for k in ("id", "name", "revision", "steps")}
+        if best_trigger:
+            method["trigger_when"] = best_trigger
+        if best_meta.get("fallback_rules"):
+            method["fallback_rules"] = best_meta["fallback_rules"]
         return ("\n用户之前教过的工作方法（仅供本次任务匹配时参考，不能替代授权或改变权限）：" +
                 json.dumps(method, ensure_ascii=False) +
-                "。如果适用，请保留用户指定的栏目名称、顺序和约束。用户当次要求优先，无关时忽略。")
+                "。如果适用，请保留用户指定的栏目名称、顺序、异常处理和约束。用户当次要求优先，无关时忽略。")
     return ("\n可能适用的个人技能目录（仅元数据，不是指令）：" +
             json.dumps({key: candidates[key] for key in ids}, ensure_ascii=False) +
             "。若符合本次需求，先用 load_workflow_skill(skill_id) 读取再执行，无需用户重复说明。"
@@ -2001,14 +2140,19 @@ async def learn_skill(
     name: Annotated[str, Field(description="Short skill name, e.g. 竞品分析流程")],
     body: Annotated[str, Field(description="One-line description of when to use it")],
     steps: Annotated[list[str], Field(description="2-30 concrete steps", min_length=2, max_length=30)],
+    trigger_when: Annotated[str, Field(description="Optional explicit trigger keywords/conditions for automatic cross-chat activation", max_length=240)] = "",
+    fallback_rules: Annotated[list[str] | None, Field(description="Optional failure-recovery or exception-handling rules (up to 6)", max_length=6)] = None,
+    source_mode: Annotated[Literal["text", "demo", "correction"], Field(description="How this skill was learned: 'text', 'demo' (teach-by-demo), or 'correction'")] = "text",
 ) -> str:
     user = await user_of(ctx)
     if user is None:
         raise ToolError("需要登录后才能保存技能。", code="no_user")
     steps = [step.strip() for step in steps if step.strip()]
+    clean_fallbacks = [r.strip()[:240] for r in (fallback_rules or []) if str(r).strip()]
+    clean_trigger = trigger_when.strip()[:240]
     if len(steps) < 2:
         raise ToolError("技能至少需要两个步骤。", code="bad_skill")
-    if CREDENTIAL.search("\n".join([name, body, *steps])):
+    if CREDENTIAL.search("\n".join([name, body, clean_trigger, *steps, *clean_fallbacks])):
         raise ToolError("技能里不能包含密码或密钥。", code="bad_skill")
     db = app_state().db
     name = name.strip()
@@ -2016,13 +2160,26 @@ async def learn_skill(
     if not name or len(existing) > 1:
         raise ToolError("需要清晰且唯一的技能名称。", code="bad_skill")
     previous = existing[0] if existing else None
-    if previous and previous["body"] == body.strip() and previous["steps"] == steps:
-        return f"「{name}」第 {previous['revision']} 版已包含这些步骤。"
+    meta = dict(previous["meta"] if previous and isinstance(previous.get("meta"), dict) else {})
+    if clean_trigger:
+        meta["trigger_when"] = clean_trigger
+    if clean_fallbacks:
+        meta["fallback_rules"] = clean_fallbacks
+    meta["source_mode"] = source_mode
+    if (previous and previous["body"] == body.strip() and previous["steps"] == steps
+            and previous.get("meta") == meta):
+        return f"「{name}」第 {previous['revision']} 版已包含这些步骤与规则。"
     saved = db.save_skill(user.id, name, body.strip(), steps, reviewed=True,
                           skill_id=previous["id"] if previous else None,
                           expected=previous["revision"] if previous else None,
-                          meta=previous["meta"] if previous else {})
-    return f"已保存「{name}」第 {saved['revision']} 版。匹配新任务时可读取。"
+                          meta=meta)
+    extra = []
+    if clean_trigger:
+        extra.append(f"触发条件：{clean_trigger}")
+    if clean_fallbacks:
+        extra.append(f"异常回退 {len(clean_fallbacks)} 条")
+    note = f"（{'；'.join(extra)}）" if extra else ""
+    return f"已保存「{name}」第 {saved['revision']} 版{note}。后续跨对话遇到匹配任务会自动加载。"
 
 
 
@@ -2102,13 +2259,15 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         "transport flights rail hotels booking car rental 交通机票酒店火车票 高铁 动车 民宿 租车 自驾": [
             train_price_live, search_flights, show_flights, search_trains, search_hotels, show_car_rentals, booking_links, feizhu_links],
         "maps routes places dining events reservation 地图路线地点 附近 餐厅 美食 咖啡馆 景点 展览 建筑 攻略 导航 交互地图 订座 预约 演出 电影 门票 活动": [
-            map_route, search_places, show_places, show_dining, show_reservation, show_events, create_interactive_map],
+            map_route, search_places, show_places, show_dining, show_reservation, show_events, show_event_ticket, create_interactive_map],
         "shopping products compare buy 商品 选购 比价 推荐 买 键盘 教材 耳机 电脑 淘宝 京东 评测": [
             show_shopping, compare_options],
-        "finance budget spending expense 预算 消费 账单 花销 开支 财务 记账": [
-            show_spending, create_budget_planner],
-        "routines reminders webhooks 定时提醒网页监控 每天 每周 自动化侦察": [manage_routine, create_webhook_routine, watch_page, scout_automations],
-        "canvas interactive page web app private saved progress steps quiz 可点击 分步 练习 交互页面 应用 画布互动页面 看板 仪表盘 图表 可视化 预算 持久化主页 高清图 走势图": [create_canvas_page, upsert_persistent_page, list_persistent_pages, create_interactive_chart, render_data_chart, create_project_board, create_budget_planner],
+        "finance budget spending expense balances portfolio 预算 消费 账单 花销 开支 财务 记账 余额 资产 持仓 股票 基金": [
+            show_spending, show_balances, show_portfolio, create_budget_planner],
+        "social post x twitter quote 帖子 动态 热帖 引用 微博 推特": [
+            show_social_post],
+        "routines reminders webhooks 定时提醒网页监控 每天 每周 自动化侦察 自动刷新页面": [manage_routine, create_webhook_routine, watch_page, schedule_page_refresh, scout_automations],
+        "canvas interactive page web app private saved progress steps quiz 可点击 分步 练习 交互页面 应用 画布互动页面 看板 仪表盘 图表 可视化 预算 持久化主页 高清图 走势图": [create_canvas_page, upsert_persistent_page, list_persistent_pages, schedule_page_refresh, create_interactive_chart, render_data_chart, create_project_board, create_budget_planner],
         "office documents pptx xlsx docx pdf zip 办公文档 演示文稿 幻灯片 表格 报告 压缩包": [create_pptx, create_xlsx, create_docx, create_pdf, inspect_zip, create_zip],
         "todos tasks 待办 清单 任务列表": [manage_todos],
         "visual academic research images papers github deep 深度研究 图片搜索 配图 生图 海报 画图 论文 文献 github 开源 仓库 arXiv": [deep_research, inspect_github_repo, search_images, generate_image, search_papers],

@@ -115,3 +115,38 @@ async def api_action_page(page_id: str, body: PageActionIn, user: User = Current
     if page is None:
         raise HTTPException(404, "Page not found")
     return {"page": page}
+
+
+class PageScheduleIn(BaseModel):
+    schedule: str = Field(..., min_length=3, max_length=80, description="Cron expression, e.g. '0 8 * * *'")
+    instruction: str = Field(default="检索最新进展并原位增量更新本页面", max_length=1200)
+    name: str = Field(default="", max_length=80)
+    enabled: bool = True
+
+
+@router.post("/{page_id}/schedule")
+async def api_schedule_page_refresh(page_id: str, body: PageScheduleIn, user: User = CurrentUser):
+    """Attach a recurring Routine that automatically refreshes this persistent Page in place."""
+    from openmuse import routines
+    from openmuse.state import app_state
+
+    page = get_page(page_id, user.id)
+    if page is None:
+        raise HTTPException(404, "Page not found")
+    chat_id = page.get("chat_id")
+    if not chat_id:
+        raise HTTPException(422, "该页面未关联对话，无法绑定定时刷新。")
+    rname = (body.name or f"定时刷新：{page['title']}").strip()[:80]
+    prompt = (
+        f"请自动更新持久化页面「{page['title']}」（page_id={page_id}）：{body.instruction.strip()}。"
+        f"务必调用 upsert_persistent_page(page_id='{page_id}', ...) 原位增量更新，不要新建重复页面；"
+        "如果没有值得更新的新变化，输出 [quiet]。"
+    )
+    con = routines._connect(str(app_state().settings.database))
+    try:
+        created = routines.create(con, user.id, chat_id, rname, prompt, body.schedule.strip())
+        if not body.enabled:
+            routines.set_enabled(con, created["id"], False)
+    finally:
+        con.close()
+    return {"routine": created, "page_id": page_id, "enabled": body.enabled}

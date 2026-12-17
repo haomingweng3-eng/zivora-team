@@ -572,3 +572,191 @@ def finance_spending(
     }
     return wrap(summary, [card])
 
+
+_BALANCE_GROUPS = frozenset({"cash", "checking", "savings", "credit", "investments", "loans", "other"})
+
+
+def finance_balances(
+    *,
+    summary: str,
+    accounts: list[dict[str, Any]],
+    currency: str = "CNY",
+) -> dict[str, Any]:
+    """Native Grok finance_balances card matching renderer nSt/tSt/KGe schema.
+
+    accounts item: {"name", "balance" (or "balance_cents"), "group"?: "cash"|"checking"|"savings"|"credit"|"investments"|"loans", "institution"?, "mask"?, "due_date"?}
+    """
+    built = []
+    for idx, item in enumerate((accounts or [])[:12], start=1):
+        name = str(item.get("name") or "").strip()[:80]
+        if not name:
+            continue
+        raw_group = str(item.get("group") or "cash").strip().lower()
+        group = raw_group if raw_group in _BALANCE_GROUPS else "other"
+        cents = int(item["balance_cents"]) if item.get("balance_cents") is not None else int(round(float(item.get("balance") or 0) * 100))
+        entry: dict[str, Any] = {
+            "id": str(item.get("id") or f"acct-{idx}"),
+            "name": name,
+            "group": group,
+            "balanceCents": cents,
+            "currency": str(item.get("currency") or currency or "CNY").strip().upper()[:6],
+        }
+        if item.get("institution"):
+            entry["institution"] = str(item["institution"]).strip()[:60]
+        if item.get("mask"):
+            entry["mask"] = str(item["mask"]).strip()[:12]
+        if item.get("due_date"):
+            entry["dueDate"] = str(item["due_date"]).strip()[:20]
+        built.append(entry)
+    if not built:
+        raise ValueError("finance_balances card requires at least one account with a name")
+    card = {
+        "kind": "finance_balances",
+        "finance": {
+            "view": "balances",
+            "asOfMs": int(time.time() * 1000),
+            "count": len(built),
+            "currency": str(currency or "CNY").strip().upper()[:6],
+            "accounts": built,
+        },
+    }
+    return wrap(summary, [card])
+
+
+def portfolio(
+    *,
+    summary: str,
+    holdings: list[dict[str, Any]],
+    currency: str = "CNY",
+    notices: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Native Grok portfolio holdings card matching renderer DCt/qGe schema.
+
+    holdings item: {"symbol", "name", "value" (or "value_cents"), "broker"?, "quantity"?, "return_amount"?, "return_pct"?}
+    """
+    rows = []
+    total_cents = 0
+    for item in (holdings or [])[:20]:
+        symbol = str(item.get("symbol") or "").strip().upper()[:20]
+        name = str(item.get("name") or symbol).strip()[:80]
+        if not name:
+            continue
+        cents = int(item["value_cents"]) if item.get("value_cents") is not None else max(0, int(round(float(item.get("value") or 0) * 100)))
+        total_cents += cents
+        row: dict[str, Any] = {
+            "symbol": symbol or name[:8],
+            "name": name,
+            "broker": str(item.get("broker") or "Portfolio").strip()[:40],
+            "valueCents": cents,
+        }
+        if item.get("quantity") is not None:
+            row["quantity"] = float(item["quantity"])
+        if item.get("return_amount") is not None:
+            row["returnCents"] = int(round(float(item["return_amount"]) * 100))
+        if item.get("return_pct") is not None:
+            row["returnBps"] = int(round(float(item["return_pct"]) * 100))
+        rows.append(row)
+    if not rows:
+        raise ValueError("portfolio card requires at least one holding")
+    card = {
+        "kind": "portfolio",
+        "portfolio": {
+            "view": "holdings",
+            "totalCents": total_cents,
+            "count": len(rows),
+            "currency": str(currency or "CNY").strip().upper()[:6],
+            "rows": rows,
+            "options": [],
+            "notices": list(notices or [])[:4],
+        },
+    }
+    return wrap(summary, [card])
+
+
+def social_post(
+    *,
+    summary: str,
+    author_name: str,
+    username: str,
+    text: str,
+    url: str = "",
+    post_id: str = "",
+    likes: int | None = None,
+    reposts: int | None = None,
+    replies: int | None = None,
+    verified: bool = False,
+) -> dict[str, Any]:
+    """Native Grok `x` social post card matching renderer JGe/Xlt schema."""
+    clean_text = str(text or "").strip()[:1200]
+    if not clean_text:
+        raise ValueError("social_post card requires non-empty text")
+    uname = str(username or author_name or "user").strip().lstrip("@")[:40]
+    post: dict[str, Any] = {
+        "id": str(post_id or f"post-{secrets.token_hex(4)}"),
+        "text": clean_text,
+        "createdAtMs": int(time.time() * 1000),
+        "author": {
+            "username": uname,
+            "name": str(author_name or uname).strip()[:60],
+            "verified": bool(verified),
+        },
+    }
+    if url:
+        post["url"] = _https_url(url, "https://x.com")
+    metrics = {}
+    if likes is not None:
+        metrics["likes"] = max(0, int(likes))
+    if reposts is not None:
+        metrics["reposts"] = max(0, int(reposts))
+    if replies is not None:
+        metrics["replies"] = max(0, int(replies))
+    if metrics:
+        post["metrics"] = metrics
+    card = {"kind": "x", "x": {"view": "post", "post": post}}
+    return wrap(summary, [card])
+
+
+def event_ticket(
+    *,
+    summary: str,
+    title: str,
+    venue: str,
+    date: str,
+    category: str = "event",
+    seat: str = "",
+    address: str = "",
+    price: str = "",
+    seller: str = "",
+    url: str = "",
+    code: str = "",
+    poster_url: str = "",
+) -> dict[str, Any]:
+    """Native Grok event_ticket card matching renderer dwt/lwt schema."""
+    clean_title = str(title or "").strip()[:120]
+    if not clean_title:
+        raise ValueError("event_ticket card requires a title")
+    ticket: dict[str, Any] = {
+        "id": f"tkt-{secrets.token_hex(4)}",
+        "title": clean_title,
+        "category": str(category or "event").strip()[:24],
+        "venue": str(venue or "").strip()[:100],
+        "date": str(date or "").strip()[:60],
+    }
+    if seat:
+        ticket["seat"] = str(seat).strip()[:60]
+    if address:
+        ticket["address"] = str(address).strip()[:140]
+    if price:
+        ticket["price"] = str(price).strip()[:40]
+    if seller:
+        ticket["seller"] = str(seller).strip()[:60]
+    if url:
+        ticket["url"] = _https_url(url, "https://www.damai.cn")
+    if code:
+        ticket["code"] = str(code).strip()[:64]
+    if poster_url:
+        ticket["posterUrl"] = _https_url(poster_url, "")
+    card = {"kind": "event_ticket", "ticket": ticket}
+    return wrap(summary, [card])
+
+

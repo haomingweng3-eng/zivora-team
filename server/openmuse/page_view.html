@@ -192,6 +192,10 @@ function render() {
   const header = el(main,'header'), meta = el(header,'small');
   el(meta,'b','第 '+page.revision+' 版');
   el(meta,'span',date(page.updated_at)+' 更新');
+  if (page.chat_id) {
+    const refreshBtn = el(meta,'button','一键刷新进展');
+    refreshBtn.onclick = () => revise('', '请检索最新信息并原位增量更新本页面内容，保留已有进度与历史记录。');
+  }
   progress=el(meta,'span',page.progress_version?'已恢复上次进度':'');
   progress.className='progress';
   el(header,'h1',page.title);
@@ -231,6 +235,7 @@ function render() {
     });
     if (s.items?.length || s.checklist) editor(sect,'添加条目',v=>act('append_item',v),400);
     if (page.chat_id) editor(sect,'请伙伴修改这里',v=>revise(s.heading,v),500,'发送给伙伴');
+    editor(sect,'批注这一节',body=>update('comment',{section_heading:s.heading,body}),500,'保存批注');
   }
   const foot = el(main,'footer');
   for (const c of page.comments) el(foot,'p',(c.section_heading ? c.section_heading+' · ':'')+c.body);
