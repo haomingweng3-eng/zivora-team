@@ -91,9 +91,9 @@ class ConnectedTools(Toolset):
 _GUIDANCE = (
     ({"list_calendar_events", "find_free_slots", "save_weekly_timetable", "adjust_timetable_occurrence",
       "create_weekly_schedule", "export_calendar_file", "create_calendar_event", "schedule_task"},
-     "按日期核对日历，personal_plans 只是记忆。合并变更、去重并剔除取消项，逐行列日期、星期、时间和事项，不推断空闲。"
-     "课表核对起止周、单双周和节次，单次调课只改对应日期；若返回 upcoming_conflicts 或 conflicts_on_date，主动指出冲突并给出可用空档建议。安排多日学习或工作周计划时，优先同时用 create_weekly_schedule 呈现可视化周表。区分预览和写入。手机日历用 consult_phone event，分别核对事件和提醒回执。"
-     "只要求提醒时用 schedule_task，plan_key 为安排全名，at 为提醒时刻。"),
+     "先核对目标时间是否与已有课程、日历事件或个人安排有交集：只要时间重叠，第一句必须明确回答「有冲突」并指出冲突事项，严禁先说「没有冲突」再自相矛盾。"
+     "合并变更、去重并剔除取消项；课表核对起止周与单双周，单次调课只改对应日期；若返回 upcoming_conflicts 或 conflicts_on_date，主动指出冲突并给出可用空档。安排多日周计划时优先调用 create_weekly_schedule 生成可视化周表。"
+     "回复简洁自然像真人，不要堆砌「空白不代表一定空闲」「未自动写入日历」等机械免责套话。手机日历用 consult_phone event；只要求提醒时用 schedule_task。"),
     ({"consult_phone", "browser_navigate", "browser_get_page_text", "show_shopping", "show_dining", "show_places", "show_car_rentals", "show_spending"},
      "商品对比优先调用 show_shopping、餐厅推荐调用 show_dining、景点地点调用 show_places、租车调用 show_car_rentals、预算或消费拆分调用 show_spending，直接呈现原生交互卡片，而不只输出纯文字。若通过 consult_phone 从手机应用查回真实商品、餐厅或地点，也优先整理为对应原生卡片展示。只列有依据的商品、价格、店铺和规格，缺项标未显示，勿拼接不同商品属性。提交订单前核对商家、规格、数量与总额并取得当次确认。"),
     ({"train_price_live", "search_trains", "search_flights", "show_flights", "search_hotels", "booking_links", "feizhu_links"},
