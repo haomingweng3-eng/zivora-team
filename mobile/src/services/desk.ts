@@ -16,7 +16,7 @@ export type Item={cards?:ResultCard[];report?:string;id:string;role:'user'|'assi
 export type Artifact={id:string;newer_id?:string;name:string;kind?:string;mime:string;revision:number}
 type Ask={id:string;type:string;data:{source:string;question:string;revision?:string;content?:string;start?:string;end?:string;title?:string;reference?:string;minutes?:number;reminder_minutes?:number;metric?:string;scope?:string;
   options?:{label:string}[];steps?:unknown[]}}
-type Work={progress?:string;title?:string;activity:string;progress?:string;phone_task_id?:string;revision?:string;seq?:number;requests:Ask[];
+type Work={title?:string;activity:string;progress?:string;phone_task_id?:string;revision?:string;seq?:number;requests:Ask[];
   workers?:{id:string;agent:string;activity:string;name?:string;progress?:string}[];settlement?:{state:string;error?:{message:string}}|null}
 type History={seq?:number;messages:{cards?:unknown;job_id?:string;earlier_request?:boolean;id:string;role:'user'|'assistant';text:string;author?:string;owner?:string}[];artifacts:Artifact[];
   actions?:{id:string;tool:string;ok:boolean;status?:string}[]}
@@ -822,8 +822,6 @@ export class Partner {
       t.managed=managed&&{id:managed.id,activity:managed.activity}
       if(state.activity!=='idle')t.pending=true
       if(state.activity!=='idle')this.tick(progressText(state))
-      else if(state.progress)this.tick(state.progress)
-      else if(state.activity==='running')this.tick('Zivora 正在处理，可以继续补充')
       if(t.reply&&(!state.requests.some(req=>req.id===t.reply?.id)||t.reply.revision!==revision))t.reply=undefined
       if(t.executing&&!state.requests.some(req=>req.id===t.executing?.step))t.executing=undefined
       if(managed&&['waiting_approval','waiting_takeover'].includes(managed.activity)){

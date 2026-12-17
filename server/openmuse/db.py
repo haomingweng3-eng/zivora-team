@@ -1387,7 +1387,8 @@ class Database:
                 self._account_event(user_id, {"type":"task-stopped", "chat_id":origin})
 
     def pending_summaries(self, origin: str | None = None) -> list[sqlite3.Row]:
-        # Never replay pre-migration work, room posts, silent tasks or cancelled turns.
+        # Peer-only room posts have no host run. Require the new message binding
+        # and all reserved recipients so retries cannot synthesize partial batches.
         return self._all("""
             SELECT d.origin, d.root_turn, d.user_id FROM delegations d
             JOIN runs r ON r.turn_id=d.root_turn AND r.chat_id=d.origin AND r.user_id=d.user_id
@@ -1398,8 +1399,18 @@ class Database:
             GROUP BY d.origin,d.root_turn,d.user_id
             HAVING COUNT(*)>1 AND MAX(d.summary_due)=1
               AND MIN(d.state IN ('delivered','delivery_failed'))=1
-            ORDER BY MIN(d.rowid)
-        """, origin, origin)
+            UNION ALL
+            SELECT d.origin, d.root_turn, d.user_id FROM delegations d
+            JOIN room_submissions s ON s.chat_id=d.origin AND s.message_id=d.root_turn
+            JOIN chats c ON c.id=d.origin AND c.user_id=d.user_id
+            WHERE d.summary_due=1 AND d.request_message_id=d.root_turn AND d.id GLOB 'room_*'
+              AND (? IS NULL OR d.origin=?) AND d.notify=1 AND d.destination=d.origin
+              AND s.accepted=1 AND s.stopped=0 AND c.hidden=0 AND json_array_length(c.member_ids)>1
+              AND d.target_bot IN (SELECT value FROM json_each(s.recipients) WHERE key>0)
+            GROUP BY d.origin,d.root_turn,d.user_id
+            HAVING COUNT(DISTINCT d.target_bot)=json_array_length(s.recipients)-1 AND COUNT(*)>1
+              AND MIN(d.state IN ('delivered','delivery_failed'))=1
+        """, origin, origin, origin, origin)
 
     def summary_reports(self, origin: str, turn: str) -> list[sqlite3.Row]:
         return self._all("""SELECT d.id,d.task,d.report,d.state,d.request_message_id,b.name AS partner

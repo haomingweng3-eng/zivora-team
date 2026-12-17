@@ -512,6 +512,20 @@ class CollaborationTest(unittest.IsolatedAsyncioTestCase):
                         self.assertIn("walk,37", await _assignment_files(db, owner.id, child.id, [uid]))
                         db.settle_delegation(job, dict(outcome="completed", summary="已核对", files=[]))
                         db.finish_delegation(job["id"])
+                    from unittest.mock import AsyncMock
+                    from openmuse.collaboration import summarize_delegations
+                    closing = (await client.get(path+"/status")).json()
+                    self.assertEqual(closing["workers"][-1]["activity"], "summarizing")
+                    batch, = db.pending_summaries(session.id)
+                    with patch("openmuse.agent.make_model") as make:
+                        make.return_value.generate = AsyncMock(return_value="两位伙伴已核对表格")
+                        await summarize_delegations(state, batch)
+                        await summarize_delegations(state, batch)
+                        make.return_value.generate.assert_awaited_once()
+                        prompt = json.loads(make.return_value.generate.await_args.args[0])
+                        self.assertEqual(prompt["答复偏好"], [])
+                        self.assertEqual(len(prompt["伙伴报告"]), 2)
+                    self.assertFalse(db.pending_summaries(session.id))
                     finished = (await client.get(path+"/status")).json()
                     self.assertEqual(finished["activity"], "idle")
                     self.assertIsNone(finished["settlement"])

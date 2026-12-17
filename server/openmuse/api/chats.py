@@ -735,7 +735,8 @@ async def _post_message(chat: Chat, body: MessageIn, user: User, room_digest=Non
                                 task += "\n附带的是你此前收到的资料。仅当本条延续原事项时参考，新要求优先。"
                 try:
                     await dispatch(user, chat.id, member["id"], task, True,
-                                   job_id=job_id, root_turn=message.id, artifacts=inputs)
+                                   job_id=job_id, root_turn=message.id, artifacts=inputs,
+                                   request_message_id=message.id if room_digest and len(peers) == len(called) > 1 else "")
                 except ToolError as exc:
                     await session.add_message(CustomMessage("openmuse.acknowledgement", id="failed_" + job_id,
                         data={"text": f"未能联系{member['name']}。{exc}"}))

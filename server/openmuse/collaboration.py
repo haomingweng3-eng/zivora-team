@@ -533,12 +533,15 @@ async def summarize_delegations(state, batch) -> None:
     session = await open_session(chat)
     mid = "summary_" + hashlib.sha256(f"{origin}:{turn}".encode()).hexdigest()[:32]
     history = await session.history()
+    room_prompt = next((m for m in history if m.id == turn and getattr(m, "kind", "") == "openmuse.room_prompt"), None)
     existing = any(m.id == mid for m in history)
     if not existing:
         from work_agent_sdk import UserMessage
         from openmuse.ui import strip_notes
         request = [{"消息": m.id, "内容": strip_notes(m.text)} for m in history
                    if isinstance(m, UserMessage) and m.turn_id == turn]
+        if room_prompt:
+            request = [{"消息": turn, "内容": strip_notes(room_prompt.data["text"])}]
         current = [r for r in reports if r["依据消息"] == request[-1]["消息"]] if request else []
         if not request and len({r["依据消息"] for r in reports}) == 1:
             current = reports
@@ -596,7 +599,14 @@ async def summarize_delegations(state, batch) -> None:
             latest = next((m for m in reversed(await session.history())
                            if isinstance(m, UserMessage) and m.turn_id in user_turns), None)
             late = bool(latest and (latest.turn_id != turn or not request or latest.id != request[-1]["消息"]))
-            if latest and latest.turn_id != turn:
+            if room_prompt:
+                newest = next((m for m in reversed(await session.history()) if isinstance(m, UserMessage)
+                               or getattr(m, "kind", "") == "openmuse.room_prompt"), None)
+                if not newest or newest.id != turn:
+                    db.acknowledge_reports(origin, turn)
+                    return
+                late = False
+            elif latest and latest.turn_id != turn:
                 summary = "之前交办的事项有了回报，以下按当时的要求汇总。\n" + summary
             elif latest and (not request or latest.id != request[-1]["消息"]):
                 summary = "汇总期间收到了你的补充，已有回报还没按新要求核对。"
