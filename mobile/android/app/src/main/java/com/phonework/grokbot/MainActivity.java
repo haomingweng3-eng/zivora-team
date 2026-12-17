@@ -35,21 +35,43 @@ public class MainActivity extends BridgeActivity {
         acceptIntent(intent);
     }
 
+    private static long lastRendererRecovery;
+
+    static boolean mayRestoreRenderer() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastRendererRecovery != 0 && now - lastRendererRecovery < 30000) return false;
+        lastRendererRecovery = now;
+        return true;
+    }
+
     private static final int REQ_POST_NOTIFICATIONS = 1001;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(MobileUseBridgePlugin.class);
         super.onCreate(savedInstanceState);
+        getBridge().addWebViewListener(new com.getcapacitor.WebViewListener() {
+            @Override public boolean onRenderProcessGone(android.webkit.WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                if (view.getParent() instanceof android.view.ViewGroup parent) parent.removeView(view);
+                view.destroy();
+                if (!isFinishing() && !isDestroyed()) {
+                    if (mayRestoreRenderer()) recreate();
+                    else finish();
+                }
+                return true;
+            }
+        });
         if (savedInstanceState == null) acceptIntent(getIntent());
         // Ensure WebView always sits cleanly below the Android status bar (prevents UI overlap)
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
-        getWindow().setStatusBarColor(Color.parseColor("#F2F2F7"));
+        boolean desktopStyle = getPackageName().endsWith(".zivora");
+        getWindow().setStatusBarColor(Color.parseColor(desktopStyle ? "#121212" : "#F2F2F7"));
+        if (desktopStyle) getWindow().setNavigationBarColor(Color.parseColor("#121212"));
         WindowInsetsControllerCompat controller =
             WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) {
-            controller.setAppearanceLightStatusBars(true);
-            controller.setAppearanceLightNavigationBars(true);
+            controller.setAppearanceLightStatusBars(!desktopStyle);
+            controller.setAppearanceLightNavigationBars(!desktopStyle);
         }
 
         // Clear stale WebView HTTP cache on launch so APK upgrades immediately load the new UI bundle
@@ -58,7 +80,7 @@ public class MainActivity extends BridgeActivity {
         }
 
         // Request POST_NOTIFICATIONS on Android 13+ so V0Service foreground notification stays visible
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (!getPackageName().endsWith(".zivora") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(

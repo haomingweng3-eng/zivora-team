@@ -342,7 +342,7 @@ class _NativeCdpSession:
         if self.headless:
             args.append("--headless=new")
         welcome_html = (
-            "<html><head><meta charset='utf-8'><title>Grok Bot 独立云浏览器（待命中）</title>"
+            "<html><head><meta charset='utf-8'><title>Zivora 独立云浏览器（待命中）</title>"
             "<style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;"
             "font-family:-apple-system,BlinkMacSystemFont,'Microsoft YaHei',sans-serif;"
             "background:linear-gradient(135deg,#f5f7fb 0%,#e9eff9 100%);color:#111}"
@@ -352,7 +352,7 @@ class _NativeCdpSession:
             ".links{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}"
             "a{text-decoration:none;background:#111;color:#fff;padding:10px 20px;border-radius:999px;font-size:15px;font-weight:600}"
             "a.sec{background:#f2f2f7;color:#111}</style></head>"
-            "<body><div class='card'><h1>Grok Bot 独立云浏览器已就绪</h1>"
+            "<body><div class='card'><h1>Zivora 独立云浏览器已就绪</h1>"
             "<p>连接正常！刚才如果执行的是 <b>MCP 查票 / Python 画图 / 文档生成</b> 等高速接口任务，助手无需打开网页即可直接出结果。<br>"
             "你可以在上方地址栏输入网址，或点下面快捷入口直接浏览：</p>"
             "<div class='links'><a href='https://mail.qq.com'>QQ 邮箱</a>"

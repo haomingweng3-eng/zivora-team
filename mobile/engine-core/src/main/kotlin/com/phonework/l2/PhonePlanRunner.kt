@@ -8,6 +8,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 interface PhoneDriver {
     fun readScreen(surface: String = "main"): ScreenObservation
+    fun resolvePackage(app: String): String? = app
+    fun searchApp(pkg: String, query: String): Boolean = false
     fun openApp(app: String, surface: String = "main"): Boolean
     fun openUrl(url: String, surface: String = "main"): Boolean
     fun tap(element: ScreenElement, longPress: Boolean = false, surface: String = "main"): Boolean
@@ -82,11 +84,17 @@ class PhonePlanRunner(
                 is PlanStep.Open -> {
                     val targetDesc = step.app ?: step.url ?: ""
                     onProgress?.invoke(idx, "打开 $targetDesc")
-                    val safety = safetyGate.checkAction(current, "open", targetPackageOverride = step.app)
+                    val pkg = step.app?.let(driver::resolvePackage)
+                    if (step.app != null && pkg == null) {
+                        return PhonePlanResult(PlanOutcome.NOT_FOUND, "未找到唯一的应用，先用 apps 核对包名。",
+                            records.size, idx, records, finalScreen = current)
+                    }
+                    val safety = safetyGate.checkAction(current, "open", targetPackageOverride = pkg)
                     checkSafety(safety, idx, records, collected, dismissedAll, current, plan.warnings)?.let { return it }
 
-                    val ok = if (step.app != null) {
-                        driver.openApp(step.app, surface)
+                    val direct = step.query != null && surface == "main" && pkg != null && driver.searchApp(pkg, step.query)
+                    val ok = if (pkg != null) {
+                        direct || (step.query != null && current.packageName == pkg) || driver.openApp(pkg, surface)
                     } else {
                         driver.openUrl(step.url!!, surface)
                     }
@@ -104,7 +112,26 @@ class PhonePlanRunner(
                         )
                     }
                     current = driver.waitNextObservation(surface).also { rememberObservation(it) }
-                    records.add(StepRecord(idx, "open", targetDesc))
+                    if (step.query != null && pkg != null) {
+                        // The first tree can still belong to the launcher or a previous result.
+                        val start = System.nanoTime()
+                        val timeout = (step.timeoutMs ?: 2200L).coerceIn(0L, 5000L)
+                        fun matched() = current.packageName == pkg && current.fingerprint() != beforeFingerprint && current.elements.any {
+                            !it.isPassword && !it.editable && it.label.contains(step.query, ignoreCase = true)
+                        }
+                        while (!stopFlag.get() && !matched() && (direct || current.packageName != pkg)
+                            && (System.nanoTime() - start) / 1_000_000 < timeout) {
+                            if (safetyGate.checkAction(current, "read") is SafetyDecision.Handback) break
+                            current = driver.waitNextObservation(surface, 250L).also { rememberObservation(it) }
+                        }
+                        if (stopFlag.get()) return PhonePlanResult(PlanOutcome.CANCELLED, "已停止。", records.size, idx, records)
+                        if (!direct || !matched()) {
+                            return PhonePlanResult(PlanOutcome.EXPECT_FAILED,
+                                "未核实搜索结果。检查当前应用和搜索控件，依照页面继续，不重复直达。",
+                                records.size, idx, records, finalScreen = current)
+                        }
+                        records.add(StepRecord(idx, "search", targetDesc))
+                    } else records.add(StepRecord(idx, "open", targetDesc))
                 }
 
                 is PlanStep.Tap -> {
@@ -216,8 +243,11 @@ class PhonePlanRunner(
                     val safety = safetyGate.checkAction(current, "type", target)
                     checkSafety(safety, idx, records, collected, dismissedAll, current, plan.warnings)?.let { return it }
 
-                    driver.typeText(step.text, target, step.submit, surface)
+                    val accepted = driver.typeText(step.text, target, step.submit, surface)
                     current = driver.waitNextObservation(surface).also { rememberObservation(it) }
+                    if (!accepted) return PhonePlanResult(PlanOutcome.ERROR,
+                        "输入未获系统确认，请核对页面变化。", records.size, idx, records,
+                        collectedItems = collected.toList(), dismissedPopups = dismissedAll, finalScreen = current)
                     records.add(StepRecord(idx, "type", target?.label ?: "focused-input", dismissedPopups = stepPopupsDismissed))
                 }
 
@@ -257,15 +287,21 @@ class PhonePlanRunner(
                         }
                     }
                     onProgress?.invoke(idx, "向 ${step.dir} 滚动")
-                    driver.scroll(step.dir, target, surface)
+                    val accepted = driver.scroll(step.dir, target, surface)
                     current = driver.waitNextObservation(surface).also { rememberObservation(it) }
+                    if (!accepted) return PhonePlanResult(PlanOutcome.ERROR,
+                        "滚动未获系统确认，请核对页面变化。", records.size, idx, records,
+                        collectedItems = collected.toList(), dismissedPopups = dismissedAll, finalScreen = current)
                     records.add(StepRecord(idx, "scroll", step.dir))
                 }
 
                 is PlanStep.Key -> {
                     onProgress?.invoke(idx, "系统按键 ${step.key}")
-                    driver.pressKey(step.key, surface)
+                    val accepted = driver.pressKey(step.key, surface)
                     current = driver.waitNextObservation(surface).also { rememberObservation(it) }
+                    if (!accepted) return PhonePlanResult(PlanOutcome.ERROR,
+                        "按键未获系统确认，请核对页面变化。", records.size, idx, records,
+                        collectedItems = collected.toList(), dismissedPopups = dismissedAll, finalScreen = current)
                     records.add(StepRecord(idx, "key", step.key))
                 }
 

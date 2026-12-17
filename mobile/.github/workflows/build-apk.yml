@@ -37,6 +37,11 @@ jobs:
           npm ci
           npm run build
           npx cap sync android
+      - name: Prepare phone retrieval, OCR and arm64 inference
+        run: |
+          sdkmanager "ndk;28.2.13676358"
+          bash tools/prepare-semantic.sh
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash tools/prepare-llama.sh
       - name: Download sherpa-onnx AAR if missing
         run: |
           mkdir -p android/app/libs

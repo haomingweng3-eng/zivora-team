@@ -12,10 +12,15 @@ android {
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.phonework.grokbot"
+        def demo = project.hasProperty("zivoraDemo")
+        if (demo) applicationIdSuffix ".zivora"
+        manifestPlaceholders = [phoneLaunch: demo ? "singleTop" : "singleTask",
+                                phoneTitle: demo ? "Zivora" : "@string/app_name",
+                                phoneServiceTitle: demo ? "Zivora 手机操控" : "@string/service_name"]
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 25
-        versionName "3.1.6"
+        versionCode 41
+        versionName "3.1.22"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters "arm64-v8a"
@@ -26,6 +31,7 @@ android {
     }
     packaging {
         jniLibs {
+            useLegacyPackaging = true
             // Avoid libonnxruntime.so collision between onnxruntime-android & sherpa-onnx static AAR
             excludes += ["lib/x86/**", "lib/x86_64/**", "lib/armeabi-v7a/**"]
         }

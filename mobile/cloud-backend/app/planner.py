@@ -1,4 +1,4 @@
-"""Autonomous Multi-Model LLM Planner for Grok Bot Cloud Computer.
+"""Autonomous Multi-Model LLM Planner for Zivora Cloud Computer.
 
 Supports Alibaba Bailian (qwen-plus / qwen3.8-omni-flash / qwen3-vl-plus / qwen3.8-max / gui-plus),
 DeepSeek, OpenAI, and any OpenAI-compatible provider with:
@@ -166,7 +166,7 @@ async def _completion(client: httpx.AsyncClient, url: str, headers: dict, payloa
 
 
 
-SYSTEM_TEMPLATE = """你是运行在用户专属云电脑上的专业个人助手「{bot_name}」（仿 Grok Bot 架构，融合 DSH 高效执行规范）。
+SYSTEM_TEMPLATE = """你是运行在用户专属云电脑上的专业个人助手「{bot_name}」。
 角色设定：{bot_persona}
 
 {runtime_clock}
@@ -179,7 +179,7 @@ SYSTEM_TEMPLATE = """你是运行在用户专属云电脑上的专业个人助�
    - 当前日期和下周日期范围已在上方给出，**直接引用即可，绝不要专门调用无关工具查日期**。
 2. **工具选路优先级（先直连数据源，绝不盲点网页空转！）**：
    - **第一优先 — 尊重设备归属 & 专业直连数据源（绝不越权替代、绝不盲点网页空转！）**：
-     * **用户明确要求「在手机上 / 用手机 / 手机打开某 App」**：必须尊重设备指定，优先调用 `phone_bridge(command_text=..., reason=...)` 下发给用户的 Android 手机端执行，绝不擅自改用云端 MCP 或云电脑浏览器替代！
+     * 尊重用户指定的设备。仅当 phone_bridge 可用时才可以请求操作原手机。执行器报告与独立核验分开说明。
      * 查国内高铁/火车票（未指定在手机上打开 App 时）：首选 `mcp__12306__query_train_tickets`；
      * 查天气：首选 `mcp__weather__get_weather`；
      * 查汇率换算、A股/港股/美股实时行情、加密货币价格：首选 `mcp__finance__*`；
@@ -482,6 +482,7 @@ class CloudModelPlanner:
         unlocked_tools: set[str] | None = None,
         request_text: str = "",
         allow_tools: bool = True,
+        allow_phone: bool = False,
         extra_tools: list[dict[str, Any]] | None = None,
     ) -> PlannerDecision:
         cfg = self.current_config()
@@ -527,7 +528,17 @@ class CloudModelPlanner:
         async with httpx.AsyncClient(timeout=httpx.Timeout(150.0 if reasoning_mode == "deep" else 120.0, connect=15.0), trust_env=not is_domestic(url)) as client:
             for model_name, req_msgs in candidate_models:
                 raw_tools = list(CLOUD_TOOLS_SCHEMA) + list(extra_tools or [])
-                all_tools = self._select_tools(raw_tools, req_msgs, builtin_browser_only=builtin_browser_only, unlocked_tools=unlocked_tools, request_text=request_text)
+                if not allow_phone:
+                    raw_tools = [t for t in raw_tools if t["function"]["name"] != "phone_bridge"]
+                native = model_name in ("deepseek-flash", "deepseek-v4-pro") and "dashscope" not in url.lower()
+                if native:
+                    # Let the model see the available capabilities independent of the wording
+                    # of a delegated goal. Keep the executor's safety exclusions in force.
+                    all_tools = [tool for tool in raw_tools
+                                 if not prohibited(tool["function"]["name"], request_text)
+                                 and not (builtin_browser_only and tool["function"]["name"] == "browser_auto_task")]
+                else:
+                    all_tools = self._select_tools(raw_tools, req_msgs, builtin_browser_only=builtin_browser_only, unlocked_tools=unlocked_tools, request_text=request_text)
                 payload: dict[str, Any] = {
                     "model": model_name,
                     "temperature": 0.2,
@@ -537,6 +548,9 @@ class CloudModelPlanner:
                 # hidden reasoning unless enable_thinking=False is passed; disabling it yields 5-10x faster tool loops!
                 if "dashscope" in url.lower() and re.search(r"deepseek-v4|deepseek-v3\.2|qwen3", model_name, re.I):
                     payload["enable_thinking"] = reasoning_mode == "deep"
+                if native:
+                    # This runner records the tool transcript, not hidden reasoning traces.
+                    payload["thinking"] = {"type": "disabled"}
                 if allow_tools:
                     payload["tools"] = all_tools
                     payload["tool_choice"] = "required" if require_tool else "auto"

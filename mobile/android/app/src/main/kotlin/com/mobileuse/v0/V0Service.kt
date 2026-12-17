@@ -141,7 +141,19 @@ class V0Service : AccessibilityService() {
     // 关联启动框（问答 166 授权的）：V0 打开别的 App 时 ColorOS 问一句，点「30天内允许」再开一次
     private val appStart by lazy { AppStartGuard(this, getString(R.string.app_name)) }
 
+    private var taskEvents = 0
+    // In the companion build the service should only observe windows during
+    // an authorized action, never while the user reads their own conversation.
+    internal fun observingTask(active: Boolean) {
+        if (!packageName.endsWith(".zivora")) return
+        val info = serviceInfo ?: return
+        info.eventTypes = if (active) taskEvents else 0
+        serviceInfo = info
+    }
+
     override fun onServiceConnected() {
+        taskEvents = serviceInfo.eventTypes
+        observingTask(false)
         instance = this
         ensureBundledL0Data()
         token = newToken()

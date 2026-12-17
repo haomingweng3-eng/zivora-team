@@ -455,9 +455,31 @@ internal object Sys {
         val title = req.getString("title")
         val start = req.getLong("start_ms")
         val end = req.optLong("end_ms", start + 3600_000)
-        val same = cr.query(CalendarContract.Events.CONTENT_URI, arrayOf(CalendarContract.Events._ID), "${CalendarContract.Events.TITLE}=? AND ${CalendarContract.Events.DTSTART}=? AND ${CalendarContract.Events.DELETED}=0",
-            arrayOf(title, start.toString()), null)?.use { if (it.moveToFirst()) it.getLong(0) else null }
-        if (same != null) return JSONObject().put("ok", true).put("existed", true).put("id", same).put("calendar", cal)
+        val lead = req.optInt("reminder_min", 0)
+        require(lead in 0..40320 && end > start)
+        fun checkAlert(id: Long): Boolean {
+            fun exists() = cr.query(CalendarContract.Reminders.CONTENT_URI,
+                arrayOf(CalendarContract.Reminders.EVENT_ID),
+                "event_id=? AND minutes=? AND method=?",
+                arrayOf(id.toString(), lead.toString(), CalendarContract.Reminders.METHOD_ALERT.toString()), null)
+                ?.use { it.moveToFirst() } == true
+            return runCatching {
+                if (!exists()) {
+                    val rem = android.content.ContentValues().apply {
+                        put(CalendarContract.Reminders.EVENT_ID, id)
+                        put(CalendarContract.Reminders.MINUTES, lead)
+                        put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                    }
+                    cr.insert(CalendarContract.Reminders.CONTENT_URI, rem)
+                }
+                exists()
+            }.getOrDefault(false)
+        }
+        val same = cr.query(CalendarContract.Events.CONTENT_URI, arrayOf(CalendarContract.Events._ID),
+            "calendar_id=? AND title=? AND dtstart=? AND dtend=? AND deleted=0",
+            arrayOf(cal.toString(), title, start.toString(), end.toString()), null)?.use { if (it.moveToFirst()) it.getLong(0) else null }
+        if (same != null) return JSONObject().put("ok", true).put("existed", true).put("id", same)
+            .put("calendar", cal).put("reminder", checkAlert(same))
         val v = android.content.ContentValues().apply {
             put(CalendarContract.Events.CALENDAR_ID, cal)
             put(CalendarContract.Events.TITLE, title)
@@ -468,12 +490,7 @@ internal object Sys {
         }
         val id = cr.insert(CalendarContract.Events.CONTENT_URI, v)?.lastPathSegment?.toLongOrNull()
             ?: return JSONObject().put("ok", false).put("error", "没写进去")
-        val rem = android.content.ContentValues().apply {
-            put(CalendarContract.Reminders.EVENT_ID, id)
-            put(CalendarContract.Reminders.MINUTES, req.optInt("reminder_min", 0))
-            put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
-        }
-        val reminder = cr.insert(CalendarContract.Reminders.CONTENT_URI, rem) != null
+        val reminder = checkAlert(id)
         val back = cr.query(CalendarContract.Events.CONTENT_URI, arrayOf(CalendarContract.Events._ID), "${CalendarContract.Events._ID}=?", arrayOf(id.toString()), null)?.use { it.count } ?: 0
         return JSONObject().put("ok", back > 0).put("existed", false).put("id", id).put("reminder", reminder).put("calendar", cal)
             .apply { if (back == 0) put("error", "写了读不回来") }

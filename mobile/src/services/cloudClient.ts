@@ -578,14 +578,14 @@ class CloudComputerClient {
     return this.request('/api/models')
   }
 
-  async createQuickThread(title: string, botId = 'bot-guide'): Promise<{ thread: Record<string, unknown> }> {
+  async createQuickThread(title: string, botId = 'bot-guide', phoneTaskId?: string): Promise<{ thread: Record<string, unknown> }> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 5000)
     try {
       return await this.request('/api/threads', {
         method: 'POST', signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, bot_id: botId }),
+        body: JSON.stringify({ title, bot_id: botId, phone_task_id: phoneTaskId }),
       })
     } finally {
       clearTimeout(timer)
@@ -669,6 +669,12 @@ class CloudComputerClient {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, attachments, client_message_id: clientMessageId }),
     })
+  }
+
+  executionReceipt(thread: string, step: string) {
+    return this.request<{accepted:false}|{accepted:true;run_id:string;thread_id:string;status:string;outcome:string;reason:string;
+      message?:{id:string;content:string;attachments:CloudArtifact[]}}>(
+      '/api/threads/'+encodeURIComponent(thread)+'/submissions/'+encodeURIComponent(step))
   }
 
   async cancelRun(runId: string): Promise<void> {
@@ -854,7 +860,7 @@ class CloudComputerClient {
   parsePairingCode(raw: string): { url: string; token: string; code?: string } | null {
     const trimmed = raw.trim()
     if (!trimmed) return null
-    if (trimmed.toLowerCase().startsWith('grokbot://pair')) {
+    if (/^(?:zivora|grokbot):\/\/pair/i.test(trimmed)) {
       try {
         const qs = trimmed.includes('?') ? trimmed.slice(trimmed.indexOf('?') + 1) : ''
         const p = new URLSearchParams(qs)

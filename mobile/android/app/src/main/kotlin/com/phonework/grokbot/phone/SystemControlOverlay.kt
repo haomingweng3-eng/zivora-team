@@ -221,7 +221,15 @@ class SystemControlOverlay(
 
     // --------------------------------------------------------- 2. Top 48dp Control Capsule
 
+    private val dismissResult: Runnable = Runnable { hideCapsule() }
+
+    fun dismissResultSoon() = onMain {
+        main.removeCallbacks(dismissResult)
+        main.postDelayed(dismissResult, 1600L)
+    }
+
     fun showCapsule(title: String, subtitle: String) = onMain {
+        main.removeCallbacks(dismissResult)
         if (capsuleView == null) {
             val container = LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -294,6 +302,7 @@ class SystemControlOverlay(
     }
 
     fun hideCapsule() = onMain {
+        main.removeCallbacks(dismissResult)
         capsuleView?.let { runCatching { wm.removeView(it) } }
         capsuleView = null
         capsuleTitleView = null
@@ -440,7 +449,7 @@ class SystemControlOverlay(
         }
 
         init {
-            contentDescription = "Grok Bot Mobile-Use 语音悬浮球"
+            contentDescription = "Zivora 语音悬浮球"
             elevation = 14f
         }
 

@@ -1,3 +1,4 @@
+import { LocalDesk } from './components/LocalDesk'
 import { useVoiceCall } from './services/useVoiceCall'
 import { isLocalChat, useLocalChats } from './services/useLocalChats'
 import { flushSync } from 'react-dom'
@@ -16,7 +17,7 @@ import {
   INITIAL_BOTS,
   INITIAL_MESSAGES,
 } from './data/mockData'
-import { unifiedBridge } from './services/bridge'
+import { unifiedBridge, type Inbound } from './services/bridge'
 import {
   cloudClient,
   type CloudProfile,
@@ -225,7 +226,7 @@ function mapCloudBot(raw: Record<string, unknown>, computer?: Record<string, unk
       diskText: '/workspace',
       screenTitle: String(computer?.title || `${raw.name} 云端电脑`),
       screenSubtitle: String(computer?.url || '持久保存文件与浏览器登录态'),
-      terminalLines: existing?.computer.terminalLines || ['grokbot@cloud-vm:~$ ready'],
+      terminalLines: existing?.computer.terminalLines || ['zivora@cloud-vm:~$ ready'],
       needsHumanTakeover: raw.status === 'needs_attention',
     },
   }
@@ -343,6 +344,14 @@ function upsertConversation(prev: QuickConversation[], thread: QuickConversation
 }
 
 export function App() {
+  const [startingDesk,setStartingDesk]=useState(unifiedBridge.isNativeAndroid())
+  const [desk,setDesk] = useState<{key:string;text:string;files?:Inbound['files']} | null>(null)
+  const openDesk=(text='',files?:Inbound['files'])=>setDesk({key:crypto.randomUUID(),text,files})
+  useEffect(()=>{
+    if (unifiedBridge.isNativeAndroid()) void unifiedBridge.modelInfo().then(info=>{
+      if(info.standalone)setDesk(current=>current??{key:'home',text:''})
+    }).finally(()=>setStartingDesk(false))
+  },[])
   const [route, setRoute] = useState<ActiveRoute>({ view: 'home' })
   const [lastBotId, setLastBotId] = useState<string>('bot-guide')
 
@@ -359,7 +368,7 @@ export function App() {
     useState<LibraryFile[]>([])
   const [projects, setProjects] = useState<ProjectItem[]>([])
   const [profile, setProfile] = useState<CloudProfile>({
-    profile_name: '个人工作站', profile_avatar_text: '个人', profile_subtitle: 'Grok Bot',
+    profile_name: '个人工作站', profile_avatar_text: '个人', profile_subtitle: 'Zivora',
   })
 
 
@@ -705,13 +714,25 @@ export function App() {
               const id = String(msg.command_id || '')
               const text = String(msg.command_text || '')
               if (!id || !text) return
-              const report = (status: string, reason = '') => {
+              const report = (status: string, reason = '', turn_id = '', checked = false, replayed = false) => {
                 if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({
-                  type: 'phone_tool_response', command_id: id, result: { status, reason },
+                  type: 'phone_tool_response', command_id: id, result: { status, reason, turn_id, checked, replayed },
                 }))
               }
+              const deviceId=(await unifiedBridge.phoneHello()).device_id
+              const active=()=>!dead&&phoneWsRef.current===ws&&ws.readyState===WebSocket.OPEN&&document.visibilityState==='visible'
+              if (msg.device_id!==deviceId||!active()||!window.confirm(
+                '工作电脑请求操作这部手机\n\n'+text+'\n\nMobile Use 可能将界面文字交给已配置的模型。只返回状态和回执编号，结果另行确认。')||!active()) {
+                report('cancelled','原手机未同意操作。')
+                return
+              }
               const res = await unifiedBridge.dispatch(text, 'bot-guide', true, id, report)
-              report(res.command_id === id ? res.status || 'unknown' : 'unknown', res.reason)
+              if(res.command_id!==id){report('unknown');return}
+              const rows=res.turn_id?(await unifiedBridge.actionLog()).items:[]
+              const record=rows.find(r=>r.id===res.turn_id&&!r.private)
+              const proof=record?.detail||''
+              const shared=proof&&active()&&window.confirm('把这项结果发回工作电脑？\n\n'+proof)
+              report(res.status||'unknown',shared?proof:'仅返回执行状态',record?.id,!!record?.checked,!!res.replayed)
               if (res.status === 'needs_permission' && window.confirm('权限不足，前往无障碍设置？')) {
                 await unifiedBridge.openAccessibilitySettings()
               }
@@ -905,7 +926,7 @@ export function App() {
         if (window.confirm('手机操作需要权限，前往无障碍设置？')) {
           await unifiedBridge.openAccessibilitySettings()
         }
-        return { ok: false, status: 'failed', error: '请先开启 Grok Bot 无障碍服务' }
+        return { ok: false, status: 'failed', error: '请先开启 Zivora 无障碍服务' }
       }
       if (phoneStatus && phoneStatus.isRunningL2 === true) {
         return { ok: false, status: 'failed', error: '手机正在执行其他任务，请稍后重试' }
@@ -1260,6 +1281,7 @@ export function App() {
               onOpenProjects={() => setRoute({ view: 'projects' })}
               onOpenSettings={() => setRoute({ view: 'settings' })}
               onOpenCreateBot={() => setBotEditor({ mode: 'create' })}
+              onDesk={unifiedBridge.isNativeAndroid() ? ()=>openDesk() : undefined}
               onQuickCompose={() => void createQuick()}
               onReturnLastChat={() => handleOpenBot(lastBotId)}
               onDeleteConversation={deleteQuick}
@@ -1447,7 +1469,12 @@ export function App() {
               </button>)}
             </div>
           </div>}
-          {cloudConnected && <InboundSheet bots={bots} onOpen={openSearchHit}
+          {startingDesk&&<div className="fixed inset-0 z-[150] bg-[#121212]"/>}
+          {desk !== null && <LocalDesk key={desk.key} initial={desk.text} incoming={desk.files} close={()=>setDesk(null)}
+            cloudBot={cloudConnected?(bots.find(b=>b.isPrimary)||bots[0])?.id:undefined} openCloud={(id,botId)=>{setDesk(null)
+              void openSearchHit({entity_type:'messages',id:'',title:'',snippet:'',thread_id:id,bot_id:botId,thread_kind:'quick'})
+            }}/>}
+          {unifiedBridge.isNativeAndroid() && <InboundSheet onLocal={openDesk} bots={cloudConnected ? bots : []} onOpen={openSearchHit}
             onSend={(id, text, files, key) => sendChat(id, 'thread-' + id, text, files, 'computer', key)} />}
           {computerModalBot && (
             <ComputerSheet

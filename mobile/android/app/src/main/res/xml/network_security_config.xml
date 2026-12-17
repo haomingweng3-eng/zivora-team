@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- capacitor:cleartext created ref -->
+    <!-- capacitor:cleartext orig=true -->
     <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain>MacBook-Pro-2.local</domain><domain>172.25.252.237</domain><domain>10.0.2.2</domain>
+        <trust-anchors><certificates src="@raw/zivora_desktop"/></trust-anchors>
+    </domain-config>
 </network-security-config>

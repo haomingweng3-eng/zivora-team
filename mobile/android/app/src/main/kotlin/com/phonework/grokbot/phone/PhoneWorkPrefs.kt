@@ -111,9 +111,9 @@ object PhoneWorkPrefs {
         prefs(context).edit().putString(KEY_POLICY, policy.name).apply()
     }
 
-    /** Default to original `mobile-use` Loop ("legacy"), optional switch to "dsh". */
+    /** Accessibility first. Only use the old visual loop when explicitly selected. */
     fun loadL2Engine(context: Context): String =
-        prefs(context).getString(KEY_L2_ENGINE, "legacy") ?: "legacy"
+        prefs(context).getString(KEY_L2_ENGINE, "dsh") ?: "dsh"
 
     fun saveL2Engine(context: Context, mode: String) {
         val clean = if (mode == "dsh") "dsh" else "legacy"
@@ -121,7 +121,7 @@ object PhoneWorkPrefs {
     }
 
     fun isOrbEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_ORB_ENABLED, true)
+        prefs(context).getBoolean(KEY_ORB_ENABLED, !context.packageName.endsWith(".zivora"))
 
     fun setOrbEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_ORB_ENABLED, enabled).apply()

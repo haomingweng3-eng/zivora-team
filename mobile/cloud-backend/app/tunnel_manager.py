@@ -6,7 +6,7 @@ Security-first design:
 - Can launch a zero-config Cloudflare Quick Tunnel (`cloudflared.exe tunnel --url ...`) and
   auto-downloads the official single-file binary into `cloud-backend/bin/cloudflared.exe` if missing.
 - MANDATORY AUTH: Whenever a public tunnel is enabled, enforces a persisted 32-char Bearer Token
-  and generates a compact 1-click pairing URI `grokbot://pair?u=<url>&code=<one-time-code>` for mobile Settings.
+  and generates a compact 1-click pairing URI `zivora://pair?u=<url>&code=<one-time-code>` for mobile Settings.
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def build_pairing_code(url: str, token: str = "") -> str:
     params = {"u": url.strip().rstrip("/")}
     if token.strip():
         params["code"] = token.strip()
-    return "grokbot://pair?" + urllib.parse.urlencode(params)
+    return "zivora://pair?" + urllib.parse.urlencode(params)
 
 
 def detect_network_ips() -> dict[str, str]:

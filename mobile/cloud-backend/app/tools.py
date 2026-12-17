@@ -562,7 +562,7 @@ class CloudToolExecutor:
         db: Database,
         browser: PersistentCloudBrowser,
         desktop: DesktopController | None = None,
-        phone_dispatcher: Callable[[str, str], Awaitable[dict[str, Any]]] | None = None,
+        phone_dispatcher: Callable[..., Awaitable[dict[str, Any]]] | None = None,
         mcp_hub: Any | None = None,
         browser_use: Any | None = None,
     ) -> None:
@@ -666,6 +666,7 @@ class CloudToolExecutor:
         thread_id: str,
         bot_id: str,
         approved_call: bool = False,
+        phone_device: str | None = None,
     ) -> dict[str, Any]:
         if name.startswith("desktop_") or (name == "send_image_to_chat" and args.get("source") == "desktop"):
             return {"ok": False, "error": "仅允许操作独立云浏览器"}
@@ -982,9 +983,11 @@ class CloudToolExecutor:
             return await asyncio.to_thread(self._email_send, args)
 
         if name == "phone_bridge":
+            if not phone_device or thread_id.startswith("conv-phone-"):
+                return {"ok": False, "code": "phone_unbound", "error": "请把手机操作交回原对话，工作电脑未获授权。"}
             cmd_text = str(args.get("command_text", "")).strip()
             reason = str(args.get("reason", "在你的手机上执行联动操作")).strip()
-            if protected:
+            if not approved_call:
                 raise ApprovalRequired(
                     kind="phone",
                     title="允许云端助手联动操作你的手机吗？",
@@ -994,7 +997,7 @@ class CloudToolExecutor:
                 )
             if self.phone_dispatcher is None:
                 return {"ok": False, "error": "手机客户端当前未建立实时连接，请打开手机 App 后重试。"}
-            return await self.phone_dispatcher(cmd_text, reason)
+            return await self.phone_dispatcher(cmd_text, reason, device_id=phone_device, run_id=run_id)
 
         if name == "browser_auto_task":
             eng_pref = self.db.get_setting("browser_engine", "browser_use").strip()

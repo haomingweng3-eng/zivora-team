@@ -1,14 +1,14 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Grok Bot</string>
-    <string name="title_activity_main">Grok Bot</string>
+    <string name="app_name">Zivora</string>
+    <string name="title_activity_main">Zivora</string>
     <string name="package_name">com.phonework.grokbot</string>
     <string name="custom_url_scheme">com.phonework.grokbot</string>
-    <string name="service_name">Grok Bot 手机操控（Mobile-Use V0 + dsh-Go L2）</string>
-    <string name="service_desc">允许 Grok Bot 使用完整 Mobile-Use V0 无障碍底座（6901句L0技能、端侧L1、离线/云端语音与播报）及 dsh-Go 架构 L2 复杂任务引擎读取屏幕并执行你授权的手机操作，并在任务中展示系统级悬浮球、控制胶囊与 SafetyGate 确认卡。</string>
+    <string name="service_name">Zivora 手机操控</string>
+    <string name="service_desc">开启后，Zivora 可以读取屏幕内容、点击和输入，帮你完成手机上的任务。你可以随时停止操作。</string>
     <string name="settings_title">Mobile-Use 底层设置与日志</string>
     <string name="channel_name">运行状态</string>
-    <string name="notify_title">Grok Bot 手机操控运行中</string>
+    <string name="notify_title">Zivora 正在操作手机</string>
     <string name="notify_text">点击桌面悬浮球或返回 App 可随时语音下达任务</string>
-    <string name="listener_name">Grok Bot：读取正在播放的媒体</string>
+    <string name="listener_name">Zivora 读取正在播放的媒体</string>
 </resources>

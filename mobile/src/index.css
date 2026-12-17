@@ -389,3 +389,27 @@
     box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
   }
 }
+
+/* Scope the desktop palette to the shared conversation surface. */
+.ocean {
+  color-scheme: dark;
+  background: #121212;
+  color: #f5f5f5;
+  --color-black: #f7f7f7;
+  --color-white: #222;
+  --color-teal-800: #80bcff;
+  --color-teal-900: #badbff;
+  --color-amber-800: #ffd18b;
+  --color-amber-900: #ffd18b;
+  --color-red-800: #ff9898;
+}
+.ocean [class*="bg-[#e"] {background-color:#24272a}
+.ocean [class*="bg-[#006861]"] {background-color:#087ae4!important;color:#fff}
+.ocean .text-white,.ocean pre,.ocean pre * {color:#fff}
+.ocean [role=dialog] {background:#191919}
+.ocean button:active {opacity:.65}
+.ocean textarea::placeholder {color:#999}
+@media (prefers-reduced-motion:no-preference){
+  .ocean-list {animation:ocean-in .21s cubic-bezier(.32,.72,0,1)}
+  @keyframes ocean-in {from {transform:translateX(-100%)}}
+}

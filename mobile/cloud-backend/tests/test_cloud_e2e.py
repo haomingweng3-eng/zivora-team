@@ -515,7 +515,7 @@ def test_7_dsh_bridge_context_compaction_and_5g_tunnel_security():
 
             # 4. Stage 4 Tunnel status + pairing code + mandatory Bearer token enforcement!
             ts = client.get("/api/tunnel/status").json()
-            assert ts["lan_url"].startswith("http://") and ts["pairing_code"].startswith("grokbot://pair?u=")
+            assert ts["lan_url"].startswith("http://") and ts["pairing_code"].startswith("zivora://pair?u=")
             tok = container.tunnel.ensure_token()
             assert len(tok) >= 20
             # Without token -> 401; with Bearer token -> 200!

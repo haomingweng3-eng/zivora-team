@@ -79,13 +79,16 @@ object PhonePlanParser {
 
         return when (doOp) {
             "open" -> {
-                warnUnknown(obj, common + setOf("app", "url"), path, warnings)
+                warnUnknown(obj, common + setOf("app", "url", "query"), path, warnings)
                 val app = obj["app"]?.asStrictString("$path.app")?.trim()?.ifEmpty { null }
                 val url = obj["url"]?.asStrictString("$path.url")?.trim()?.ifEmpty { null }
                 if ((app == null) == (url == null)) {
                     throw PlanParseException("$path (open) 必须在 app 和 url 中二选一")
                 }
-                PlanStep.Open(app = app, url = url, expect = expect, optional = optional, timeoutMs = timeoutMs)
+                val query = obj["query"]?.asStrictString("$path.query")?.trim()
+                if (query != null && (app == null || query.isBlank() || query.length > 160 || query.any { it.isISOControl() }))
+                    throw PlanParseException("$path 搜索需要目标应用和有效的短关键词")
+                PlanStep.Open(app = app, url = url, query = query, expect = expect, optional = optional, timeoutMs = timeoutMs)
             }
             "tap" -> {
                 warnUnknown(obj, common + setOf("on", "long"), path, warnings)

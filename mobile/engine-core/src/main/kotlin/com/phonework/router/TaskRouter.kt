@@ -142,7 +142,7 @@ object TaskRouter {
         return RouteDecision(
             route = ExecutionRoute.CLOUD_VM,
             confidence = 0.88,
-            reason = "长耗时、文档处理或持续云端任务，交给 Grok Bot 云端电脑工作区推进",
+            reason = "长耗时、文档处理或持续云端任务，交给 Zivora 云端工作区推进",
             targetBotId = inferredBot,
         )
     }

@@ -70,7 +70,7 @@ internal class Voice(private val service: V0Service) : L0Host.VoiceOut {
     // ---------------------------------------------------------------- 设置（设置页改；电脑上 voice 命令的 set 也能改）
 
     fun engine(): String = sl.settings.getString("voice_engine", null) ?: "cloud"
-    fun buttonOn(): Boolean = sl.settings.getBoolean("voice_button", true)
+    fun buttonOn(): Boolean = sl.settings.getBoolean("voice_button", !service.packageName.endsWith(".zivora"))
     fun bargeIn(): Boolean = sl.settings.getBoolean("voice_barge_in", true)
     fun silenceMs(): Int = sl.settings.getInt("voice_silence_ms", 700)
 

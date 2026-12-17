@@ -1,0 +1,9 @@
+Zivora • 个人伙伴 (research build)
+MiniCPM5-2B Q4_K_M, OpenBMB. Apache 2.0.
+https://huggingface.co/openbmb/MiniCPM5-2B-GGUF/tree/8ad02b786ab81e33d465e1c80562640c55ab2877
+PP-OCRv5 mobile, PaddleOCR. ONNX by nakamura196, Apache 2.0.
+https://huggingface.co/nakamura196/ppocrv5-mobile-web-onnx/tree/dc7e2271c00d961a4c0a38dcebe23beb735ba33e
+BAAI/bge-small-zh-v1.5, BAAI. ONNX int8 by Xenova, MIT.
+https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781
+llama.cpp by ggml-org, version b13269, MIT.
+https://github.com/ggml-org/llama.cpp/tree/b13269

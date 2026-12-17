@@ -73,6 +73,7 @@ sealed class PlanStep {
     data class Open(
         val app: String? = null,
         val url: String? = null,
+        val query: String? = null,
         override val expect: PlanCondition? = null,
         override val optional: Boolean = false,
         override val timeoutMs: Long? = null,

@@ -90,6 +90,7 @@ object PhoneToolCatalog {
             "打开指定应用或链接（app 与 url 二选一）。background=true 表示在 Android 14+ 后台虚拟屏打开。",
             buildJsonObject {
                 put("app", str("包名或应用名称"))
+                put("query", str("可选，仅配合 app 搜索公开关键词，不能用于发送、下单等操作"))
                 put("url", str("网页或深链"))
                 put("background", bool("是否在后台屏运行"))
             },
@@ -202,6 +203,7 @@ object PhoneToolCatalog {
                         put("properties", buildJsonObject {
                             put("do", enumStr(listOf("open", "tap", "type", "scroll", "key", "wait", "collect", "read"), "动作类型"))
                             put("app", str("do=open 时的应用名或包名"))
+                            put("query", str("可选，仅配合 app 搜索公开关键词，不能用于发送、下单等操作"))
                             put("url", str("do=open 时的网址"))
                             put("on", buildJsonObject {
                                 put("type", "object")

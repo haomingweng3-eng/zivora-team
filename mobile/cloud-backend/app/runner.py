@@ -107,6 +107,7 @@ class ActiveRunContext:
     plan_board: dict | None = None
     plan_turn: int = 0
     unlocked_tools: set[str] = field(default_factory=set)
+    phone_device: str | None = None
 
 
 class PhoneBridgeHub:
@@ -126,7 +127,7 @@ class PhoneBridgeHub:
         if hello["platform"] != "android":
             return
         for old, info in list(self._sockets.items()):
-            if old != ws and info["device_id"] == hello["device_id"]:
+            if old != ws and info["device_id"] == hello["device_id"] and info.get("paired") == hello.get("paired"):
                 self.unregister(old)
         self._sockets[ws] = hello
 
@@ -162,14 +163,18 @@ class PhoneBridgeHub:
         if priority == "high":
             await send_external(self.db.vault, msg["title"], msg["body"])
 
-    async def dispatch_phone_command(self, command_text: str, reason: str, timeout: float = 150.0) -> dict[str, Any]:
+    async def dispatch_phone_command(self, command_text: str, reason: str, timeout: float = 150.0, *,
+                                     device_id: str | None = None, run_id: str = "") -> dict[str, Any]:
         command_id = short_id("cmd")
-        if not self._sockets:
-            return {"ok": False, "command_id": command_id, "status": "failed", "code": "phone_offline",
-                    "error": "手机端未在线，请打开手机 App"}
-        ws = next((sock for sock in reversed(self._sockets) if self._sockets[sock]["accessibility_enabled"]), None)
+        if not device_id:
+            return {"ok": False, "command_id": command_id, "status": "failed", "code": "phone_unbound",
+                    "error": "没有指定已配对的手机。请回到原手机确认本次操作。"}
+        ws = next((s for s, info in self._sockets.items()
+                   if info.get("paired") and info["device_id"] == device_id), None)
         if ws is None:
-            ws = next(reversed(self._sockets))
+            return {"ok": False, "command_id": command_id, "status": "failed", "code": "phone_offline",
+                    "error": "原手机不在线，请在原设备打开 App。"}
+        if not self._sockets[ws]["accessibility_enabled"]:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(ws.send_json({"type": "permission_required", "command_id": command_id}), 3)
             return {"ok": False, "command_id": command_id, "status": "needs_permission",
@@ -179,6 +184,7 @@ class PhoneBridgeHub:
         self._pending[command_id] = (ws, future, states)
         try:
             await asyncio.wait_for(ws.send_json({"type": "phone_tool_request", "command_id": command_id,
+                                                 "run_id": run_id, "device_id": device_id,
                                                  "command_text": command_text, "reason": reason}), 5)
             result = await asyncio.wait_for(future, timeout=timeout)
         except (TimeoutError, OSError, RuntimeError):
@@ -205,8 +211,12 @@ class PhoneBridgeHub:
         elif status == "running" and states == ["accepted"]:
             states.append(status)
         elif status in ("failed", "cancelled", "unknown", "needs_permission") or (
-                status == "succeeded" and states == ["accepted", "running"]):
-            future.set_result({"status": status, "reason": str(result.get("reason") or "")[:1000]})
+                status == "succeeded" and (states == ["accepted", "running"] or
+                                            (result.get("replayed") is True and result.get("turn_id")))):
+            turn = str(result.get("turn_id") or "")
+            future.set_result({"status": status, "reason": str(result.get("reason") or "")[:1000],
+                               "turn_id": turn if re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", turn) else None,
+                               "checked": result.get("checked") is True and bool(turn) and status == "succeeded"})
 
 
 def _view_computer_request(text: str) -> bool:
@@ -397,6 +407,7 @@ class CloudRunManager:
         depth: int = 0,
         parent_run_id: str | None = None,
         client_message_id: str | None = None,
+        phone_device: str | None = None,
         read_only_catchup: bool = False,
     ) -> dict[str, Any]:
         text = self.db.vault.redact_secrets(text)
@@ -454,7 +465,12 @@ class CloudRunManager:
 
         if automation_id:
             self.db.start_automation_run(automation_id, receipt["run_id"])
-        ctx = ActiveRunContext(run_id=receipt["run_id"], thread_id=thread_id, bot_id=bot_id, voice=voice, depth=depth)
+        # A delegated worker returns its output to the owner. It cannot invoke
+        # another phone behind the coordinator's back.
+        if thread_id.startswith("conv-phone-") or depth or is_automation:
+            phone_device = None
+        ctx = ActiveRunContext(run_id=receipt["run_id"], thread_id=thread_id, bot_id=bot_id, voice=voice,
+                               depth=depth, phone_device=phone_device)
         self._active_by_thread[thread_id] = ctx
         self._active_by_run[ctx.run_id] = ctx
 
@@ -765,6 +781,7 @@ class CloudRunManager:
             nonlocal deep_next
             if isinstance(self.planner, CloudModelPlanner):
                 kwargs.update(reasoning_mode="deep" if deep_next or (complex_run and turn == 1) else "fast",
+                              allow_phone=bool(ctx.phone_device),
                               unlocked_tools=set(ctx.unlocked_tools),request_text=delivery_request)
             deep_next = False
             if dsh and kwargs.get("allow_tools", True):
@@ -782,6 +799,8 @@ class CloudRunManager:
                     list(CLOUD_TOOLS_SCHEMA) + list(kwargs.get("extra_tools") or []), messages,
                     request_text=delivery_request, unlocked_tools=ctx.unlocked_tools | set(BROWSER_ACTIONS),
                     builtin_browser_only=True)
+                if not ctx.phone_device:
+                    tools = [t for t in tools if t["function"]["name"] != "phone_bridge"]
                 decision = await dsh.next_step(self.db.vault.clean(messages), tools)
                 decision.content = self.db.vault.redact_secrets(decision.content)
                 self.db.add_usage(ctx.run_id, decision.model_used, decision.prompt_tokens,
@@ -884,11 +903,8 @@ class CloudRunManager:
                                    "。先取数再制表，失败或不可用时不得模拟。新闻保留原始标题和网址。"
                                    "calendar_export_ics 已自动交付，禁止重复 share_file。"
                                    "检查本轮 Python 输出请继续用 run_python 在同一相对目录读取，无需 shell。")
-            if re.search(r"在手机上|用手机|手机打开|手机里|本机打开", user_text) and not re.search(r"仅用\s*MCP|只用\s*MCP|必须用\s*MCP", user_text, re.I):
-                sys_prompt += (
-                    "\n【用户明确要求在手机上执行】请优先调用 phone_bridge(command_text=..., reason=...) "
-                    "把指令下发到用户的 Android 手机端执行，严禁用云端 MCP 或云浏览器擅自替代！"
-                )
+            if not ctx.phone_device:
+                sys_prompt += "\n本次没有操作手机的授权。如缺手机资料或需要手机操作，请把问题交还发起方。"
             if ctx.depth:
                 sys_prompt += "\n你正在处理其他机器人委派的任务，独立完成并汇报，禁止再次委派。仅使用明确提供的背景和附件，不得在结果或文件中转述私有记忆。用到文件时仅引用本次附件或自己的产物。"
             if ctx.voice:
@@ -1340,7 +1356,7 @@ class CloudRunManager:
                         raise PlannerError("email_" + result_obj["status"], result_obj["error"], result_obj["status"])
 
                     if tool_name == "phone_bridge" and result_obj.get("command_id"):
-                        evidence["phone"] = {k: result_obj.get(k) for k in ("command_id", "status", "states")}
+                        evidence["phone"] = {k: result_obj.get(k) for k in ("command_id", "turn_id", "status", "checked", "states")}
                         step_entry["detail"] = result_obj.get("error") or result_obj.get("reason", "")
                         if not result_obj["ok"]:
                             status = result_obj["status"]
@@ -1692,6 +1708,7 @@ class CloudRunManager:
                 thread_id=ctx.thread_id,
                 bot_id=ctx.bot_id,
                 approved_call=False,
+                phone_device=ctx.phone_device,
             )
         except BrowserStalePlanError as stale:
             return {"ok": False, "code": stale.code, "error": str(stale)}
@@ -1770,6 +1787,7 @@ class CloudRunManager:
                 thread_id=ctx.thread_id,
                 bot_id=ctx.bot_id,
                 approved_call=True,
+                phone_device=ctx.phone_device,
             )
 
         except SecureCredentialRequired as cred:

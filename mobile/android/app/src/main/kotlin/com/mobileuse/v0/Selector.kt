@@ -58,6 +58,7 @@ internal object Selector {
                     o.put(FLAGS[k], true)
                 }
             }
+            if (info.isPassword) o.put("password",true).put("text","").put("desc","")
             // 滑块：最小、最大、现在的值（XML 里没有，只有这里回）。Java 版是 float 放宽成 double 写的，这里照样转成 Double
             val r = info.rangeInfo
             if (r != null) {

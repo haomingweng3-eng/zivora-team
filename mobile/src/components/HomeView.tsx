@@ -1,7 +1,7 @@
 import { cloudClient, type CloudProfile, type SearchHit, type SearchResults } from '../services/cloudClient'
 import React, { useEffect, useMemo, useState } from 'react'
 import {
-  Archive,
+  Archive, Smartphone,
   ChevronDown,
   ChevronRight,
   ChevronsRight,
@@ -35,6 +35,7 @@ interface HomeViewProps {
   onOpenProjects: () => void
   onOpenSettings: () => void
   onOpenCreateBot: () => void
+  onDesk?: () => void
   onQuickCompose: () => void
   onReturnLastChat: () => void
   onDeleteConversation: (convId: string) => void
@@ -54,7 +55,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenProjects,
   onOpenSettings,
   onOpenCreateBot,
-  onQuickCompose,
+  onQuickCompose, onDesk,
   onReturnLastChat,
   onDeleteConversation,
 }) => {
@@ -174,6 +175,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         {/* Apple Inset Grouped Quick Navigation Card */}
         <div className="apple-card mb-6 overflow-hidden rounded-[22px]">
+          {onDesk&&<><button onClick={onDesk} className="apple-press-row flex min-h-[54px] w-full items-center gap-3 px-4 py-3 text-left">
+            <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-teal-50 text-teal-800"><Smartphone size={18}/></span>
+            <span className="flex-1 text-[16px] font-semibold">Zivora</span>
+            <span className="text-xs text-black/50">个人伙伴</span><ChevronRight size={16} className="text-black/25"/>
+          </button><div className="ml-[58px] h-[0.5px] bg-black/[0.075]"/></>}
           <button
             type="button"
             onClick={() => {

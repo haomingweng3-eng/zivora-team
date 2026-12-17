@@ -128,7 +128,7 @@ internal class L0Host(private val service: V0Service) {
      * wait 为 false 时交给 L2 的事在后台做，马上回 status 为 running 和这一次的 turn_id，电脑拿 turn 命令来取结果；
      * direct 为 true 时不过会话层、L0、L1，直接交给 L2（量「关着 L0」的数用）；max_steps 是 L2 最多走几步（默认 15）。
      */
-    fun say(req: JSONObject): JSONObject {
+    fun say(req: JSONObject, grant: AppGrant? = null): JSONObject {
         val text = req.optString("text")
         val avoid = req.optJSONArray("avoid")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
         val ses = session(avoid, req.optBoolean("new_session", false))
@@ -140,7 +140,7 @@ internal class L0Host(private val service: V0Service) {
             activity = (fg?.get("activity") as String?)?.ifEmpty { null }), test = test)
         val direct = req.optBoolean("direct", false)
         synchronized(this) {
-            pending = Pending(rec, direct, req.optInt("max_steps", 15))
+            pending = Pending(rec, direct, req.optInt("max_steps", 15), grant=grant)
         }
         val turn = try {
             ses.say(text, req.optBoolean("wait", true), direct)
@@ -289,7 +289,7 @@ internal class L0Host(private val service: V0Service) {
     // ---------------------------------------------------------------- L2（11/3～11/6 搬进手机）
 
     /** 正在说的这一句：记日志用的、要不要绕过 L0、L2 最多几步、说的（语音来的才有）。交给模型时（modelStart）挪到 model。 */
-    private class Pending(val rec: TurnRecorder, val direct: Boolean, val maxSteps: Int, val voice: VoiceTurn? = null)
+    private class Pending(val rec: TurnRecorder, val direct: Boolean, val maxSteps: Int, val voice: VoiceTurn? = null, val grant: AppGrant? = null)
 
     private var pending: Pending? = null
     @Volatile
@@ -347,7 +347,7 @@ internal class L0Host(private val service: V0Service) {
      */
     private fun runModel(text: String, stop: AtomicBoolean, prior: List<Pair<Map<String, Any?>, String>>): Map<String, Any?> {
         val engineMode = PhoneWorkPrefs.loadL2Engine(service)
-        if (engineMode != "legacy") {
+        if (model?.grant != null || engineMode != "legacy") {
             return runDshL2(text, stop, prior)
         }
         val p = model
@@ -364,9 +364,12 @@ internal class L0Host(private val service: V0Service) {
 
     private fun runDshL2(text: String, stop: AtomicBoolean, prior: List<Pair<Map<String, Any?>, String>>): Map<String, Any?> {
         val overlay = service.controlOverlay
-        overlay?.showCapsule("Grok Bot · 手机 L2", "正在规划：$text")
+        overlay?.showCapsule("Zivora · 正在操作手机", "正在规划：$text")
         return try {
-            val planner = OpenAiCompatL2Planner(configProvider = {
+            val active=model
+            val grant=active?.grant
+            val planner = OpenAiCompatL2Planner(oneApp = grant != null, configProvider = provider@{
+                if (grant!=null) return@provider grant.provider()
                 val cfg = PhoneWorkPrefs.loadL2Config(service)
                 if (cfg.apiKey.isNotBlank()) {
                     cfg
@@ -391,36 +394,39 @@ internal class L0Host(private val service: V0Service) {
                 override fun screenHeight(): Int = phone.height
             }
             val gate = SafetyGate(
-                policy = PhoneWorkPrefs.loadConfirmPolicy(service),
+                policy = if(grant!=null) com.phonework.l2.ConfirmPolicy.ASK_EVERY_TIME else PhoneWorkPrefs.loadConfirmPolicy(service),
                 prompter = overlay,
             )
             val runner = DshL2Runner(
-                driver = MobileUseV0PhoneDriver(v0Bus),
+                driver = MobileUseV0PhoneDriver(grant?.limit(v0Bus) ?: v0Bus),
                 planner = planner,
                 safetyGate = gate,
-                skillStore = dshSkillStore,
+                skillStore = if(grant!=null) PhoneSkillStore() else dshSkillStore,
+                recordAction = { op,pkg -> active?.rec?.step("l2", buildJsonObject { put("op",op) }, true, where=Where(pkg=pkg)) },
             )
             activeDshRunner = runner
-            val result = runner.run(text, stop, prior) { stepNote ->
-                overlay?.showCapsule("Grok Bot · 手机 L2", stepNote)
+            val result = runner.run(text, stop, if(grant!=null) emptyList() else prior) { stepNote ->
+                overlay?.showCapsule("Zivora · 正在操作手机", stepNote)
             }
             val end = (result["end"] as? String) ?: "done"
             val msg = (result["message"] as? String).orEmpty()
             overlay?.showCapsule(
-                if (end == "done") "Grok Bot · 已完成" else "Grok Bot · 已暂停",
+                if (end == "done") "Zivora · 已完成" else "Zivora · 已暂停",
                 msg.ifEmpty { "任务已结束" },
             )
             result
+        } catch (e: AppGrant.LeftApp) {
+            linkedMapOf("end" to "handback","reason" to "outside_selected_app","message" to e.reason)
         } finally {
             activeDshRunner = null
-            runCatching { Thread.sleep(1600L) }
-            overlay?.hideCapsule()
+            overlay?.dismissResultSoon()
         }
     }
 
     /** L2 做完了（后台做的也一样）：记完这一次，结果存起来给电脑取。 */
     private fun modelDone(turn: Session.Turn) {
         val p = model ?: return
+        model = null
         val rec = p.rec
         val r = turn.result
         val end = (r["end"] as String?) ?: turn.status

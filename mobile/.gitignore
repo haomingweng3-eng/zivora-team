@@ -81,3 +81,10 @@ cloud-backend/mcp-servers/
 /UPGRADE_PLAN_V3.md
 /cloud-backend/V6_UNFAMILIAR_TASKS_RESEARCH_AND_PLAN.md
 /cloud-backend/V5_BENCHMARK_*
+
+# Downloaded offline semantic model and vocabulary
+/android/app/src/main/assets/semantic/
+/android/app/src/main/jniLibs/arm64-v8a/*.so
+
+# Public trust anchor for the paired desktop only.
+!android/app/src/main/res/raw/zivora_desktop.pem

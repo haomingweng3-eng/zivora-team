@@ -1,4 +1,4 @@
-"""FastAPI Server for Grok Bot Persistent Cloud Computer (REST + SSE + WebSockets)."""
+"""FastAPI Server for Zivora Persistent Cloud Computer (REST + SSE + WebSockets)."""
 from __future__ import annotations
 
 import asyncio
@@ -15,6 +15,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -124,6 +125,7 @@ class ThreadPatchReq(BaseModel):
 class ThreadCreateReq(BaseModel):
     title: str = "新对话"
     bot_id: str = "bot-guide"
+    phone_task_id: UUID | None = None
 
 
 class VaultRequest(BaseModel):
@@ -357,7 +359,7 @@ def create_app(settings: CloudSettings | None = None) -> FastAPI:
             await container.browser.shutdown()
             container.db.close()
 
-    app = FastAPI(title="Grok Bot Persistent Cloud Computer", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="Zivora Persistent Cloud Computer", version="1.0.0", lifespan=lifespan)
     app.state.container = container
 
     app.add_middleware(
@@ -448,9 +450,10 @@ def create_app(settings: CloudSettings | None = None) -> FastAPI:
     @app.get("/api/profile", dependencies=[Depends(check_auth)])
     def get_profile():
         name = container.db.get_setting("profile_name") or "个人工作站"
+        subtitle = container.db.get_setting("profile_subtitle", "Zivora")
         return {"profile_name": name,
                 "profile_avatar_text": container.db.get_setting("profile_avatar_text") or name[:2],
-                "profile_subtitle": container.db.get_setting("profile_subtitle", "Grok Bot")}
+                "profile_subtitle": "Zivora" if subtitle == "Grok Bot" else subtitle}
 
     @app.put("/api/profile", dependencies=[Depends(check_auth)])
     def put_profile(req: ProfileReq):
@@ -628,7 +631,10 @@ def create_app(settings: CloudSettings | None = None) -> FastAPI:
     async def create_thread(req: ThreadCreateReq):
         if not container.db.get_bot(req.bot_id):
             raise HTTPException(404, "Bot not found")
-        th = container.db.create_quick_thread(req.title, req.bot_id)
+        task_id = str(req.phone_task_id) if req.phone_task_id else None
+        th = container.db.create_quick_thread(req.title, req.bot_id, phone_task_id=task_id)
+        if th["bot_id"] != req.bot_id:
+            raise HTTPException(409, "该任务已绑定另一位工作电脑助手")
         container.event_bus.publish(th["id"], "thread.updated", {"thread": th})
         return {"thread": th}
 
@@ -683,8 +689,8 @@ def create_app(settings: CloudSettings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
 
-    @app.post("/api/threads/{thread_id}/messages", dependencies=[Depends(check_auth)])
-    async def send_message(thread_id: str, req: MessageSendReq):
+    @app.post("/api/threads/{thread_id}/messages")
+    async def send_message(thread_id: str, req: MessageSendReq, credential: str = Depends(check_auth)):
         th = container.db.get_thread(thread_id)
         if not th:
             if thread_id.startswith("thread-"):
@@ -698,8 +704,29 @@ def create_app(settings: CloudSettings | None = None) -> FastAPI:
             text=req.text,
             attachments=req.attachments,
             client_message_id=req.client_message_id,
+            phone_device=container.db.device_for(credential),
         )
         return res
+
+    @app.get("/api/threads/{thread_id}/submissions/{client_message_id}", dependencies=[Depends(check_auth)])
+    def execution_receipt(thread_id: str, client_message_id: str):
+        # Resolve the original submission, even if many newer messages exist or the
+        # connection broke before the phone received the HTTP acknowledgement.
+        rid = container.db.submission_run(thread_id, client_message_id)
+        if not rid:
+            return {"accepted": False}
+        run = container.db.get_run(rid)
+        if not run or run["thread_id"] != thread_id:
+            raise HTTPException(409, "已提交，暂时无法核实原执行结果")
+        status = run["status"]
+        result = {"accepted": True, "run_id": rid, "thread_id": thread_id, "status": status,
+                  "outcome": run["outcome"], "reason": run["reason_code"]}
+        if status == "completed":
+            message = container.db.run_message(rid)
+            if message:
+                result["message"] = {"id": message["id"], "content": message["content"],
+                                     "attachments": message["meta"].get("attachments", [])}
+        return result
 
     @app.post("/api/runs/{run_id}/cancel", dependencies=[Depends(check_auth)])
     async def cancel_run(run_id: str):
@@ -1557,9 +1584,12 @@ def create_app(settings: CloudSettings | None = None) -> FastAPI:
                                for k in ("device_id", "app_version"))):
                 await websocket.close(code=4400)
                 return
-            if not valid(credential) or container.db.device_for(credential) not in (None, hello["device_id"]):
+            paired = container.db.device_for(credential)
+            if not valid(credential) or paired not in (None, hello["device_id"]):
                 await websocket.close(code=4401)
                 return
+            # A generic web/tunnel token cannot claim the identity of a paired handset.
+            hello["paired"] = bool(paired)
             container.phone_bridge.register(websocket, hello)
             if hello["platform"] == "android":
                 await container.phone_bridge.replay(websocket)

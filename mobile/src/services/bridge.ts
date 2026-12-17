@@ -11,6 +11,9 @@ export interface RouteSubtask {
 export type PhoneStatus = 'accepted' | 'running' | 'succeeded' | 'failed' | 'needs_permission' | 'cancelled' | 'unknown'
 export interface RouteDispatchResponse {
   command_id?: string
+  turn_id?:string
+  replayed?:boolean
+  report?:string
   status?: PhoneStatus
   route: UnifiedRoute
   confidence: number
@@ -46,7 +49,17 @@ export interface NativePhoneStatus {
   confirmPolicy: 'ASK_EVERY_TIME' | 'ONCE_PER_TASK' | 'ALWAYS_ALLOW'
 }
 
+export type Call = {id:string;type:'function';function:{name:string;arguments:string}}
+export type ModelMessage = {role:'system'|'user'|'assistant'|'tool';content:string|null;tool_calls?:Call[];tool_call_id?:string}
+export type Inference = {name:string;message:ModelMessage;ms?:number}
+export type ActionRecord = {id:string;date:string;task:string;state:string;detail?:string;by?:string;private?:boolean;
+  steps?:{number:number;op:string;ok:boolean}[]; file?:string; event?:number; checked?:boolean;sha256?:string
+  basis?:{id:string;date?:string}[];reviewedAt?:string;taskId?:string;stepId?:string}
+export type DocumentReceipt = {uri:string;path:string;body:string;modified:number;sha256:string}
+export type NoticeRules={apps:{id:string;label:string}[];selected:string[];terms:string;access:boolean;post:boolean}
 interface MobileUseBridgeNativePlugin {
+  importantMessages(options:{op:string;selected?:string[];terms?:string}):Promise<NoticeRules>
+  composeMessage(options:{channel:string;number:string;body:string}):Promise<{opened:boolean}>
   getStatus(): Promise<NativePhoneStatus>
   saveL2Config(options: {
     baseUrl?: string
@@ -69,7 +82,7 @@ interface MobileUseBridgeNativePlugin {
   requestIgnoreBatteryOptimization(): Promise<{ ok: boolean; alreadyIgnored?: boolean }>
   openAppDetailsSettings(): Promise<{ ok: boolean }>
   addListener(event: 'phoneProgress', handler: (msg: { command_id: string; status: PhoneStatus }) => void): Promise<{ remove(): Promise<void> }>
-  dispatchText(options: { text: string; botId?: string; forcePhone?: boolean; command_id: string }): Promise<RouteDispatchResponse>
+  dispatchText(options: { text: string; botId?: string; forcePhone?: boolean; command_id: string;selectApp?:boolean;chat?:string;request?:string }): Promise<RouteDispatchResponse>
   wakeVoice(): Promise<{ ok: boolean }>
   transcribeOffline(options: { pcm: string }): Promise<{ text: string }>
   speakText(options: { text: string }): Promise<{ ok: boolean }>
@@ -84,7 +97,21 @@ interface MobileUseBridgeNativePlugin {
   injectSteer(options: { instruction: string }): Promise<{ ok: boolean }>
   resolveSafetyGate(options: { choice: 'allow_once' | 'allow_round' | 'cancel' }): Promise<{ ok: boolean }>
   connection(options: { value?: string }): Promise<{value: string}>
-  localChats(options: { value?: string }): Promise<{value?: string}>
+  modelInfo(): Promise<{name:string;bundled:boolean;standalone:boolean}>
+  scanNotice(options?:{uri?:string;forReview?:boolean}): Promise<{text:string;ms?:number;image?:string}>
+  calendarAccess(options:{write:boolean}): Promise<{granted:boolean}>
+  importModel(): Promise<{name:string}>
+  askLocal(options: {messages:ModelMessage[]; tools:unknown[]; limit?:number}): Promise<Inference>
+  stopLocal():Promise<void>
+  rankNotes(options: { query:string; docs:string[] }): Promise<{scores:number[]; ms:number}>
+  calendarBusy(options: {from:string; until:string}): Promise<{granted:boolean; blocks:{start:number;end:number;label:string;id:number}[]}>
+  addToCalendar(options: {title:string; start_ms:number; end_ms:number;reminder_min?:number}): Promise<{ok:boolean;id?:number;reminder?:boolean;existed?:boolean;error?:string}>
+  actionLog():Promise<{items:ActionRecord[]}>
+  previewPlace(options:{place:string}):Promise<{submitted:boolean}>
+  deviceContext(args?:{metric:string}):Promise<{turn:string}|{batteryPercent:number;charging:boolean;freeMiB:number;freeBytes:number;internet:boolean;mobileUse:boolean}>
+  phoneDocument(options:{title:string;body:string}|{uri:string}):Promise<DocumentReceipt>
+  zivora<T>(options:{op:string;[key:string]:unknown}):Promise<T>
+  localChats(options: { value?: string; desk?:boolean }): Promise<{value?: string}>
   consumeInbound(): Promise<Inbound>
   showSystemNotification(options: Record<string, unknown>): Promise<{ ok: boolean }>
 }
@@ -204,7 +231,7 @@ function localClassifyFallback(text: string, currentBotId: string): RouteDispatc
   return {
     route: 'cloud_vm',
     confidence: 0.88,
-    reason: '长耗时、文档处理或持续云端任务，交给 Grok Bot 云端电脑推进',
+    reason: '长耗时、文档处理或持续云端任务，交给 Zivora 云端电脑推进',
     targetBotId,
     source: 'local-fallback',
   }
@@ -222,6 +249,26 @@ export type Inbound = {
 }
 
 export const unifiedBridge = {
+  modelInfo: MobileUseNative.modelInfo,
+  scanNotice: MobileUseNative.scanNotice,
+  calendarAccess: MobileUseNative.calendarAccess,
+  importModel: MobileUseNative.importModel,
+  askLocal: MobileUseNative.askLocal,
+  rankNotes: MobileUseNative.rankNotes,
+  calendarBusy: MobileUseNative.calendarBusy,
+  addToCalendar: MobileUseNative.addToCalendar,
+  actionLog: MobileUseNative.actionLog,
+  deviceContext: MobileUseNative.deviceContext,
+  importantMessages: MobileUseNative.importantMessages,
+  composeMessage: MobileUseNative.composeMessage,
+  previewPlace: MobileUseNative.previewPlace,
+  inApp:(text:string,chat?:string,request?:string)=>MobileUseNative.dispatchText({text,forcePhone:true,selectApp:true,chat,request,command_id:crypto.randomUUID()}),
+  phoneDocument: MobileUseNative.phoneDocument,
+  stopLocal: MobileUseNative.stopLocal,
+  zivora: MobileUseNative.zivora,
+  async desk(value?: string) {
+    return (await MobileUseNative.localChats({value,desk:true})).value
+  },
   async connection(value?: string) {
     return (await MobileUseNative.connection({ value })).value
   },
@@ -559,7 +606,7 @@ export const unifiedBridge = {
     }
     const a = document.createElement('a')
     a.href = url
-    a.download = filename || 'grokbot_image.jpg'
+    a.download = filename || 'zivora_image.jpg'
     a.target = '_blank'
     a.click()
     return { ok: true }

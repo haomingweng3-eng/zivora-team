@@ -208,7 +208,7 @@ export const MobileUseOrb: React.FC<MobileUseOrbProps> = ({
           stepIndex: 0,
           steps: [
             '手机 L2 读取微信通知与现场内容',
-            '已回传云端 Grok Bot 生成清单文档',
+            '已回传云端 Zivora 生成清单文档',
             'L0/L1 写入本机日历（待确认）',
           ],
           confirmPrompt: '允许手机 L0/L1 将提取到的截止时间写入本机日历吗？',
@@ -313,7 +313,7 @@ export const MobileUseOrb: React.FC<MobileUseOrbProps> = ({
             style={luminousTintStyle('#7B4CE2')}
           >
             <Laptop size={12} />
-            路由至：云端电脑（Grok Bot VM）
+            交给云端电脑处理
           </span>
         )
     }

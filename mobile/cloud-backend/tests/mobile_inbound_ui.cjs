@@ -58,7 +58,7 @@ async function test() {
     assert.equal(await page.evaluate(()=>localStorage.getItem('grokbot_cloud_token_v1')),null)
     assert.equal(uploads.length,0)
     await page.getByPlaceholder('补充一句要求…').fill('识别图片')
-    await btn('确认发送').click()
+    await btn('发送到云端').click()
     await txt('image.png').waitFor({state:'hidden'})
     assert.equal(sent[0].text,'识别图片')
     await page.evaluate(()=>{
@@ -68,7 +68,7 @@ async function test() {
     })
     await txt('doc.pdf').waitFor()
     await txt('sheet.xls').waitFor()
-    await btn('确认发送').click()
+    await btn('发送到云端').click()
     await txt('doc.pdf').waitFor({state:'hidden'})
     assert.deepEqual(sent[1].attachments,['file-2','file-3'])
     assert.equal(uploads.length,3)

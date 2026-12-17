@@ -16,6 +16,10 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 interface MobileUseV0CommandBus {
     fun req(cmd: String, args: Map<String, Any?> = emptyMap()): Map<String, Any?>
+    fun search(pkg: String, query: String): Boolean {
+        val args = com.phonework.l2.SearchRoute.intent(pkg, query) ?: return false
+        return req("intent", args)["ok"] == true
+    }
     fun apps(): List<Triple<String, String, String>> = emptyList()
     fun screenWidth(): Int = 1080
     fun screenHeight(): Int = 2400
@@ -101,7 +105,7 @@ class MobileUseV0PhoneDriver(
     }
 
     override fun openApp(app: String, surface: String): Boolean {
-        val resolved = resolveAppComponent(app)
+        val resolved = resolveApp(app)?.third ?: return false
         val res = v0.req("open", mapOf("component" to resolved, "settle" to true))
         return res["ok"] == true
     }
@@ -111,60 +115,30 @@ class MobileUseV0PhoneDriver(
         return res["ok"] == true
     }
 
-    override fun tap(element: ScreenElement, longPress: Boolean, surface: String): Boolean {
-        val boundsInts = parseBounds(element.bounds)
-        val sel = buildMap<String, Any?> {
-            if (boundsInts != null) {
-                put("bounds", boundsInts)
-            } else {
-                if (element.viewId.isNotEmpty()) put("id", element.viewId)
-                if (element.label.isNotEmpty()) put("text", element.label)
-            }
-        }
-        val res = v0.req("click", mapOf("sel" to sel, "unique" to false, "how" to "auto", "long" to longPress, "settle" to true))
-        if (res["ok"] == true) return true
+    // The service resolves this selector against the live accessibility tree.
+    // Never replay a coordinate after the matching node disappeared.
+    private fun selector(element:ScreenElement) = buildMap<String,Any?> {
+        parseBounds(element.bounds)?.let { put("bounds",it) }
+        if(element.viewId.isNotBlank())put("id",element.viewId)
+        if(element.editable)put("editable",true)
+        else if(element.label!=element.viewId && element.label.any { it.isLetterOrDigit() })put("text",element.label)
+        if(element.clickable)put("clickable",true)
+    }
 
-        // Reliable coordinate fallback using observed element bounds center
-        if (boundsInts != null) {
-            val cx = (boundsInts[0] + boundsInts[2]) / 2
-            val cy = (boundsInts[1] + boundsInts[3]) / 2
-            val tapRes = v0.req(
-                "tap",
-                mapOf(
-                    "x" to cx,
-                    "y" to cy,
-                    "duration" to (if (longPress) 650L else 50L),
-                    "settle" to true,
-                )
-            )
-            return tapRes["ok"] == true
-        }
-        return false
+    override fun tap(element: ScreenElement, longPress: Boolean, surface: String): Boolean {
+        val sel=selector(element)
+        if(sel.isEmpty())return false
+        return v0.req("click", mapOf("sel" to sel,"unique" to true,"how" to "auto",
+            "long" to longPress,"settle" to true))["ok"]==true
     }
 
     override fun typeText(text: String, target: ScreenElement?, submit: Boolean, surface: String): Boolean {
-        if (target != null) {
-            // Tap target first so custom search bars (Meituan/Taobao/WeChat) open their real EditText
-            tap(target, longPress = false, surface = surface)
+        val args=linkedMapOf<String,Any?>("text" to text,"enter" to submit,"wait_ms" to 1000,"settle" to true)
+        if(target!=null){
+            if(target.editable)args["sel"]=selector(target)
+            else if(!tap(target,false,surface))return false
         }
-        val args = linkedMapOf<String, Any?>("text" to text, "enter" to submit, "wait_ms" to 1000, "settle" to true)
-        val res = v0.req("type", args)
-        if (res["ok"] == true) return true
-
-        // Fallback: pass selector explicitly if focus wasn't acquired yet
-        if (target != null) {
-            val boundsInts = parseBounds(target.bounds)
-            val sel = buildMap<String, Any?> {
-                if (boundsInts != null) put("bounds", boundsInts)
-                else if (target.viewId.isNotEmpty()) put("id", target.viewId)
-                else if (target.label.isNotEmpty()) put("text", target.label)
-            }
-            if (sel.isNotEmpty()) {
-                val retry = v0.req("type", mapOf("text" to text, "sel" to sel, "enter" to submit, "wait_ms" to 800, "settle" to true))
-                return retry["ok"] == true
-            }
-        }
-        return false
+        return v0.req("type",args)["ok"]==true
     }
 
     override fun scroll(dir: String, target: ScreenElement?, surface: String): Boolean {
@@ -194,26 +168,23 @@ class MobileUseV0PhoneDriver(
     }
 
     override fun waitNextObservation(surface: String, maxWaitMs: Long): ScreenObservation {
-        v0.req("settle", mapOf("how" to "events", "quiet_ms" to 220, "timeout_ms" to maxWaitMs))
+        // Count quiet time from the last accessibility event. Do not charge
+        // another full quiet interval when a synchronous action already settled.
+        v0.req("settle", mapOf("how" to "events", "from_now" to false,
+            "min_ms" to minOf(90L, maxWaitMs), "quiet_ms" to 150, "timeout_ms" to maxWaitMs))
         return readScreen(surface)
     }
 
-    private fun resolveAppComponent(app: String): String {
-        val raw = app.trim()
-        if (raw.contains("/")) return raw
-        val installed = v0.apps()
-        if (installed.isEmpty()) return raw
+    override fun resolvePackage(app: String) = resolveApp(app)?.second
+    override fun searchApp(pkg: String, query: String) = v0.search(pkg, query)
 
-        // 1. Exact package match
-        installed.firstOrNull { (_, pkg, _) -> pkg.equals(raw, ignoreCase = true) }?.let { return it.third }
-        // 2. Exact launcher label match
-        installed.firstOrNull { (name, _, _) -> name.equals(raw, ignoreCase = true) }?.let { return it.third }
-        // 3. Substring label match (e.g. "高德" -> "高德地图", "微信" -> "微信")
-        installed.firstOrNull { (name, _, _) -> name.contains(raw, ignoreCase = true) || raw.contains(name, ignoreCase = true) }
-            ?.let { return it.third }
-        // 4. Package substring match
-        installed.firstOrNull { (_, pkg, _) -> pkg.contains(raw, ignoreCase = true) }?.let { return it.third }
-        return raw
+    private fun resolveApp(app: String): Triple<String, String, String>? {
+        val key = app.trim().takeIf { it.isNotEmpty() } ?: return null
+        val installed = v0.apps()
+        installed.firstOrNull { it.second.equals(key, true) || it.third == key }?.let { return it }
+        val exact = installed.filter { it.first.equals(key, true) }
+        val choices = exact.ifEmpty { installed.filter { it.first.contains(key, true) } }
+        return choices.distinctBy { it.second }.singleOrNull()
     }
 
     private fun formatBounds(raw: Any?): String = when (raw) {

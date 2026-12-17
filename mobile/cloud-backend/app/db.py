@@ -822,12 +822,12 @@ class Database:
                 rows = self._conn.execute("SELECT * FROM threads ORDER BY updated_at DESC").fetchall()
             return [dict(r) for r in rows]
 
-    def create_quick_thread(self, title: str, bot_id: str = "bot-guide") -> dict[str, Any]:
+    def create_quick_thread(self, title: str, bot_id: str = "bot-guide", *, phone_task_id: str | None = None) -> dict[str, Any]:
         ts = now_ts()
-        tid = short_id("conv")
+        tid = "conv-phone-" + phone_task_id if phone_task_id else short_id("conv")
         with self._lock:
             self._conn.execute(
-                "INSERT INTO threads (id, bot_id, kind, title, updated_at, created_at) VALUES (?, ?, 'quick', ?, ?, ?)",
+                "INSERT INTO threads (id, bot_id, kind, title, updated_at, created_at) VALUES (?, ?, 'quick', ?, ?, ?) ON CONFLICT(id) DO NOTHING",
                 (tid, bot_id, title, ts, ts),
             )
             self._conn.commit()

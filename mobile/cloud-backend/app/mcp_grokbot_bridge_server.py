@@ -1,7 +1,7 @@
-"""Local MCP Bridge Server exposing Grok Bot's shared persistent browser & phone bridge to DSH.
+"""Local MCP Bridge Server exposing Zivora's shared persistent browser & phone bridge to DSH.
 
 When DeepSeek Harness (`@deepseek-ai/dsh`) runs as the flagship computer kernel, this lightweight
-MCP server lets DSH invoke our unique Grok Bot capabilities over standard MCP stdio:
+MCP server lets DSH invoke our unique Zivora capabilities over standard MCP stdio:
 - Reading/controlling the shared persistent Chrome browser (via local FastAPI internal endpoints)
 - Sending screenshots / login QR codes directly into the user's mobile chat bubble
 - Triggering mobile takeover cards or reverse phone commands
@@ -30,7 +30,7 @@ def _headers() -> dict[str, str]:
 
 @mcp.tool()
 async def grokbot_browser_status() -> str:
-    """查看 Grok Bot 独立持久化云浏览器当前打开的网址、标题与接管状态。"""
+    """查看 Zivora 独立持久化云浏览器当前打开的网址、标题与接管状态。"""
     async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
         r = await client.get(f"{GATEWAY_URL}/api/computer/status", headers=_headers())
         r.raise_for_status()

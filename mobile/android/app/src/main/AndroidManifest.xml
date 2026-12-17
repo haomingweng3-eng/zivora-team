@@ -31,18 +31,28 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${phoneTitle}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
-        <!-- Main Grok Bot Apple Liquid Glass UI -->
+        <service android:name=".NoticeAssistant" android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionService" /></intent-filter>
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/zivora_assistant" />
+        </service>
+        <service android:name=".NoticeSessionService" android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service android:name=".ReminderJob" android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+        <activity android:name=".DesktopActivity" android:exported="false" android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize" android:theme="@style/AppTheme.NoActionBar"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"/>
+        <!-- Main Zivora Apple Liquid Glass UI -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
-            android:label="@string/title_activity_main"
+            android:label="${phoneTitle}"
             android:theme="@style/AppTheme.NoActionBarLaunch"
-            android:launchMode="singleTask"
+            android:launchMode="${phoneLaunch}"
             android:exported="true">
 
             <intent-filter>
@@ -69,7 +79,7 @@
             android:exported="true"
             android:stopWithTask="false"
             android:foregroundServiceType="specialUse|microphone"
-            android:label="@string/service_name"
+            android:label="${phoneServiceTitle}"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -79,7 +89,7 @@
                 android:resource="@xml/v0_service" />
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Unified Mobile-Use V0 + dsh-Go L2 accessibility service for Grok Bot assistant" />
+                android:value="Unified Mobile-Use V0 + dsh-Go L2 accessibility service for Zivora assistant" />
         </service>
 
         <!-- Original mobile-use diagnostic & log settings activity -->
@@ -89,6 +99,14 @@
             android:exported="true"
             android:label="@string/settings_title"
             android:theme="@style/MobileUseSettings" />
+
+        <service android:name=".ImportantMessages" android:exported="false"
+            android:label="Zivora 重要消息提醒"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <!-- Media session listener for L0 media pause/resume/now-playing -->
         <service

@@ -154,7 +154,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [detectedModels, setDetectedModels] = useState<string[]>([])
   const [apiKey, setApiKey] = useState('')
   const [confirmPolicy, setConfirmPolicy] = useState<'ASK_EVERY_TIME' | 'ONCE_PER_TASK'>('ASK_EVERY_TIME')
-  const [l2Engine, setL2Engine] = useState<'dsh' | 'legacy'>('legacy')
+  const [l2Engine, setL2Engine] = useState<'dsh' | 'legacy'>('dsh')
   const [orbEnabled, setOrbEnabled] = useState(false)
   const [savedToast, setSavedToast] = useState('')
 
@@ -167,7 +167,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (st.confirmPolicy === 'ONCE_PER_TASK') {
         setConfirmPolicy('ONCE_PER_TASK')
       }
-      if (st.l2Engine === 'dsh') {
+      if (st.l2Engine !== 'legacy') {
         setL2Engine('dsh')
       } else {
         setL2Engine('legacy')
@@ -364,7 +364,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="text-[12px] text-black/48">
                     {phoneStatus?.accessibilityEnabled
                       ? `V0 运行中 · L0 ${phoneStatus.l0SkillsCount ?? 14} 技能 / ${phoneStatus.l0PagesCount ?? 15} 页面地图${phoneStatus.l1Loaded ? ' · L1 ONNX 已就绪' : ''}`
-                      : '需在系统无障碍中开启“Grok Bot 手机操控”'}
+                      : '需在系统无障碍中开启“Zivora 手机操控”'}
                   </div>
                 </div>
               </div>
@@ -592,7 +592,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       : 'text-black/55'
                   }`}
                 >
-                  原版 mobile-use（推荐）
+                  截图模式（备用）
                 </button>
                 <button
                   type="button"
@@ -603,7 +603,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       : 'text-black/55'
                   }`}
                 >
-                  dsh-Go（实验）
+                  控件优先（推荐）
                 </button>
               </div>
 
@@ -633,7 +633,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Cloud Computer Section (Real Backend Connection + Memory + Email) */}
         <div>
           <div className="apple-caption mb-2 px-1.5 text-[13px] font-semibold text-black/50">
-            Bot 的云端电脑（Grok Bot 持久工作站）
+            Zivora 云端电脑
           </div>
           <div className="apple-card space-y-3 rounded-[22px] p-4">
             <div className="flex items-center justify-between gap-3">
@@ -683,7 +683,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="text"
                   value={pairingInput}
                   onChange={(e) => setPairingInput(e.target.value)}
-                  placeholder="粘贴 5 分钟配对码 grokbot://pair?..."
+                  placeholder="粘贴 5 分钟内有效的配对码"
                   className="min-w-0 flex-1 rounded-xl bg-[#F2F2F7] px-3 py-2 text-[12.5px] text-black outline-none placeholder:text-black/38"
                 />
                 <button
@@ -691,7 +691,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClick={() => {
                     const parsed = cloudClient.parsePairingCode(pairingInput)
                     if (!parsed) {
-                      setCloudNotice('配对码格式无效，请从电脑端控制台复制 grokbot://pair?... 整行')
+                      setCloudNotice('请从电脑端复制完整的配对码')
                       return
                     }
                     void handleConnectCloud(parsed.url, parsed.token, parsed.code)

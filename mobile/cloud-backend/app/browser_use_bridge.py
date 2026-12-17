@@ -242,7 +242,7 @@ class BrowserUseBridge:
 
             cur_stat = browser.status_summary()
             extend_sys = (
-                "你是挂载在 Grok Bot 云电脑上的专业网页操作执行器。\n"
+                "你是挂载在 Zivora 云电脑上的专业网页操作执行器。\n"
                 f"当前浏览器已打开页面：URL={cur_stat.get('url')}，标题={cur_stat.get('title')}。\n"
                 "重要规则：\n"
                 "1. 如果当前页面已经处于登录态（例如 QQ 邮箱收件箱），绝不要重新跳转到登录页覆盖！\n"

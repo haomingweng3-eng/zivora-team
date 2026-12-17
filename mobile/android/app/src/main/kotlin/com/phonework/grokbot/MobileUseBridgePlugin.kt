@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
+import android.content.Context
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -37,7 +38,12 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.ActivityCallback
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
+import androidx.activity.result.ActivityResult
 import com.mobileuse.v0.ServiceLog
+import com.mobileuse.v0.AppGrant
 import com.mobileuse.v0.Speaker
 import com.mobileuse.v0.OfflineStt
 import com.mobileuse.v0.Mic
@@ -46,6 +52,7 @@ import com.mobileuse.v0.V0Service
 import com.phonework.grokbot.phone.PhoneWorkPrefs
 import com.phonework.l2.ConfirmPolicy
 import com.phonework.router.ExecutionRoute
+import com.phonework.router.RouteDecision
 import com.phonework.router.RouterInput
 import com.phonework.router.TaskRouter
 import org.json.JSONObject
@@ -56,14 +63,211 @@ import java.util.concurrent.Executors
  * [V0Service] (6901-phrase L0 + 14 App YAML skills + OwnL1 ONNX + Voice + FloatButton)
  * fused with our `dsh-Go` [com.phonework.l2.DshL2Runner].
  */
-@CapacitorPlugin(name = "MobileUseBridge")
+@CapacitorPlugin(name = "MobileUseBridge", permissions = [
+    Permission(alias = "readAgenda", strings = [Manifest.permission.READ_CALENDAR]),
+    Permission(alias = "writeAgenda", strings = [Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR])
+])
 class MobileUseBridgePlugin : Plugin() {
+    @PluginMethod
+    fun calendarAccess(call: PluginCall) {
+        val alias = if (call.getBoolean("write") == true) "writeAgenda" else "readAgenda"
+        requestPermissionForAlias(alias, call, "calendarResult")
+    }
+
+    @PermissionCallback
+    private fun calendarResult(call: PluginCall) {
+        val alias = if (call.getBoolean("write") == true) "writeAgenda" else "readAgenda"
+        call.resolve(JSObject().put("granted", getPermissionState(alias) == com.getcapacitor.PermissionState.GRANTED))
+    }
+
+    @PluginMethod
+    fun scanNotice(call: PluginCall) {
+        val shared = call.getString("uri")
+        if (shared != null) return readImage(call, Uri.parse(shared))
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        }
+        startActivityForResult(call, intent, "onImageChosen")
+    }
+
+    @ActivityCallback
+    private fun onImageChosen(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val uri = result.data?.data ?: return call.resolve(JSObject().put("text", ""))
+        readImage(call, uri)
+    }
+
+    private fun readImage(call: PluginCall, uri: Uri) {
+        worker.execute {
+            val forReview=call.getBoolean("forReview")==true
+            runCatching {
+                require(uri.scheme == "content" && uri.authority != context.packageName + ".fileprovider")
+                if (forReview) {
+                    call.resolve(JSObject().put("image",NoticeReader.forReview(context,uri)).put("text",""))
+                    return@runCatching
+                }
+                val start = android.os.SystemClock.elapsedRealtime()
+                val text = NoticeReader(context).read(uri)
+                check(text.isNotBlank())
+                call.resolve(JSObject().put("text", text).put("ms", android.os.SystemClock.elapsedRealtime() - start))
+            }.onFailure { call.reject(if(forReview) "无法预览图片，未发送。" else "本机未能读出文字，请换一张清晰的截图。") }
+        }
+    }
+
+    private val inference = Executors.newSingleThreadExecutor()
+    private val pocket by lazy { PocketModel(context.applicationContext) }
+
+    @PluginMethod
+    fun modelInfo(call: PluginCall) = call.resolve(pocket.status())
+
+    @PluginMethod
+    fun importModel(call: PluginCall) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        }
+        startActivityForResult(call, intent, "onModelChosen")
+    }
+
+    @ActivityCallback
+    private fun onModelChosen(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val uri = result.data?.data
+        if (uri == null) return call.resolve(pocket.status())
+        inference.execute {
+            runCatching {
+                pocket.install(uri)
+                call.resolve(pocket.status())
+            }.onFailure { call.reject(it.message ?: "本机模型导入失败") }
+        }
+    }
+
+    @PluginMethod
+    fun askLocal(call: PluginCall) {
+        inference.execute {
+            runCatching {
+                call.resolve(pocket.ask(call.data.toString(), call.getInt("limit") ?: 280))
+            }.onFailure { call.reject(it.message ?: "手机模型暂时无法推理") }
+        }
+    }
+
+    @PluginMethod
+    fun stopLocal(call: PluginCall) { pocket.stop(); call.resolve() }
+
+    @PluginMethod
+    fun actionLog(call: PluginCall) {
+        worker.execute {
+            runCatching { call.resolve(JSObject().put("items",PhoneRecords(context).recent())) }
+                .onFailure { call.reject("无法读取 Mobile Use 操作记录") }
+        }
+    }
+
+    @PluginMethod
+    fun deviceContext(call: PluginCall) {
+        worker.execute {
+            runCatching {
+                val service=V0Service.instance
+                val metric=call.getString("metric").orEmpty()
+                if (service!=null && metric.isNotEmpty() && metric!="overview") {
+                    val turn=PhoneRecords(context).observe(service,metric)
+                    call.resolve(JSObject().put("turn",turn))
+                    return@execute
+                }
+                val power = com.mobileuse.v0.Sys.battery(context)
+                val disk = com.mobileuse.v0.Sys.storage(context)
+                val network = com.mobileuse.v0.Sys.network(context)
+                call.resolve(JSObject().put("batteryPercent",power.optInt("level"))
+                    .put("charging",power.optBoolean("charging"))
+                    .put("freeBytes",disk.getLong("data_free"))
+                    .put("freeMiB",disk.getLong("data_free")/1048576)
+                    .put("internet",network.optBoolean("validated"))
+                    .put("mobileUse",V0Service.instance!=null))
+            }.onFailure { call.reject("无法读取设备状态") }
+        }
+    }
+
+    @PluginMethod
+    fun importantMessages(call:PluginCall) {
+        activity.runOnUiThread {
+            runCatching {
+                when(call.getString("op")) {
+                    "save" -> {
+                        val apps=call.getArray("selected") ?: error("缺少应用选择")
+                        val selected=(0 until apps.length()).map { apps.getString(it) }.toSet()
+                        val terms=call.getString("terms").orEmpty().trim().take(300)
+                        check(selected.isEmpty() || terms.split('、',',','，','\n').any { it.isNotBlank() }){"请填写关注词。"}
+                        context.getSharedPreferences(ImportantMessages.STORE,0).edit().putStringSet("apps",selected)
+                            .putString("terms",terms).apply()
+                        val nm=context.getSystemService(NotificationManager::class.java)
+                        nm.activeNotifications.filter { it.notification.channelId==ImportantMessages.CHANNEL }
+                            .forEach { nm.cancel(it.tag,it.id) }
+                    }
+                    "access" -> activity.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    "post" -> activity.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,context.packageName))
+                }
+                call.resolve(ImportantMessages.config(context))
+            }.onFailure { call.reject(it.message ?: "无法设置提醒") }
+        }
+    }
+
+    @PluginMethod
+    fun composeMessage(call:PluginCall) {
+        val body=call.getString("body").orEmpty().trim()
+        val target=call.getString("number").orEmpty().trim()
+        if(body.length !in 1..2000)return call.reject("请核对消息长度，最多 2000 字。")
+        activity.runOnUiThread {
+            runCatching {
+                val intent=when(call.getString("channel")){
+                    "sms" -> {
+                        check(target.isEmpty() || target.matches(Regex("[+]?[0-9]{3,15}"))){"仅支持单个手机号码。"}
+                        Intent(Intent.ACTION_SENDTO,Uri.parse("smsto:"+Uri.encode(target))).putExtra("sms_body",body)
+                            .setPackage(android.provider.Telephony.Sms.getDefaultSmsPackage(context) ?: error("未设置默认短信应用。"))
+                    }
+                    "wechat" -> Intent(Intent.ACTION_SEND).setType("text/plain").setPackage("com.tencent.mm")
+                        .putExtra(Intent.EXTRA_TEXT,body)
+                    else -> error("未知消息类型")
+                }
+                check(intent.resolveActivity(context.packageManager)!=null){"没有找到对应应用，请检查是否安装。"}
+                activity.startActivity(intent)
+                call.resolve(JSObject().put("opened",true))
+            }.onFailure { call.reject(it.message ?: "未打开消息应用") }
+        }
+    }
+
+    @PluginMethod
+    fun previewPlace(call:PluginCall) {
+        val place=call.getString("place").orEmpty().trim()
+        if(place.length !in 1..160)return call.reject("请提供简短、明确的地点。")
+        activity.runOnUiThread {
+            runCatching {
+                val intent=Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(place)))
+                check(intent.resolveActivity(context.packageManager)!=null) { "手机没有可用的地图应用。" }
+                activity.startActivity(intent)
+                call.resolve(JSObject().put("submitted",true))
+            }.onFailure { call.reject(it.message ?: "未打开地图") }
+        }
+    }
+
+    @PluginMethod
+    fun phoneDocument(call: PluginCall) {
+        worker.execute {
+            runCatching {
+                val files=PhoneRecords(context)
+                val uri=call.getString("uri")
+                call.resolve(if (uri==null) files.save(call.getString("title")!!,call.getString("body")!!)
+                    else files.read(Uri.parse(uri)))
+            }.onFailure { call.reject("未能确认文件内容，请检查下载目录或可用空间。") }
+        }
+    }
+
     private val worker = Executors.newSingleThreadExecutor()
     private val phoneWorker = Executors.newSingleThreadExecutor()
     private val phoneBusy = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val receipts = object : LinkedHashMap<String, JSObject>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JSObject>?) = size > 100
-    }
+    private val receipts by lazy { context.getSharedPreferences("phonework_receipts", Context.MODE_PRIVATE) }
     private val voiceHandler = Handler(Looper.getMainLooper())
     private var speaker: Speaker? = null
     private var speechId = 0
@@ -95,6 +299,7 @@ class MobileUseBridgePlugin : Plugin() {
 
     override fun handleOnPause() {
         background = true
+        inference.execute { pocket.unload() }
         interruptAudio()
         super.handleOnPause()
     }
@@ -102,6 +307,10 @@ class MobileUseBridgePlugin : Plugin() {
     override fun handleOnResume() {
         background = false
         super.handleOnResume()
+        DesktopActivity.pendingChat?.let { id ->
+            DesktopActivity.pendingChat=null
+            bridge.triggerWindowJSEvent("zivora-rejoin", JSONObject().put("chat",id).toString())
+        }
     }
     private var stopDictation: (() -> Unit)? = null
     private var recognizer: OfflineStt? = null
@@ -185,7 +394,13 @@ class MobileUseBridgePlugin : Plugin() {
 
     override fun handleOnDestroy() {
         releaseVoice()
+        pocket.stop()
+        inference.execute { pocket.unload() }
+        inference.shutdown()
+        online.shutdown()
         phoneWorker.shutdown()
+        worker.execute { memory?.close() }
+        worker.shutdown()
         super.handleOnDestroy()
     }
 
@@ -221,7 +436,7 @@ class MobileUseBridgePlugin : Plugin() {
             put("dshL2Ready", svc != null && hasAnyKey)
             put("hasApiKey", hasAnyKey)
             put("floatOrbVisible", svc?.voice?.buttonOn() == true)
-            put("orbEnabled", sl?.settings?.getBoolean("voice_button", true) ?: PhoneWorkPrefs.isOrbEnabled(context))
+            put("orbEnabled", sl?.settings?.getBoolean("voice_button", PhoneWorkPrefs.isOrbEnabled(context)) ?: PhoneWorkPrefs.isOrbEnabled(context))
             put("isRunningL2", phoneBusy.get() || svc?.l0?.busy() == true)
             put("baseUrl", cfg.baseUrl)
             put("model", cfg.model)
@@ -378,6 +593,72 @@ class MobileUseBridgePlugin : Plugin() {
 
     @PluginMethod
     fun dispatchText(call: PluginCall) {
+        if(call.getBoolean("selectApp")!=true) return dispatch(call)
+        val svc=V0Service.instance ?: return call.resolve(JSObject().put("status","needs_permission"))
+        val instruction=call.getString("text").orEmpty()
+        if(instruction.isBlank())return call.reject("请说一下要做什么。")
+        val config=link
+        phoneWorker.execute {
+            val matches=mutableSetOf<String>()
+            val apps=runCatching {
+                val privacy=ServiceLog.get(svc).log.privacy
+                svc.l0.env().phone.apps().distinctBy { it.second }.filter { (_,pkg,_) ->
+                    pkg!=context.packageName && privacy.pkgOf(pkg)==null &&
+                        pkg !in com.phonework.l2.SafetyGate.DEFAULT_BLOCKED_PACKAGES
+                }.sortedBy { it.first }.onEach { (label,pkg,_) ->
+                    val alias=when(pkg){
+                        "com.autonavi.minimap" -> "高德"
+                        "com.sankuai.meituan" -> "美团"
+                        "com.sankuai.meituan.takeoutnew" -> "美团外卖"
+                        "com.taobao.taobao" -> "淘宝"
+                        "com.jingdong.app.mall" -> "京东"
+                        "tv.danmaku.bili" -> if("哔哩" in instruction)"哔哩" else "B站"
+                        "com.baidu.BaiduMap" -> "百度地图"
+                        "com.tencent.mm" -> "微信"
+                        "com.google.android.deskclock" -> "时钟"
+                        else -> ""
+                    }
+                    if (listOf(label,alias).any { it.length >= 2 && instruction.contains(it,true) }) matches.add(pkg)
+                }
+            }.getOrDefault(emptyList())
+            if(apps.isEmpty())return@execute call.reject("没有可用应用，请先开启 Mobile Use。")
+            activity.runOnUiThread {
+                fun cancel()=call.resolve(JSObject().put("status","cancelled"))
+                fun confirm(app:Triple<String,String,String>, change:(()->Unit)?=null) {
+                    val dialog=android.app.AlertDialog.Builder(activity)
+                        .setTitle("用${app.first}帮你办这件事？")
+                        .setMessage(instruction+"\n\n仅限本次。Zivora 可以在这个应用里点按、滑动和输入。页面文字会发给 DeepSeek 分析，按用量计费。")
+                        .setPositiveButton("开始操作"){ _,_->
+                            phoneWorker.execute {
+                                val step=call.getString("request")
+                                if(!step.isNullOrBlank()) {
+                                    val pending=runCatching {
+                                        val state=config.invoke(JSObject().apply { put("op","status");put("chat",call.getString("chat")) })
+                                        val requests=state.getJSONArray("requests")
+                                        (0 until requests.length()).any { requests.getJSONObject(it).optString("id")==step }
+                                    }.getOrDefault(false)
+                                    if(!pending)return@execute call.resolve(JSObject().put("status","cancelled").put("reason","任务已更新或无法核实，请回到对话查看"))
+                                }
+                                dispatch(call,AppGrant(app){config.appProvider(call.getString("chat"),step)})
+                            }
+                        }
+                        .setNegativeButton("取消"){ _,_->cancel() }.setOnCancelListener { cancel() }
+                    if(change!=null)dialog.setNeutralButton("换个应用"){ _,_->change()}
+                    dialog.show()
+                }
+                fun choose(){
+                    val choices=apps.sortedByDescending { it.second in matches }
+                    android.app.AlertDialog.Builder(activity).setTitle("要用哪个应用？")
+                        .setItems(choices.map { it.first }.toTypedArray()){ _,index->confirm(choices[index])}
+                        .setNegativeButton("取消"){ _,_->cancel() }.setOnCancelListener { cancel() }.show()
+                }
+                val app=apps.singleOrNull { it.second in matches }
+                if(app==null)choose() else confirm(app){choose()}
+            }
+        }
+    }
+
+    private fun dispatch(call: PluginCall, grant: AppGrant?=null) {
         val text = call.getString("text", "")?.trim().orEmpty()
         val botId = call.getString("botId", "bot-guide") ?: "bot-guide"
         val forcePhone = call.getBoolean("forcePhone", false) == true
@@ -386,32 +667,48 @@ class MobileUseBridgePlugin : Plugin() {
             return
         }
 
-        val decision = TaskRouter.route(RouterInput(text = text, currentBotId = botId))
+        val decision = if (forcePhone) RouteDecision(ExecutionRoute.PHONE_L2,1.0,"已指定手机",botId)
+            else TaskRouter.route(RouterInput(text = text, currentBotId = botId))
         val svc = V0Service.instance
 
         if (forcePhone || decision.route != ExecutionRoute.CLOUD_VM) {
             val id = call.getString("command_id")?.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString()
+            val key="command.$id"
+            val fingerprint=android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256")
+                .digest((text+"\u0000"+grant?.app?.second.orEmpty()).toByteArray()),android.util.Base64.NO_WRAP)
+            // Persist the attempt before a side effect. Never keep UI content in the receipt index.
+            fun remember(state:String,turn:String,route:String) {
+                PhoneWorkPrefs.putSecret(receipts,key,JSONObject().put("status",state).put("turn_id",turn)
+                    .put("route",route).put("fingerprint",fingerprint).toString())
+            }
             fun progress(state: String) {
                 notifyListeners("phoneProgress", JSObject().apply {
                     put("command_id", id)
                     put("status", state)
                 })
             }
-            fun finish(state: String, message: String, by: String = "", turnId: String = "") {
+            fun finish(state: String, message: String, by: String = "", turnId: String = "", report: String = "") {
                 val result = JSObject().apply {
                     put("command_id", id)
                     put("status", state)
                     put("turn_id", turnId)
+                    if(report.isNotBlank())put("report",report)
                     put("route", if (by == "l0" || by == "session") "phone_l0_l1" else "phone_l2")
                     put("confidence", decision.confidence)
                     put("reason", message)
                     put("targetBotId", decision.targetBotId)
                 }
-                synchronized(receipts) { receipts[id] = result }
+                remember(state,turnId,result.optString("route"))
                 call.resolve(result)
             }
-            synchronized(receipts) { receipts[id] }?.let {
-                call.resolve(it)
+            if(receipts.contains("enc.$key")){
+                val previous=runCatching { JSONObject(PhoneWorkPrefs.readSecret(receipts,key)) }.getOrNull()
+                val same=previous?.takeIf { it.optString("fingerprint")==fingerprint }
+                val state=same?.optString("status")?:"unknown"
+                call.resolve(JSObject().put("command_id",id).put("turn_id",same?.optString("turn_id").orEmpty())
+                    .put("status",state).put("route",same?.optString("route")?:"phone_l2")
+                    .put("confidence",decision.confidence).put("targetBotId",botId).put("replayed",true)
+                    .put("reason",if(state=="unknown")"已有尝试，结果待核对，未重复执行" else "已取回手机原回执，未重复执行"))
                 return
             }
             if (svc == null) {
@@ -420,7 +717,7 @@ class MobileUseBridgePlugin : Plugin() {
                     put("status", "needs_permission")
                     put("route", "phone_l2")
                     put("confidence", decision.confidence)
-                    put("reason", "请先开启 Grok Bot 无障碍服务")
+                    put("reason", "请先开启 Zivora 无障碍服务")
                     put("targetBotId", decision.targetBotId)
                 })
                 return
@@ -433,9 +730,11 @@ class MobileUseBridgePlugin : Plugin() {
                 })
                 return
             }
-            progress("accepted")
             phoneWorker.execute {
                 try {
+                    svc.observingTask(true)
+                    remember("unknown","","phone_l2")
+                    progress("accepted")
                     progress("running")
                     fun JSONObject?.safeStr(key: String): String =
                         if (this == null || isNull(key)) "" else optString(key, "")
@@ -445,7 +744,8 @@ class MobileUseBridgePlugin : Plugin() {
                         .trim()
                         .ifBlank { text }
                     // Run on a dedicated worker. L2 returns its actual outcome in result.end.
-                    val reply = svc.l0.say(JSONObject().put("text", normalizedPhoneText).put("wait", true))
+                    val reply = svc.l0.say(JSONObject().put("text", if(grant==null)normalizedPhoneText else text)
+                        .put("wait", true).put("direct",grant!=null),grant)
                     val by = reply.safeStr("by")
                     val result = reply.optJSONObject("result")
                     val detail = reply.safeStr("message").ifBlank { reply.safeStr("error") }
@@ -462,12 +762,23 @@ class MobileUseBridgePlugin : Plugin() {
                         "unknown" -> detail.ifBlank { "手机未确认结果，请先检查手机" }
                         else -> detail.ifBlank { "手机任务执行失败" }
                     }
-                    finish(state, message, by, reply.safeStr("turn_id"))
+                    val report=if(grant!=null && !reply.optBoolean("redacted",true) && modelEnd in setOf("done","handback"))
+                        com.phonework.l2.SafetyGate.redactSensitiveText(result.safeStr("message")).take(600) else ""
+                    val matches=result?.optJSONArray("visible_matches")
+                    val labels=if(matches==null)emptyList() else (0 until matches.length()).map { matches.optString(it) }
+                        .filter { it.length>=2 && report.contains(it) }
+                    val summary=if(labels.isEmpty())report else report+"\n同一条结果中已核对的文字："+labels.joinToString("、")
+                    finish(state, message, by, reply.safeStr("turn_id"),summary)
                 } catch (_: SecurityException) {
                     finish("needs_permission", "手机权限不足，请检查授权")
+                } catch (_: java.security.GeneralSecurityException) {
+                    call.reject("未能保存手机执行凭证，请核对原任务。")
+                } catch (_: IllegalStateException) {
+                    call.reject("手机操作状态待核对，请勿重复执行。")
                 } catch (_: Exception) {
                     finish("unknown", "手机任务中断，未能确认结果")
                 } finally {
+                    runCatching { svc.observingTask(false) }
                     phoneBusy.set(false)
                 }
             }
@@ -487,7 +798,7 @@ class MobileUseBridgePlugin : Plugin() {
             put(
                 "reason",
                 if (decision.route != ExecutionRoute.CLOUD_VM && svc == null) {
-                    "请先在「设置 → Android 无障碍服务」开启 Grok Bot 手机操控"
+                    "请先在「设置 → Android 无障碍服务」开启 Zivora 手机操控"
                 } else {
                     decision.reason
                 }
@@ -540,11 +851,127 @@ class MobileUseBridgePlugin : Plugin() {
     }
 
     @PluginMethod
+    fun addToCalendar(call: PluginCall) {
+        worker.execute {
+            runCatching {
+                val data = JSONObject(call.data.toString()).put("tz", java.util.TimeZone.getDefault().id)
+                call.resolve(JSObject(com.mobileuse.v0.Sys.calendar(context, data).toString()))
+            }.onFailure { call.reject("日历未确认写入，请检查权限与本地日历") }
+        }
+    }
+
+    private val link by lazy { ZivoraLink(context.applicationContext) }
+    private val sharedWithDesk = java.util.concurrent.ConcurrentHashMap<String,String>()
+    private val online = Executors.newSingleThreadExecutor()
+
+    @PluginMethod
+    fun zivora(call: PluginCall) {
+        if (call.getString("op")=="configure_deepseek") {
+            // A provider key must never become a WebView argument or a chat message.
+            activity.runOnUiThread {
+                val input=android.widget.EditText(activity).apply {
+                    inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+                    hint="DeepSeek API Key"
+                    isSaveEnabled=false
+                }
+                val popup=android.app.AlertDialog.Builder(activity)
+                    .setTitle("手机直连 DeepSeek")
+                    .setMessage("仅保存在这部手机，直连官方接口会按用量计费。不影响 Mobile Use 的模型设置。")
+                    .setView(input)
+                    .setNegativeButton("取消") { _,_->call.resolve(link.info()) }
+                    .setNeutralButton("清除专用密钥") { _,_->link.setPhoneKey("");call.resolve(link.info()) }
+                    .setPositiveButton("保存") { _,_->
+                        val key=input.text.toString().trim()
+                        input.text.clear()
+                        if (key.isNotEmpty()) link.setPhoneKey(key)
+                        call.resolve(link.info())
+                    }.setOnCancelListener { call.resolve(link.info()) }.create()
+                popup.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                popup.show()
+            }
+            return
+        }
+        online.execute {
+            runCatching {
+                when (call.getString("op")) {
+                    "desktop" -> {
+                        check(link.renderer()!=null){"请先连接 Zivora"}
+                        activity.runOnUiThread {
+                            activity.startActivity(Intent(activity,DesktopActivity::class.java))
+                            call.resolve(JSObject())
+                        }
+                    }
+                    "upload" -> {
+                        val uri=call.getString("uri")!!
+                        val name=sharedWithDesk[uri] ?: error("请从原应用重新分享该文件。")
+                        call.resolve(link.upload(Uri.parse(uri), name))
+                    }
+                    "cloud_file" -> {
+                        val config=JSONObject(PhoneWorkPrefs.connection(context))
+                        val origin=config.getString("host")
+                        require(origin==call.getString("host"))
+                        val aid=call.getString("id")!!
+                        val digest=call.getString("sha256")!!
+                        require(Regex("[a-zA-Z0-9_-]+").matches(aid) && Regex("[A-Fa-f0-9]{64}").matches(digest))
+                        downloadMedia(call,false,JSObject().put("url","$origin/api/uploads/$aid")
+                            .put("authToken",config.getString("token")).put("filename",call.getString("name"))
+                            .put("mimeType",call.getString("mime")).put("sha256",digest))
+                    }
+                    "download" -> downloadMedia(call,false,link.downloadOptions(call.getString("id")!!,
+                        call.getString("name")!!,call.getString("mime")!!))
+                    "deepseek" -> call.resolve(link.deepSeek(call.data))
+                    else -> call.resolve(link.invoke(call.data))
+                }
+            }.onFailure { call.reject(it.message ?: "无法连接 Zivora") }
+        }
+    }
+
+    private var memory: PersonalMemory? = null
+
+    @PluginMethod
+    fun rankNotes(call: PluginCall) {
+        worker.execute {
+            runCatching {
+                val start = android.os.SystemClock.elapsedRealtime()
+                val index = memory ?: PersonalMemory(context).also { memory = it }
+                val docs = call.getArray("docs")!!
+                val query = call.getString("query")!!
+                val scores = index.score(query, List(docs.length()) { docs.getString(it) })
+                call.resolve(JSObject().put("scores", JSArray(scores))
+                    .put("ms", android.os.SystemClock.elapsedRealtime() - start))
+            }.onFailure { call.reject("本地语义检索失败，请检查 BGE 模型文件。" + it.message) }
+        }
+    }
+
+    @PluginMethod
+    fun calendarBusy(call: PluginCall) {
+        worker.execute {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
+                PackageManager.PERMISSION_GRANTED
+            val blocks = JSArray()
+            if (granted) {
+                val from = call.getString("from")!!.toLong()
+                val until = call.getString("until")!!.toLong()
+                val fields = arrayOf("begin", "end", "title", "availability", "eventStatus", "event_id")
+                android.provider.CalendarContract.Instances.query(context.contentResolver, fields, from, until)?.use { cur ->
+                    while (cur.moveToNext()) {
+                        if (cur.getInt(3) == 1 || cur.getInt(4) == 2) continue
+                        blocks.put(JSObject().put("start", cur.getLong(0)).put("end", cur.getLong(1))
+                            .put("id", cur.getLong(5)).put("label", cur.getString(2) ?: "日历占用"))
+                    }
+                }
+            }
+            call.resolve(JSObject().put("granted", granted).put("blocks", blocks))
+        }
+    }
+
+    @PluginMethod
     fun localChats(call: PluginCall) {
         worker.execute {
             runCatching {
                 val prefs = context.getSharedPreferences("phonework_local_chats", 0)
-                val key = "conversations.v1"
+                val key = if (call.getBoolean("desk", false) == true) "desk.v1" else "conversations.v1"
                 val value = call.getString("value")
                 if (value == null) {
                     val data = PhoneWorkPrefs.readSecret(prefs, key)
@@ -593,8 +1020,9 @@ class MobileUseBridgePlugin : Plugin() {
                     val name = resolver.query(uri, arrayOf("_display_name"), null, null, null)?.use {
                         if (it.moveToFirst()) it.getString(0) else null
                     } ?: "share"
+                    sharedWithDesk[uri.toString()]=name
                     files.put(JSObject().put("uri", uri.toString()).put("name", name.substringAfterLast('/'))
-                        .put("type", resolver.getType(uri) ?: "application/octet-stream"))
+                        .put("type", resolver.getType(uri) ?: intent.type ?: "application/octet-stream"))
                 }
                 val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
                     ?: intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.joinToString("\n").orEmpty()
@@ -605,7 +1033,7 @@ class MobileUseBridgePlugin : Plugin() {
 
     @PluginMethod
     fun showSystemNotification(call: PluginCall) {
-        val title = call.getString("title", "Grok Bot 云端进展") ?: "Grok Bot 云端进展"
+        val title = call.getString("title", "Zivora 云端进展") ?: "Zivora 云端进展"
         val body = call.getString("body", "") ?: ""
         val ok = runCatching {
             val nm = context.getSystemService(NotificationManager::class.java) ?: error("no service")
@@ -727,10 +1155,12 @@ class MobileUseBridgePlugin : Plugin() {
     @PluginMethod
     fun saveImageToGallery(call: PluginCall) = downloadMedia(call, true)
 
-    private fun downloadMedia(call: PluginCall, gallery: Boolean) {
-        val url = call.getString("url").orEmpty()
-        val token = call.getString("authToken").orEmpty()
-        val name = File(call.getString("filename").orEmpty()).name
+    private fun downloadMedia(call: PluginCall, gallery: Boolean, options: JSObject=call.data) {
+        val url = options.optString("url").orEmpty()
+        val token = options.optString("authToken").orEmpty()
+        val verifyZivora=options.optBoolean("verifyZivora")
+        var expected = options.optString("sha256")
+        val name = File(options.optString("filename")).name
             .replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").trim('.', ' ')
             .ifBlank { if (gallery) "grokbot.jpg" else "grokbot.bin" }
         worker.execute {
@@ -747,7 +1177,11 @@ class MobileUseBridgePlugin : Plugin() {
                 val directory = if (gallery) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS
                 try {
                     check(connection.responseCode in 200..299) { "下载失败 HTTP ${connection.responseCode}" }
-                    mime = call.getString("mimeType")?.takeIf { it.isNotBlank() }
+                    if(verifyZivora){
+                        expected=connection.getHeaderField("X-Zivora-SHA256").orEmpty()
+                        check(expected.matches(Regex("[a-fA-F0-9]{64}"))) { "未收到文件校验值，请更新 Zivora 服务。" }
+                    }
+                    mime = options.optString("mimeType")?.takeIf { it.isNotBlank() }
                         ?: connection.contentType?.substringBefore(';')
                         ?: if (gallery) "image/jpeg" else "application/octet-stream"
                     val collection = if (gallery) MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -755,7 +1189,7 @@ class MobileUseBridgePlugin : Plugin() {
                     val values = ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                         put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, "$directory/GrokBot")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, if(expected.isNotEmpty()) "$directory/Zivora" else "$directory/GrokBot")
                         put(MediaStore.MediaColumns.IS_PENDING, 1)
                     }
                     uri = resolver.insert(collection, values) ?: error("无法创建文件")
@@ -763,6 +1197,20 @@ class MobileUseBridgePlugin : Plugin() {
                         connection.inputStream.use { input ->
                             val output = resolver.openOutputStream(uri) ?: error("无法写入文件")
                             output.use { input.copyTo(it) }
+                        }
+                        if (expected.isNotEmpty()) {
+                            val digest=java.security.MessageDigest.getInstance("SHA-256")
+                            resolver.openInputStream(uri)!!.use { input ->
+                                val buffer=ByteArray(65536)
+                                while(true){
+                                    val n=input.read(buffer)
+                                    if(n<0)break
+                                    digest.update(buffer,0,n)
+                                }
+                            }
+                            check(digest.digest().joinToString("") { "%02x".format(it) }.equals(expected,true)) {
+                                "手机回读与云端文件不一致，未保留本次下载。"
+                            }
                         }
                         values.clear()
                         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
@@ -774,6 +1222,13 @@ class MobileUseBridgePlugin : Plugin() {
                 } finally {
                     connection.disconnect()
                 }
+                if(expected.isNotEmpty()&&!verifyZivora){
+                    val fileName=resolver.query(uri,arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),null,null,null)?.use {
+                        if(it.moveToFirst())it.getString(0) else null
+                    } ?: name
+                    call.resolve(JSObject().put("ok",true).put("path","$directory/Zivora/$fileName"))
+                    return@execute
+                }
                 if (gallery) {
                     call.resolve(JSObject().put("ok", true).put("filename", name))
                     return@execute
@@ -782,7 +1237,7 @@ class MobileUseBridgePlugin : Plugin() {
                 val shared = runCatching {
                     resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
                         if (!it.moveToFirst()) return@use null
-                        val file = File(Environment.getExternalStoragePublicDirectory(directory), "GrokBot/" + it.getString(0))
+                        val file = File(Environment.getExternalStoragePublicDirectory(directory), (if(verifyZivora)"Zivora/" else "GrokBot/") + it.getString(0))
                         if (!file.isFile) return@use null
                         FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
                     }
@@ -800,7 +1255,7 @@ class MobileUseBridgePlugin : Plugin() {
                         activity.startActivity(chooser)
                         call.resolve(JSObject().put("ok", true))
                     } catch (e: Exception) {
-                        call.reject("已下载到 Download/GrokBot，未找到可用应用", e)
+                        call.reject(if(verifyZivora)"已下载到 Download/Zivora，未找到可用应用" else "已下载到 Download/GrokBot，未找到可用应用", e)
                     }
                 }
             } catch (e: Exception) {

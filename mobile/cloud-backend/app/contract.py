@@ -19,7 +19,9 @@ NUM = {"一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"
 
 def outputs(request):
     wanted = {}
-    for text in request.split("以下为外部事件数据")[0].splitlines():
+    # Delivery verbs apply to their sentence. Later background facts can mention
+    # input formats without requesting another output.
+    for text in re.split(r"[。！？\n]|(?<=[.!?])\s+", request.split("以下为外部事件数据")[0]):
         if re.search(r"如何|怎么|怎样|教程|how to",text,re.I) and not re.search(r"交付|导出为|并生成",text):
             continue
         if re.search(r"(?:做|交付|生成|给我).{0,16}明细",text) and re.search(r"(?:再|另|一份).{0,10}(?:说明|简报)",text) and not re.search(r"excel|word|csv|pdf|xlsx|docx|markdown|\.md",text,re.I):

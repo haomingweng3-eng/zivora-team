@@ -188,7 +188,7 @@ class OpenAiCompatL2PlannerTest {
                             mapOf("cls" to "android.widget.Button", "text" to "搜索", "clickable" to true, "bounds" to listOf(100, 200, 300, 280)),
                         )
                     )
-                    "click" -> mapOf("ok" to false) // force coordinate tap fallback
+                    "click" -> mapOf("ok" to false) // node is no longer actionable
                     else -> mapOf("ok" to true)
                 }
             }
@@ -202,13 +202,61 @@ class OpenAiCompatL2PlannerTest {
         assertEquals("搜索", screen.elements.first().label)
         assertEquals("100,200,300,280", screen.elements.first().bounds)
 
-        assertTrue(driver.tap(screen.elements.first()))
-        assertEquals("tap", calls.last().first)
-        assertEquals(200, calls.last().second["x"])
-        assertEquals(240, calls.last().second["y"])
+        // A stale selector must never trigger an unverified coordinate tap.
+        assertTrue(!driver.tap(screen.elements.first()))
+        assertEquals("click", calls.last().first)
+        assertEquals(true, calls.last().second["unique"])
+        assertTrue(calls.none { it.first == "tap" })
 
         assertTrue(driver.pressKey("back"))
         assertEquals("global", calls.last().first)
         assertEquals("back", calls.last().second["name"])
+    }
+
+    @Test
+    fun searchChecksDestinationAndRejectsBareInput() {
+        val pkg = "tv.danmaku.bili"
+        var inputOnly = true
+        var screenText = "搜索"
+        var intents = 0
+        val driver = MobileUseV0PhoneDriver(object : MobileUseV0CommandBus {
+            override fun apps() = listOf(Triple("视频", pkg, "$pkg/.Start"),
+                Triple("视频剪辑","test.editor","test.editor/.Start"))
+            override fun req(cmd:String, args:Map<String,Any?>):Map<String,Any?> = when(cmd) {
+                "current" -> mapOf("package" to pkg)
+                "intent" -> {
+                    intents++
+                    screenText = "a&b"
+                    assertEquals(pkg,args["pkg"])
+                    assertEquals("bilibili://search?keyword=a%26b", args["data"])
+                    mapOf("ok" to true)
+                }
+                "find" -> mapOf("nodes" to listOf(mapOf("text" to screenText, "editable" to inputOnly)))
+                else -> mapOf("ok" to true)
+            }
+        })
+        assertEquals(null,driver.resolvePackage("视"))
+        val plan = PhonePlanParser.parse("""{"steps":[{"do":"open","app":"视频","query":"a&b","timeout_ms":1}]}""")
+        val runner = PhonePlanRunner(driver)
+        assertEquals(PlanOutcome.EXPECT_FAILED,runner.execute(plan).outcome)
+        inputOnly = false
+        screenText = "另一个页面"
+        assertEquals(PlanOutcome.COMPLETED,runner.execute(plan).outcome)
+        assertEquals(PlanOutcome.EXPECT_FAILED,runner.execute(plan).outcome)
+        assertEquals(3,intents)
+        assertEquals(null,SearchRoute.intent("test.editor","a&b"))
+    }
+    @Test
+    fun evidenceComesFromOneResultAndExcludesInput() {
+        val page = ScreenObservation("s1", packageName="test", elements=listOf(
+            ScreenElement(1, "海边民宿", editable=true),
+            ScreenElement(2, "听潮小院双床房 189元 含早餐"),
+            ScreenElement(3, "山景房 89元"),
+            ScreenElement(4, "秘密数据", isPassword=true)
+        ))
+        val evidence = visibleEvidence(page,"搜索海边民宿","「海边民宿」「听潮小院双床房」「189元」「秘密数据」")
+        assertEquals(listOf("听潮小院双床房","189元"), evidence)
+        assertEquals(listOf("听潮小院双床房"), visibleEvidence(page,"搜索海边民宿","「听潮小院双床房」「89元」"))
+        assertTrue(visibleEvidence(page,"搜索海边民宿","找到「海边民宿」").isEmpty())
     }
 }
