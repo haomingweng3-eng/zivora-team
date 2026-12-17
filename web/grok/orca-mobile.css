@@ -77,9 +77,15 @@
 }
 @media(max-width:640px), (orientation:landscape) and (pointer:coarse) and (max-height:500px){
   [aria-label="最小化窗口"],[aria-label="最大化窗口"],[aria-label="关闭窗口"]{display:none!important}
-  .orca-phone-links{display:flex;justify-content:space-around;border-top:1px solid #8883;padding:10px 0}
-  .orca-phone-links button{font:inherit;background:none;border:none;color:inherit;padding:10px}
-  .sand-prompt-field{font-size:16px!important}
+  .orca-phone-links{display:flex;align-items:center;gap:4px;border-top:1px solid rgba(255,255,255,.06);padding:8px 10px 6px}
+  .orca-phone-links button{flex:1;font:500 12.5px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",system-ui,sans-serif;background:transparent;border:0;color:rgba(252,252,252,.56);min-height:32px;padding:0 8px;border-radius:999px;cursor:pointer;transition:background .12s,color .12s;touch-action:manipulation}
+  .orca-phone-links button:hover,.orca-phone-links button:active{background:rgba(255,255,255,.08);color:#fcfcfc}
+  :root[data-theme*=light] .orca-phone-links{border-top-color:rgba(20,20,20,.07)}
+  :root[data-theme*=light] .orca-phone-links button{color:rgba(20,20,20,.58)}
+  :root[data-theme*=light] .orca-phone-links button:hover,:root[data-theme*=light] .orca-phone-links button:active{background:rgba(20,20,20,.06);color:#141414}
+  [data-sidebar-account],.sand-agents-sidebar__footer{gap:6px!important;padding:8px 10px!important}
+  [data-sidebar-account] button,.sand-agents-sidebar__footer button{min-width:32px!important;min-height:32px!important}
+  .sand-prompt-field{font-size:15px!important}
   .sand-message-prose :is(p,li),.sand-message[data-role=user]{font-size:15px!important;line-height:1.5!important}
   .sand-message[data-role=user]{background:#343434!important;color:#fafafa!important}
   .sand-file-card-wrap{border-radius:16px}
@@ -146,9 +152,7 @@
   .sand-prompt-pad {--x-paddingInlineStart:70px!important;--x-paddingInlineEnd:58px!important}
   .sand-prompt-actions-trailing button::after {content:"";position:absolute;inset:-10px;border-radius:50%}
   .orca-phone-control:active,.sand-prompt-actions-row button:active {background:#8883!important}
-  .orca-phone-links button,.orca-records button {min-height:48px;touch-action:manipulation}
-  .orca-phone-links {padding:4px 0}
-  .orca-phone-links button {padding:6px;font-size:15px}
+  .orca-records button {min-height:44px;touch-action:manipulation}
   .sand-agent-item {min-height:60px}
   .sand-message-prose p+p {margin-block-start:.55em}
   .sand-message-prose blockquote {margin-inline:0!important;padding-inline-start:12px!important}
@@ -170,7 +174,7 @@
     --safe-top:max(48px,env(safe-area-inset-top,0px));
     --safe-bottom:max(24px,env(safe-area-inset-bottom,0px));
   }
-  :root[data-phone-nav] {--nav-height:52px}
+  :root[data-phone-nav] {--nav-height:44px}
   .zivora-tide:has(>button):not([hidden]) {height:48px}
   .zivora-tide>button {pointer-events:auto;min-height:44px;min-width:60px;margin-left:auto;font-weight:600;color:inherit}
   :root[data-compact-input] {--nav-height:0px;--safe-bottom:0px}
@@ -191,15 +195,24 @@
   .sand-agents-sidebar__header button {min-width:48px;min-height:48px}
   .sand-chat-header__identity {min-height:48px;transform:translateY(-2px)}
   .orca-reach {
-    position:fixed;inset:auto 12px var(--safe-bottom);
-    display:flex;align-items:center;height:var(--nav-height);z-index:4;
+    position:fixed;inset:auto 0 var(--safe-bottom);
+    display:flex;align-items:center;justify-content:center;gap:4px;
+    height:var(--nav-height);padding:0 12px;z-index:4;
+    border-top:1px solid rgba(255,255,255,.06);
+    background:rgba(14,14,16,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  }
+  :root[data-theme*=light] .orca-reach {
+    border-top-color:rgba(20,20,20,.07);background:rgba(252,252,252,.88);
   }
   .orca-reach .orca-phone-control {
-    position:static;display:flex;justify-content:center;align-items:center;gap:6px;
-    flex:1;font:500 13px system-ui;color:inherit;opacity:.8;border-radius:18px;
+    position:static;display:flex;justify-content:center;align-items:center;gap:5px;
+    flex:1;max-width:110px;block-size:32px;inline-size:auto;
+    font:500 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",system-ui,sans-serif;
+    color:inherit;opacity:.58;border-radius:999px;transition:background .12s,opacity .12s;
   }
-  .orca-reach .orca-phone-control svg {width:19px;height:19px}
-  .orca-reach .orca-phone-control:active {opacity:1}
+  .orca-reach .orca-phone-control svg {width:15px;height:15px;inline-size:15px;block-size:15px}
+  .orca-reach .orca-phone-control:hover,.orca-reach .orca-phone-control:active {opacity:1;background:rgba(255,255,255,.07)}
+  :root[data-theme*=light] .orca-reach .orca-phone-control:hover,:root[data-theme*=light] .orca-reach .orca-phone-control:active {background:rgba(20,20,20,.06)}
   [data-phone-request] .orca-reach .orca-phone-handset {color:white;opacity:1}
   .sand-chat-header__identity-row {max-width:calc(100vw - 72px)}
   :root[data-theme*=light] .sand-message[data-role=assistant]:has(> .sand-message-prose) {background:#f2f2f3!important}

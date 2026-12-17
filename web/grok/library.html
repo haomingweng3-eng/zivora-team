@@ -3,64 +3,174 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>资料库</title>
+<title>资料库 · 知意而行</title>
 <style>
-  html,body{margin:0;height:100%;background:#1c1c1c;color:#f5f5f5;font:14px/1.6 system-ui}
-  header{position:sticky;top:0;background:#1c1c1c;border-bottom:1px solid rgba(255,255,255,.1);
-    padding:14px 20px 10px}
-  h1{margin:0 0 12px;font-size:17px;font-weight:600}
-  .row{display:flex;gap:8px;align-items:center}
-  input[type=search]{flex:1;min-width:0;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);
-    border-radius:9px;padding:8px 12px;color:inherit;font:inherit;outline:none}
-  input[type=search]:focus{border-color:rgba(255,255,255,.34)}
-  .tabs{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
-  .tab{background:transparent;border:1px solid rgba(255,255,255,.14);border-radius:999px;
-    padding:4px 12px;color:rgba(255,255,255,.7);font:inherit;font-size:12px;cursor:pointer}
-  .tab[aria-selected=true]{background:#f5f5f5;color:#1c1c1c;border-color:#f5f5f5;font-weight:600}
-  main{padding:8px 20px 40px}
-  .item{display:flex;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.07)}
-  .ico{width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.08);display:grid;
-    place-items:center;font-size:13px;flex:0 0 auto}
-  .body{min-width:0;flex:1}
-  .title{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .meta{font-size:11px;color:rgba(255,255,255,.42);margin-top:2px}
-  .pin{background:transparent;border:0;color:rgba(255,255,255,.28);font-size:15px;cursor:pointer;padding:0 4px}
-  .pin[aria-pressed=true]{color:#f5c451}
-  .z-library .origin{display:inline-flex;align-items:center;justify-content:center;color:#8bc5fa;
-    min-height:44px;min-width:48px;font-size:13px;text-decoration:none;flex-shrink:0}
-  .z-library .pin{min-width:44px;min-height:44px;font-size:20px}
-  .z-library .body{overflow:hidden;min-height:48px}
-  .z-library .item .meta{color:#aaa;line-height:1.5}
-  @media(max-width:640px){
-    .z-library .item{gap:7px}
-    .z-library .item .ico{width:32px;height:32px}
-    .z-library .item .title{white-space:normal;overflow-wrap:anywhere;line-height:1.38}
-    .z-library main{padding-inline:12px}
-    .z-library .tab,.z-library #q{min-height:44px}
+  :root {
+    --bg: #0e0e10;
+    --surface: #161619;
+    --surface-hover: #1c1c20;
+    --line: rgba(252, 252, 252, 0.07);
+    --line-strong: rgba(252, 252, 252, 0.14);
+    --ink: #fcfcfc;
+    --muted: rgba(252, 252, 252, 0.56);
+    --faint: rgba(252, 252, 252, 0.36);
+    --pill: rgba(252, 252, 252, 0.11);
+    --star: #f5c451;
   }
-  .empty{padding:56px 0;text-align:center;color:rgba(255,255,255,.42)}
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #fcfcfc;
+      --surface: #f4f4f6;
+      --surface-hover: #ececef;
+      --line: rgba(20, 20, 20, 0.08);
+      --line-strong: rgba(20, 20, 20, 0.16);
+      --ink: #141414;
+      --muted: rgba(20, 20, 20, 0.58);
+      --faint: rgba(20, 20, 20, 0.38);
+      --pill: rgba(20, 20, 20, 0.08);
+      --star: #d49a16;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; min-height: 100%; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell { max-width: 720px; margin: 0 auto; padding: 0 18px 64px; }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    padding: 16px 0 12px; border-bottom: 1px solid var(--line);
+  }
+  .topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .back {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border-radius: 999px; color: var(--muted);
+    text-decoration: none; transition: background .12s, color .12s;
+  }
+  .back:hover { background: var(--surface); color: var(--ink); }
+  .back svg { width: 18px; height: 18px; }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; flex: 1; }
+  .rev-toggle {
+    border: 0; background: transparent; color: var(--faint); font: 500 12px/1 inherit;
+    padding: 6px 10px; border-radius: 999px; cursor: pointer; transition: background .12s, color .12s;
+  }
+  .rev-toggle:hover, .rev-toggle[aria-pressed="true"] { background: var(--surface); color: var(--ink); }
+  .search-wrap { position: relative; display: flex; align-items: center; }
+  .search-wrap svg {
+    position: absolute; left: 13px; width: 15px; height: 15px; color: var(--faint); pointer-events: none;
+  }
+  input[type="search"] {
+    width: 100%; height: 38px; padding: 0 14px 0 36px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+    font: 14px/1 inherit; outline: none; transition: border-color .12s, background .12s;
+  }
+  input[type="search"]::placeholder { color: var(--faint); }
+  input[type="search"]:focus { border-color: var(--line-strong); background: var(--surface-hover); }
+  .tabs { display: flex; gap: 4px; margin-top: 12px; flex-wrap: wrap; }
+  .tab {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 6px 12px; border-radius: 999px; font: 500 13px/1 inherit;
+    cursor: pointer; transition: background .12s, color .12s;
+  }
+  .tab:hover { color: var(--ink); background: var(--surface); }
+  .tab[aria-selected="true"] { background: var(--pill); color: var(--ink); font-weight: 600; }
+  main { padding-top: 12px; }
+  .list { display: flex; flex-direction: column; gap: 2px; }
+  .item {
+    display: flex; align-items: center; gap: 12px; padding: 10px 10px;
+    border-radius: 12px; transition: background .12s;
+  }
+  .item:hover { background: var(--surface); }
+  .ico {
+    width: 34px; height: 34px; border-radius: 9px; flex: 0 0 auto;
+    background: var(--surface); border: 1px solid var(--line);
+    display: grid; place-items: center; color: var(--muted);
+  }
+  .item:hover .ico { background: var(--surface-hover); color: var(--ink); }
+  .ico svg { width: 16px; height: 16px; }
+  .body {
+    flex: 1; min-width: 0; border: 0; background: transparent; padding: 0;
+    color: inherit; text-align: left; cursor: pointer; font: inherit;
+  }
+  .title {
+    display: block; font-size: 14px; font-weight: 500; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .meta {
+    display: block; font-size: 12px; color: var(--faint); margin-top: 2px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .origin {
+    display: inline-flex; align-items: center; gap: 3px;
+    height: 28px; padding: 0 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 500; color: var(--muted);
+    text-decoration: none; transition: background .12s, color .12s, opacity .12s;
+  }
+  .origin:hover { background: var(--pill); color: var(--ink); }
+  .pin {
+    width: 30px; height: 30px; border: 0; background: transparent; border-radius: 999px;
+    color: var(--faint); font-size: 14px; cursor: pointer; display: grid; place-items: center;
+    transition: background .12s, color .12s, opacity .12s;
+  }
+  .pin:hover { background: var(--pill); color: var(--ink); }
+  .pin[aria-pressed="true"] { color: var(--star); opacity: 1 !important; }
+  @media (hover: hover) {
+    .item:not(:hover):not(:focus-within) .origin { opacity: 0.45; }
+    .item:not(:hover):not(:focus-within) .pin[aria-pressed="false"] { opacity: 0; }
+  }
+  .empty { padding: 72px 0; text-align: center; color: var(--faint); font-size: 13.5px; }
 </style>
-<link rel="stylesheet" href="./zivora.css?v=20"></head>
-<body class="z-panel z-library">
-<header>
-  <h1><a class="z-back" href="./index.html" aria-label="返回对话" title="返回对话"></a>资料库</h1>
-  <div class="row"><input id="q" type="search" placeholder="搜索资料"></div>
-  <div class="tabs" id="tabs"></div>
-</header>
-<main id="list"></main>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="topbar">
+      <a class="back" href="./index.html" aria-label="返回对话" title="返回对话">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </a>
+      <h1>资料库</h1>
+      <button id="revToggle" class="rev-toggle" type="button" aria-pressed="false">显示旧版</button>
+    </div>
+    <div class="search-wrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="搜索页面、文档或文件">
+    </div>
+    <div class="tabs" id="tabs" role="tablist"></div>
+  </header>
+  <main><div class="list" id="list"></div></main>
+</div>
 <script>
   let token = sessionStorage.getItem('orca.next.token') || localStorage.getItem('orca.cached.token') || '';
   const list = document.getElementById('list');
   const tabs = document.getElementById('tabs');
   const q = document.getElementById('q');
+  const revToggle = document.getElementById('revToggle');
   let kind = '';
-  const LABEL = { page: '页面', doc: '文档', image: '媒体', file: '文件' };
+  let showOld = false;
+  let lastData = null;
 
+  const LABEL = { page: '页面', doc: '文档', image: '媒体', file: '文件' };
+  const ICONS = {
+    page: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M9 9v11"/></svg>',
+    image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2-2-5 5"/></svg>',
+    sheet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 10h18M9 4v16"/></svg>',
+    doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>',
+  };
+
+  const iconFor = item => {
+    if (item.kind === 'page') return ICONS.page;
+    if (item.kind === 'image') return ICONS.image;
+    if (/\.(csv|xlsx?)$/i.test(item.title || '')) return ICONS.sheet;
+    return ICONS.doc;
+  };
   const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
   const fmtTime = ts => {
     if (!ts) return '';
-    const d = new Date(ts * 1000), now = Date.now() / 1000;
-    const diff = now - ts;
+    const d = new Date(ts * 1000), diff = Date.now() / 1000 - ts;
     if (diff < 3600) return Math.max(1, Math.round(diff / 60)) + ' 分钟前';
     if (diff < 86400) return Math.round(diff / 3600) + ' 小时前';
     return (d.getMonth() + 1) + '月' + d.getDate() + '日';
@@ -78,28 +188,29 @@
     } catch { return false; }
   }
 
-  let requestId=0;
+  let requestId = 0;
   async function load() {
-    const current=++requestId;
+    const current = ++requestId;
     if (!(await ensureToken())) { list.innerHTML = '<div class="empty">需要登录</div>'; return; }
     const url = '/api/library/browse?kind=' + encodeURIComponent(kind) + '&q=' + encodeURIComponent(q.value.trim());
     const res = await fetch(url, { headers: token ? { Authorization: 'Bearer ' + token } : {} });
-    if(current!==requestId)return;
+    if (current !== requestId) return;
     if (!res.ok) { list.innerHTML = '<div class="empty">读取失败 ' + res.status + '</div>'; return; }
-    const data = await res.json();
-    if(current!==requestId)return;
-    renderTabs(data);
-    renderList(data);
+    lastData = await res.json();
+    if (current !== requestId) return;
+    renderTabs(lastData);
+    renderList(lastData);
   }
 
   function renderTabs(data) {
-    const counts = data.counts || {};
-    const defs = [{ key: '', label: '全部', n: counts.all || 0 }]
-      .concat((data.kinds || []).map(k => ({ key: k.key, label: k.label, n: counts[k.key] || 0 })));
+    const defs = [{ key: '', label: '全部' }]
+      .concat((data.kinds || []).map(k => ({ key: k.key, label: k.label })));
     tabs.innerHTML = '';
     for (const d of defs) {
       const b = document.createElement('button');
       b.className = 'tab';
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', String(d.key === kind));
       b.textContent = d.label;
       b.onclick = () => { kind = d.key; load(); };
@@ -108,7 +219,12 @@
   }
 
   function renderList(data) {
-    const items = data.items || [];
+    const all = data.items || [];
+    const items = showOld ? all : all.filter(it => !it.newer);
+    const hiddenCount = all.length - items.length;
+    revToggle.hidden = hiddenCount === 0 && !showOld;
+    revToggle.textContent = showOld ? '仅看最新' : `旧版 (${hiddenCount})`;
+
     if (!items.length) {
       list.innerHTML = '<div class="empty">' + (q.value.trim() ? '没有找到相关资料' : '暂无资料') + '</div>';
       return;
@@ -117,39 +233,57 @@
     for (const item of items) {
       const row = document.createElement('div');
       row.className = 'item';
+
       const ico = document.createElement('div');
       ico.className = 'ico';
-      const ext=item.title.match(/\.([a-z0-9]{1,4})$/i)?.[1]?.toUpperCase();
-      ico.textContent=item.kind==='page'?'页面':ext||LABEL[item.kind];
-      ico.dataset.format=ext||item.kind;
-      ico.setAttribute('aria-hidden','true');
+      ico.innerHTML = iconFor(item);
+      ico.setAttribute('aria-hidden', 'true');
+
       const body = document.createElement('button');
-      body.title=item.kind==='page'?'打开页面':'下载文件';
-      body.onclick=async()=>{
-        if(item.kind==='page'){location.href=item.url||'./canvas-share.html?store='+encodeURIComponent(item.id);return}
-        if(sessionStorage.getItem('zivora.handset')&&item.id.startsWith('up_')){
-          location.href='zivora-phone://save/'+item.id+'?name='+encodeURIComponent(item.title);return
+      body.className = 'body';
+      body.type = 'button';
+      body.title = item.kind === 'page' ? '打开页面' : '下载文件';
+      body.onclick = async () => {
+        if (item.kind === 'page') { location.href = item.url || './canvas-share.html?store=' + encodeURIComponent(item.id); return; }
+        if (sessionStorage.getItem('zivora.handset') && item.id.startsWith('up_')) {
+          location.href = 'zivora-phone://save/' + item.id + '?name=' + encodeURIComponent(item.title); return;
         }
         try {
-          const response=await fetch('/api/uploads/'+encodeURIComponent(item.id),{headers:{Authorization:'Bearer '+token}});
-          if(!response.ok)throw Error();
-          const a=document.createElement('a');
-          a.download=item.title;a.href=URL.createObjectURL(await response.blob());
-          a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
-        } catch {meta.textContent='下载失败，点击重试'}
+          const response = await fetch('/api/uploads/' + encodeURIComponent(item.id), { headers: { Authorization: 'Bearer ' + token } });
+          if (!response.ok) throw Error();
+          const a = document.createElement('a');
+          a.download = item.title; a.href = URL.createObjectURL(await response.blob());
+          a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+        } catch { meta.textContent = '下载失败，点击重试'; }
       };
-      body.className = 'body';
+
       const title = document.createElement('span');
       title.className = 'title';
       title.textContent = item.title;
       const meta = document.createElement('span');
       meta.className = 'meta';
-      meta.textContent = [item.rev && item.kind!=='page' ? '' : LABEL[item.kind] || item.kind, item.rev ? (item.newer?'旧版 ':'版本 ') + item.rev : '', item.kind==='page' ? '' : fmtSize(item.size || 0), fmtTime(item.created_at)].filter(Boolean).join(' · ');
+      meta.textContent = [
+        item.kind === 'page' ? '页面' : null,
+        item.rev ? (item.newer ? '旧版 v' : 'v') + item.rev : null,
+        item.kind === 'page' ? null : fmtSize(item.size || 0),
+        fmtTime(item.created_at),
+      ].filter(Boolean).join(' · ');
       body.append(title, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      if (item.chat_id && item.kind !== 'page') {
+        const origin = document.createElement('a');
+        origin.className = 'origin';
+        origin.textContent = '对话 ↗';
+        origin.href = './?appearance=' + encodeURIComponent(item.chat_id);
+        actions.appendChild(origin);
+      }
+
       const pin = document.createElement('button');
       pin.className = 'pin';
       pin.type = 'button';
-      pin.setAttribute('aria-label',(item.pinned?'取消星标':'加星标')+' '+item.title);
+      pin.setAttribute('aria-label', (item.pinned ? '取消星标' : '加星标') + ' ' + item.title);
       pin.setAttribute('aria-pressed', String(!!item.pinned));
       pin.textContent = item.pinned ? '★' : '☆';
       pin.onclick = async (event) => {
@@ -161,23 +295,22 @@
         });
         load();
       };
-      row.append(ico, body);
-      if(item.chat_id && item.kind!=='page'){
-        const origin=document.createElement('a');
-        origin.className='origin';
-        origin.textContent='回对话';
-        origin.setAttribute('aria-label','回到「'+item.title+'」的对话');
-        origin.href='./?appearance='+encodeURIComponent(item.chat_id);
-        row.appendChild(origin);
-      }
-      row.appendChild(pin);
+      actions.appendChild(pin);
+
+      row.append(ico, body, actions);
       list.appendChild(row);
     }
   }
 
+  revToggle.onclick = () => {
+    showOld = !showOld;
+    revToggle.setAttribute('aria-pressed', String(showOld));
+    if (lastData) renderList(lastData);
+  };
+
   let timer;
   q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 180); });
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
   load();
 </script>
 </body>
