@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 home = Path.home()
-desk = Path(os.environ.get("ZIVORA_REPO", home / ".codex/worktrees/zivora-desktop/zivora-repo"))
+desk = Path(os.environ.get("ZIVORA_REPO", Path(__file__).resolve().parents[2]))
 cloud = Path(__file__).resolve().parents[1] / "cloud-backend"
 profile = home / ".zivora"
 python = os.environ.get("PYTHON_BIN", sys.executable)
