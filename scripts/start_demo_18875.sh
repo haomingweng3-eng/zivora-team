@@ -73,12 +73,11 @@ if ! limactl list 2>/dev/null | grep -q "orca-workspace.*Running"; then
 fi
 until limactl shell orca-workspace -- true 2>/dev/null; do sleep 2; done
 limactl shell orca-workspace -- bash -lc '
-  pkill -f "work_agent_sdk.cli devic[e]" 2>/dev/null || true
-  sleep 1
   if ! pgrep -f "^Xvfb :1" >/dev/null 2>&1; then
     setsid -f nohup Xvfb :1 -screen 0 1920x1080x24 > ~/logs/xvfb.log 2>&1 < /dev/null
     sleep 2
   fi
+  pgrep -f "^.*python[^ ]* -m work_agent_sdk[.]cli device .*--url wss?://[^/ ]+:18875/" >/dev/null && exit 0
   cd ~/orca-demo
   setsid -f nohup /opt/orca-device/.venv/bin/python start_lima_device.py \
     --sandbox --browser --config ~/.openmuse/durable-browser-test.json \

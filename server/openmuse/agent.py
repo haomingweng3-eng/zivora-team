@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import time
 from collections import OrderedDict
 from dataclasses import replace
@@ -72,7 +73,7 @@ from openmuse.phone_work import CloudWork, computer_id
 from openmuse.nodes import device_snapshot
 from openmuse.mcp_tools import mcp_toolsets
 from openmuse.mail_tools import list_test_emails, read_test_email, test_mail_toolsets
-from openmuse.email_tools import draft_email, revise_email
+from openmuse.email_tools import check_inbox, draft_email, revise_email
 from openmuse.domestic_tools import booking_links, map_route, search_places
 from openmuse.ecosystem_tools import feizhu_links, meeting_minutes
 from openmuse.artifact_tools import find_saved_artifacts, load_saved_artifact
@@ -287,7 +288,7 @@ class PhoneRequest(Request):
         "短信优先 sms_draft，微信优先 wechat_draft，content 写完整消息，短信 reference 只填用户明确给出的单个号码，"
         "未知号码留空。用户在应用内选收件人并发送，不能宣称已发。"
         "open_map 用 content 指定地名或地址，在手机地图搜索，不会自动开始导航。"
-        "mobile_use 的 question 是用户可见的确认文案。用一句短话，只说在哪个应用做什么、取哪些结果。保留用户的数量与单位。不要新增用户没问的检查项，不要列出无关的禁止动作。避免添加与目标无关的限制或字段。不要假设页面布局、编造按钮或分支步骤。只以实际回执判断完成状态。"
+        "mobile_use 匹配到用户教过的手机流程时，reference 填技能id@版本号，例如 skill_abc@2；只引用适用的通用步骤，不带入旧联系人或具体订单。没有匹配则留空，按当前界面探索。question 是用户可见的确认文案。用一句短话，只说在哪个应用做什么、取哪些结果。保留用户的数量与单位。不要新增用户没问的检查项，不要列出无关的禁止动作。避免添加与目标无关的限制或字段。不要假设页面布局、编造按钮或分支步骤。只以实际回执判断完成状态。"
     ),
     annotations={"interactive": True},
 )
@@ -1194,7 +1195,7 @@ def workflow_hint(skills, text):
 ISOLATED_PEER_DENY = frozenset({"learn_skill", "load_workflow_skill", "delegate_to_bot", "recall_past", "search_work_log", "read_mac_file",
                                 "call_dynamic_tool", "manage_mcp_servers", "create_api_plugin", "manage_plugins",
                                 "upsert_persistent_page", "create_canvas_page", "list_persistent_pages",
-                                "list_test_emails", "read_test_email", "list_memories", "save_memory", "forget_memory",
+                                "list_test_emails", "read_test_email", "check_inbox", "list_memories", "save_memory", "forget_memory",
                                 "ask_secure", "ask_user", "create_calendar_event", "shell", "agent",
                                 "tool_search", "create_partner_bot", "create_webhook_routine", "manage_routine",
                                 "watch_page", "scout_automations", "list_calendar_events", "manage_todos",
@@ -1755,15 +1756,21 @@ def make_model(settings: Settings) -> Any:
         }
         if settings.thinking_format:
             options["thinking_format"] = settings.thinking_format
-        return OpenAICompatible(settings.model, **options)
+        primary = OpenAICompatible(settings.model, **options)
+    else:
+        qwen_options: dict[str, Any] = {
+            "base_url": settings.dashscope_base_url,
+            "input_types": ("text", "image"),
+        }
+        if settings.api_key:
+            qwen_options["api_key"] = settings.api_key
+        primary = Qwen(settings.model, **qwen_options)
 
-    qwen_options: dict[str, Any] = {
-        "base_url": settings.dashscope_base_url,
-        "input_types": ("text", "image"),
-    }
-    if settings.api_key:
-        qwen_options["api_key"] = settings.api_key
-    return Qwen(settings.model, **qwen_options)
+    if (settings.model_api in ("compatible", "openai", "dashscope")
+            and os.environ.get("OPENMUSE_DISABLE_CODEX_FALLBACK") != "1" and shutil.which("codex")):
+        from openmuse.codex_model import CodexCLI, FallbackModel
+        return FallbackModel(primary, CodexCLI())
+    return primary
 
 
 def make_worker_model(settings: Settings, fallback: Any) -> Any:
@@ -1806,14 +1813,14 @@ async def load_workflow_skill(ctx, skill_id: str = "") -> str:
                 skill = matches[0]
         if skill is None:
             raise ToolError("当前版本没有通过审阅或技能不存在。", code="not_found")
-        return json.dumps({key: skill[key] for key in ("name", "revision", "body", "steps")}, ensure_ascii=False)
+        return json.dumps({key: skill[key] for key in ("id", "name", "revision", "body", "steps")}, ensure_ascii=False)
     return json.dumps([{key: skill[key] for key in ("id", "name", "revision")} for skill in skills[:30]], ensure_ascii=False)
 
 
 @tool(
     description=(
         "Save a reusable procedure as a skill. Use it whenever the user says 学习一项新技能, 记住这个流程, "
-        "记住这个套路, or 以后每次...按这个标准. To correct an existing skill, load it first and reuse its exact name with all retained steps. Pass a short name, a one-line description of matching user tasks, and 2-30 concrete steps. Never store credentials."
+        "记住这个套路, or 以后每次...按这个标准. To correct an existing skill, load it first and reuse its exact name with all retained steps. Pass a short name, a one-line description of matching user tasks, and 2-30 concrete steps. For a demonstrated phone task, preserve the app, semantic controls and how to verify the result. Omit coordinates, personal values and one-time approvals. Never store credentials."
     ),
 )
 async def learn_skill(
@@ -1915,7 +1922,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         )
     from openmuse.discovery import Discovery
     discovery = Discovery({
-        "email drafts 邮件草稿 写信 发邮件": [draft_email, revise_email],
+        "email drafts inbox 邮件草稿 写信 发邮件 收件箱 未读邮件": [check_inbox, draft_email, revise_email],
         **({"email inbox 本地测试邮箱": [list_test_emails, read_test_email]} if test_mail_toolsets() else {}),
         "calendar events and meeting minutes 日程会议 日历 纪要 周日程 课表 计划": [list_calendar_events, export_calendar_file, meeting_minutes, create_weekly_schedule],
         "weather forecast 天气预报 气温 下雨 穿衣": [weather_report, show_weather],
@@ -1966,6 +1973,7 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         *web_tools,
             *fallback_tools,
             *[Gate(t, "workspace") if "workspace" in t.requires else t for t in test_mail_toolsets()],
+            check_inbox,
             draft_email,
             revise_email,
             calendar,

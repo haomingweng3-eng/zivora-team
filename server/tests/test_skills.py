@@ -24,3 +24,21 @@ class SkillTest(unittest.TestCase):
             self.assertEqual(reverted["body"], first["body"])
             self.assertFalse(reverted["reviewed"])
             self.assertEqual([item["revision"] for item in db.skill_revisions(user.id, first["id"])], [3, 2, 1])
+
+    def test_phone_steps_use_only_current_reviewed_user_method(self):
+        from openmuse.api.chats import _phone_method
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / "openmuse.db")
+            self.addCleanup(db.close)
+            user = db.create_user("guide@example.test", "甲", "unused")
+            other = db.create_user("peer@example.test", "乙", "unused")
+            skill = db.save_skill(user.id, "查借阅", "私人说明", ["打开借阅", "看归还日期"], reviewed=True)
+            ref = skill["id"] + "@1"
+            hint = _phone_method(db, user, ref)
+            self.assertIn("看归还日期", hint)
+            self.assertNotIn("私人说明", hint)
+            self.assertEqual(_phone_method(db, other, ref), "")
+            db.save_skill(user.id, "查借阅", "修订", ["个人中心", "待归还"], reviewed=False,
+                          skill_id=skill["id"], expected=1)
+            self.assertEqual(_phone_method(db, user, ref), "")
+            self.assertEqual(_phone_method(db, user, skill["id"] + "@2"), "")

@@ -11,7 +11,10 @@ SERVER_DIR = Path(__file__).resolve().parents[1]
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
-from openmuse.discovery import _INTENT_HINTS  # noqa: E402
+from openmuse.agent import Safety, build_agent  # noqa: E402
+from openmuse.config import load_settings  # noqa: E402
+from work_agent_sdk.models.base import Model  # noqa: E402
+from work_agent_sdk.runtime.turn.tool_search import rank  # noqa: E402
 from openmuse.mcp_bridge import fetch_mcp_app_ui  # noqa: E402
 from openmuse.office_tools import build_chart_png_bytes  # noqa: E402
 from openmuse.research_tools import fetch_github_repo_dossier, parse_github_repo  # noqa: E402
@@ -25,8 +28,11 @@ class GrokParityUpgradesTest(unittest.TestCase):
         self.assertEqual(activity_label("render_data_chart", {}), "正在生成高清数据图表")
         self.assertEqual(activity_label("fetch_mcp_app_ui", {}), "正在加载 MCP 交互界面")
 
-    def test_discovery_prewarm_hints_cover_github_and_chart(self) -> None:
-        matched = {name for name, pat in _INTENT_HINTS if pat.search("分析 https://github.com/a/b 并画温度走势图")}
+    def test_discovery_categories_cover_github_and_chart(self) -> None:
+        agent = build_agent(load_settings(), Model("test"))
+        discovery = next(h.discovery for h in agent.hooks if isinstance(h, Safety))
+        categories = [(label.split()[0], label) for label in discovery.groups]
+        matched = rank("分析 https://github.com/a/b 并画温度走势图", categories, limit=2)
         self.assertIn("visual", matched)
         self.assertIn("canvas", matched)
 

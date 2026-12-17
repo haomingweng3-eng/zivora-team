@@ -1,4 +1,4 @@
-"""Opt-in Codex CLI inference. Only the Zivora runner dispatches proposed actions."""
+"""Codex CLI inference and provider fallback. Only the Zivora runner dispatches proposed actions."""
 import asyncio
 import base64
 import json
@@ -47,6 +47,43 @@ def _failure(events: bytes) -> str:
     return "在线模型没有返回有效结果，请重试。"
 
 
+class FallbackModel(Model):
+    """Switch providers only before the caller has received text or a tool call."""
+
+    def __init__(self, primary: Model, fallback: Model):
+        super().__init__(
+            primary.name, id=primary.id, input_types=primary.input_types,
+            native_tool_search=primary.native_tool_search, native_tools=primary.native_tools,
+            context_window=primary.context_window, max_output_tokens=primary.max_output_tokens,
+            thinking_levels=primary.thinking_levels, structured_output=primary.structured_output,
+            max_image_edge=primary.max_image_edge, max_image_bytes=primary.max_image_bytes,
+            screen_coordinates=primary.screen_coordinates, max_retries=0,
+        )
+        self.native_style = primary.native_style
+        self.structured_output_with_tools = primary.structured_output_with_tools
+        self.error_codes = primary.error_codes
+        self.primary = primary
+        self.fallback = fallback
+
+    async def stream(self, request):
+        started = False
+        try:
+            async for delta in self.primary.stream(request):
+                if isinstance(delta, (TextDelta, ToolCallDelta)):
+                    started = True
+                yield delta
+            return
+        except Exception as exc:
+            if started:
+                raise
+            logging.getLogger(__name__).warning(
+                "%s failed before output (%s), switching to %s",
+                self.primary.name, type(exc).__name__, self.fallback.name,
+            )
+        async for delta in self.fallback.stream(request):
+            yield delta
+
+
 class CodexCLI(Model):
     def __init__(self):
         super().__init__("codex-cli", input_types=("text", "image"), native_tool_search=False, max_retries=0)
@@ -76,10 +113,12 @@ class CodexCLI(Model):
             (root / "schema.json").write_text(json.dumps(SCHEMA))
             # The CLI has its own reasoning default. Respect lightweight requests
             # (notably the synchronous memory pass) without reducing deep work.
+            model = os.environ.get("OPENMUSE_CODEX_MODEL", "").strip()
+            model_args = ["-m", model] if model else []
             effort = ["-c", 'model_reasoning_effort="low"'] if request.thinking in ("off", "low") else []
             started = time.monotonic()
             process = await asyncio.create_subprocess_exec(
-                "codex", "exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+                "codex", "exec", *model_args, "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
                 "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec",
                 "-c", 'web_search="disabled"', *effort, "--output-schema", "schema.json", "-o", "reply.json", *image_args, "-",
                 cwd=root, env={k: os.environ[k] for k in ("HOME", "PATH", "LANG", "TMPDIR") if k in os.environ},
