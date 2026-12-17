@@ -142,6 +142,8 @@ _STATIC_LABELS: dict[str, str] = {
     "load_workflow_skill": "正在加载已学技能",
     "scout_automations": "正在扫描可自动化工作流",
     "create_partner_bot": "正在创建协作伙伴 Bot",
+    "browse_templates": "正在浏览伙伴模板市场",
+    "generate_image": "正在生成视觉图片",
     "list_remote_mcp_tools": "正在发现远程 MCP 工具",
     "call_remote_mcp_tool": "正在调用外部 MCP 服务",
     "fetch_mcp_app_ui": "正在加载 MCP 交互界面",

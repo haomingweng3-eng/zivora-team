@@ -70,7 +70,8 @@ from openmuse.office_tools import (
     render_data_chart,
 )
 from openmuse.productivity_tools import create_project_board, create_zip, inspect_zip, manage_todos
-from openmuse.automation_scout import create_partner_bot, scout_automations
+from openmuse.automation_scout import browse_templates, create_partner_bot, scout_automations
+from openmuse.media_tools import generate_image
 from openmuse.pages_store import create_canvas_page, list_persistent_pages, upsert_persistent_page
 from openmuse.research_tools import deep_research, inspect_github_repo, read_github_source, search_images, search_papers
 from openmuse.plugin_runtime import create_api_plugin, manage_plugins
@@ -2110,8 +2111,8 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         "canvas interactive page web app private saved progress steps quiz 可点击 分步 练习 交互页面 应用 画布互动页面 看板 仪表盘 图表 可视化 预算 持久化主页 高清图 走势图": [create_canvas_page, upsert_persistent_page, list_persistent_pages, create_interactive_chart, render_data_chart, create_project_board, create_budget_planner],
         "office documents pptx xlsx docx pdf zip 办公文档 演示文稿 幻灯片 表格 报告 压缩包": [create_pptx, create_xlsx, create_docx, create_pdf, inspect_zip, create_zip],
         "todos tasks 待办 清单 任务列表": [manage_todos],
-        "visual academic research images papers github deep 深度研究 图片搜索 配图 论文 文献 github 开源 仓库 arXiv": [deep_research, inspect_github_repo, search_images, search_papers],
-        "learn workflow bot creator 学习技能 记住流程 套路 创建伙伴 模板": [learn_skill, create_partner_bot],
+        "visual academic research images papers github deep 深度研究 图片搜索 配图 生图 海报 画图 论文 文献 github 开源 仓库 arXiv": [deep_research, inspect_github_repo, search_images, generate_image, search_papers],
+        "learn workflow bot creator template market 学习技能 记住流程 套路 创建伙伴 模板 市场 克隆": [learn_skill, browse_templates, create_partner_bot],
         "video 视频 B站 热榜": [bilibili],
     })
     discovery.tools_by_name.update({t.name: t for t in web_fallbacks})

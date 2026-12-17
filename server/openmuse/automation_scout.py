@@ -171,8 +171,31 @@ async def scout_automations(ctx) -> str:
 
 @tool(
     description=(
+        "Browse the Zivora Bot Template Market catalog by optional category or keyword. "
+        "Returns template slugs, roles, starter skills, routines, and sample prompts so the user can clone one with create_partner_bot."
+    )
+)
+async def browse_templates(
+    ctx,
+    category: Annotated[str, Field(description="Optional category filter, e.g. '科研学术', '生活服务', '个人办公', '主动智能'")] = "",
+    query: Annotated[str, Field(description="Optional keyword filter")] = "",
+) -> str:
+    items = list_templates(category=category, query=query)
+    if not items:
+        all_cats = "、".join(sorted({t["category"] for t in list_templates()}))
+        return f"未找到匹配的模板。当前可选分类：{all_cats}。"
+    lines = [f"共找到 {len(items)} 个 Zivora 伙伴模板（角色外观与能力完全解耦，可直接克隆）："]
+    for idx, t in enumerate(items, 1):
+        skills = [s["name"] for s in (t.get("starter_skills") or [])]
+        sk_note = f" · 预装技能：{'、'.join(skills)}" if skills else ""
+        lines.append(f"{idx}. **{t['name']}** (`{t['slug']}`, {t['category']}) — {t['tagline']}{sk_note}")
+    return "\n".join(lines)
+
+
+@tool(
+    description=(
         "Create a new specialized partner Bot (Dr. Eggbot pattern) either from a built-in Zivora template "
-        "(template_slug, e.g. 'researchy', 'automation-scout', 'focus-time-defender', 'projects-manager') "
+        "(template_slug, e.g. 'researchy', 'automation-scout', 'focus-time-defender', 'projects-manager', 'shopping-advisor', 'finance-coach', 'tinkabot', 'flora-tracker') "
         "or from custom natural-language name, specialty, and instructions. Appearance is decoupled from capability."
     )
 )
@@ -182,6 +205,7 @@ async def create_partner_bot(
     specialty: Annotated[str, Field(description="One-line specialty summary", max_length=180)] = "",
     instructions: Annotated[str, Field(description="Behavior instructions for the new bot", max_length=4000)] = "",
     template_slug: Annotated[str, Field(description="Optional template slug from /api/templates")] = "",
+    install_routines: Annotated[bool, Field(description="If true, also import template starter routines (paused for review)")] = False,
 ) -> str:
     user_id = await _resolve_user_id(ctx)
     db = app_state().db
@@ -200,15 +224,31 @@ async def create_partner_bot(
     )
     chat = db.create_chat(user_id, title=final_name, bot_id=bot["id"])
     installed_skills: list[str] = []
+    installed_routines: list[str] = []
     if tpl:
         existing_names = {s["name"] for s in db.skills(user_id)}
         for sk in tpl.get("starter_skills") or []:
             if sk["name"] not in existing_names:
                 db.save_skill(user_id, sk["name"], sk["body"], sk["steps"], reviewed=True)
                 installed_skills.append(sk["name"])
-    skill_note = f"（已附带技能：{'、'.join(installed_skills)}）" if installed_skills else ""
+        if install_routines and tpl.get("starter_routines"):
+            from openmuse import routines
+            con = routines._connect(str(app_state().settings.database))
+            try:
+                for rt in tpl["starter_routines"]:
+                    created = routines.create(con, user_id, chat.id, rt["name"], rt["prompt"], rt["schedule"])
+                    routines.set_enabled(con, created["id"], False)
+                    installed_routines.append(created["name"])
+            finally:
+                con.close()
+    extras = []
+    if installed_skills:
+        extras.append(f"预装技能：{'、'.join(installed_skills)}")
+    if installed_routines:
+        extras.append(f"预配例行任务（默认暂停待启用）：{'、'.join(installed_routines)}")
+    extra_note = f"（{'；'.join(extras)}）" if extras else ""
     avail = ", ".join(t["slug"] for t in list_templates())
     return (
-        f"已创建新伙伴「{final_name}」（bot_id={bot['id']}，chat_id={chat.id}），专长：{final_specialty}{skill_note}。"
+        f"已创建新伙伴「{final_name}」（bot_id={bot['id']}，chat_id={chat.id}），专长：{final_specialty}{extra_note}。"
         f"现在可以直接在左侧列表点开对话，或用 delegate_to_bot 委派任务。（可用模板：{avail}）"
     )

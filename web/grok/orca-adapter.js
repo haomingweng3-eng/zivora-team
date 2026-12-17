@@ -880,6 +880,8 @@
     if (tool === 'show_places') return mapActivity('working', 'set_status', { text: '正在整理地点卡片' });
     if (tool === 'show_events') return mapActivity('working', 'set_status', { text: '正在整理活动与展览卡' });
     if (tool === 'show_spending') return mapActivity('working', 'set_status', { text: '正在整理消费与预算卡' });
+    if (tool === 'browse_templates') return mapActivity('working', 'set_status', { text: '正在浏览伙伴模板市场' });
+    if (tool === 'generate_image') return mapActivity('working', 'set_status', { text: '正在生成视觉图片' });
     if (tool === 'show_reservation') return mapActivity('working', 'set_status', { text: '正在整理预约信息卡' });
     if (tool === 'show_car_rentals') return mapActivity('working', 'set_status', { text: '正在对比租车方案' });
     if (tool === 'daily_briefing') return mapActivity('working', 'set_status', { text: '正在汇总你的今日简报' });
