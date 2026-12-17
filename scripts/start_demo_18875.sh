@@ -39,19 +39,10 @@ fi
 
 mkdir -p "$HOME/.orca"
 export NO_PROXY=localhost,127.0.0.1
+export KMP_DUPLICATE_LIB_OK=TRUE
 export OMP_NUM_THREADS=1
-base_url="${OPENMUSE_BASE_URL:-${DASHSCOPE_COMPATIBLE_URL:-}}"
 if [[ "${ZIVORA_INFERENCE:-}" == codex-cli || "${OPENMUSE_MODEL_API:-}" == codex-cli ]]; then
   export OPENMUSE_MODEL_API=codex-cli OPENMUSE_MODEL=codex-cli OPENMUSE_WORKER_MODEL=codex-cli
-elif [[ "$base_url" =~ ^https?://api[.]deepseek[.]com(:[0-9]+)?(/|$) ]]; then
-  export OPENMUSE_MODEL_API="${OPENMUSE_MODEL_API:-compatible}"
-  if [[ "${OPENMUSE_MODEL:-deepseek-flash}" == deepseek-flash ]]; then
-    export OPENMUSE_MODEL=deepseek-v4-pro
-    if [[ "${ZIVORA_FAST_ONLY:-0}" == 1 ]]; then export OPENMUSE_MODEL=deepseek-flash; fi
-    if [[ "${OPENMUSE_WORKER_MODEL:-deepseek-flash}" == deepseek-flash ]]; then
-      export OPENMUSE_WORKER_MODEL="$OPENMUSE_MODEL"
-    fi
-  fi
 fi
 export OPENMUSE_DEMO_OPEN=1
 export OPENMUSE_DEMO_EMAIL="${OPENMUSE_DEMO_EMAIL:-availability-probe@example.test}"

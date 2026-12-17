@@ -118,8 +118,8 @@ HTML
 OPENMUSE_API_KEY=$key
 OPENMUSE_MODEL_API=compatible
 OPENMUSE_BASE_URL=https://api.deepseek.com/v1
-OPENMUSE_MODEL=deepseek-v4-pro
-OPENMUSE_WORKER_MODEL=deepseek-v4-pro
+OPENMUSE_MODEL=deepseek-flash
+OPENMUSE_WORKER_MODEL=deepseek-flash
 OPENMUSE_NODE=device
 OPENMUSE_DEVICE_LOCATION=cloud
 OPENMUSE_DEVICE_WORKSPACE=$device_home/OpenMuse/workspace
