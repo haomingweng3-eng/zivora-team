@@ -321,6 +321,8 @@ class Segment:
                 if agent.max_steps is not None and turn.model_steps >= agent.max_steps:
                     return await self._settle("max_steps")
                 message = await ModelStep(self).call()
+                if message is None:  # superseded before any tool call was registered
+                    continue
             if message.tool_calls:
                 continue
             if self._dsml_retries < MAX_DSML_RETRIES and _TOOL_MARKUP.search(message.text or ""):
@@ -340,13 +342,15 @@ class Segment:
                 continue
             return "completed"
 
-    async def _drain_steering(self) -> int:
+    async def _drain_steering(self, *, explicit_only: bool = False) -> int:
         """Drain queued user steering messages between tool batches (grok-build/nanoMuse style)."""
         worker = self.worker
         drained: list[Any] = []
         async with worker.queue_lock:
             items = await worker.queued_items()
             for item in items:
+                if explicit_only and not item.metadata.get("allow_steering"):
+                    continue
                 if item.source == "user" and (not item.id.startswith("sub_") or
                                               self.info.source == "user" and item.metadata.get("allow_steering")):
                     drained.append(item)

@@ -20,7 +20,7 @@ logger = logging.getLogger("openmuse")
 router = APIRouter()
 
 POINTER = {"left_click", "double_click", "right_click", "mouse_move"}
-ACTIONS = POINTER | {"scroll", "type", "key", "navigate"}
+ACTIONS = POINTER | {"left_click_drag", "scroll", "type", "key", "navigate"}
 
 
 class LiveViewError(Exception):
@@ -28,6 +28,11 @@ class LiveViewError(Exception):
 
 
 def _browser_args(action: str, message: dict[str, Any]) -> dict[str, Any]:
+    if action == "left_click_drag":
+        return {
+            "from": {"type": "coordinate", "x": int(message["startX"]), "y": int(message["startY"])},
+            "target": {"type": "coordinate", "x": int(message["x"]), "y": int(message["y"])},
+        }
     if action in POINTER:
         return {"target": {"type": "coordinate", "x": int(message["x"]), "y": int(message["y"])}}
     if action == "scroll":
@@ -42,6 +47,11 @@ def _browser_args(action: str, message: dict[str, Any]) -> dict[str, Any]:
 
 
 def _computer_args(action: str, message: dict[str, Any]) -> dict[str, Any]:
+    if action == "left_click_drag":
+        return {
+            "start_coordinate": [int(message["startX"]), int(message["startY"])],
+            "coordinate": [int(message["x"]), int(message["y"])],
+        }
     if action in POINTER:
         return {"coordinate": [int(message["x"]), int(message["y"])]}
     if action == "scroll":

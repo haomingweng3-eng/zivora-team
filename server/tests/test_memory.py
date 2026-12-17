@@ -569,6 +569,34 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
                      "明天要去医院怎么办？", "工作室搬家了，之前的地址还能用吗？"):
             self.assertFalse(_read_only_question(text))
         self.assertTrue(_read_only_question("按我的偏好，哪种方式合适？"))
+        self.assertTrue(_read_only_question("刚才群里一共多少钱，几点开场，谁核对的？"))
+        self.assertTrue(_read_only_question("上次定的哪家酒店，住几天？"))
+        self.assertFalse(_read_only_question("刚才说好住两天，多少钱？"))
+        self.assertFalse(_read_only_question("刚才订了几天酒店，怎么报销？"))
+        self.assertFalse(_read_only_question("会费多少，我以后想用现金，谁收钱？"))
+
+    async def test_history_with_learning_paused(self):
+        bot = self.db.ensure_guide_bot(self.user.id)
+        self.db.add_chat("guide", self.user.id, "总管", bot_id=bot["id"])
+        self.db.update_settings(self.user.id, {"memory_auto": False})
+        with patch("openmuse.recall.guide_history", return_value=[]) as lookup, patch("openmuse.agent.reconcile") as learn:
+            await self.model_input("guide", UserMessage(text="上次酒店订的哪家？", turn_id="lookup"))
+            lookup.assert_called_once()
+            learn.assert_not_awaited()
+            self.db.update_settings(self.user.id, {"memory": False})
+            await self.model_input("guide", UserMessage(text="刚才的酒店叫什么？", turn_id="disabled"))
+            lookup.assert_called_once()
+
+    async def test_preview_does_not_become_a_commitment(self):
+        from openmuse.continuity import schedule_preview
+        self.db.add_chat("draft", self.user.id, "预览", bot_id=self.docs)
+        model = SimpleNamespace(generate=AsyncMock(return_value="{}"))
+        with patch("openmuse.agent.make_model", return_value=model):
+            prompt = await self.model_input("draft", UserMessage(
+                text="只按这些资料整理出差行程，周一开会，暂不加入日程。", turn_id="draft1"))
+            self.assertIn("仅预览", prompt)
+            model.generate.assert_not_awaited()
+        self.assertFalse(schedule_preview("只用这几条，帮我记住，别写进系统日历。"))
 
     def test_model_errors_only_use_provider_error_events(self):
         from openmuse.codex_model import _failure
@@ -578,6 +606,34 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         message = _failure((error + "\n" + agent).encode())
         self.assertIn("连接", message)
         self.assertNotIn("PRIVATE", message)
+
+    async def test_local_availability_is_fresh_private_and_does_not_skip_changes(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from openmuse.calendar_tools import _save_events
+        from openmuse.state import app_state
+
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        app_state().settings.model_api = "compatible"
+        self.db.add_chat("check", self.user.id, "核对时间", bot_id=self.docs)
+        self.db.write_memory(self.user.id, None, "借书", f"{today} 13:00", "个人安排")
+        event = dict(title="工作坊", start=f"{today}T15:00", end=f"{today}T17:00", notes="PRIVATE-NOTE")
+        _save_events(self.user.id, [event])
+        _save_events(self.other.id, [dict(event, title="OTHER-ACCOUNT")])
+        question = UserMessage(text="今天下午有空吗？", turn_id="free")
+        model = SimpleNamespace(generate=AsyncMock(return_value="{}"))
+        with patch("openmuse.agent.make_model", return_value=model), patch("openmuse.api.memory._choices", return_value=[]):
+            prompt = await self.model_input("check", question)
+            self.assertIn("工作坊", prompt)
+            self.assertIn("借书", prompt)
+            self.assertNotIn("PRIVATE-NOTE", prompt)
+            self.assertNotIn("OTHER-ACCOUNT", prompt)
+            _save_events(self.user.id, [])
+            self.assertNotIn("工作坊", await self.model_input("check", question))
+            model.generate.assert_not_awaited()
+            for i, text in enumerate(["今天发布会改到下午，晚上有空吗？", "明早开会，周末有空吗？"]):
+                await self.model_input("check", UserMessage(text=text, turn_id=f"change{i}"))
+            self.assertEqual(model.generate.await_count, 2)
 
     async def test_read_only_question_skips_only_redundant_memory_inference(self):
         from openmuse.state import app_state

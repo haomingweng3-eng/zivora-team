@@ -47,6 +47,38 @@ class RecallTest(unittest.TestCase):
             os.environ["OPENMUSE_DATA_DIR"] = self._old_dir
         self._tmp.cleanup()
 
+    def test_guide_personal_history_matches_exact_project_and_excludes_private_threads(self):
+        from types import SimpleNamespace
+        guide = SimpleNamespace(id="c_cur", user_id=1, bot_id="bot_guide_1", hidden=False, member_ids=[])
+        runner_db, app_db = recall._paths()
+        with sqlite3.connect(app_db) as db:
+            for name, owner, hidden in [("project",1,0), ("similar",1,0), ("foreign",2,0), ("hidden",1,1)]:
+                db.execute("INSERT INTO chats VALUES (?,?,?,?,?,?)", (name, owner, name, "b2", hidden, "[]"))
+        with sqlite3.connect(runner_db) as db:
+            def add(cid, text):
+                db.execute("INSERT INTO events(session_id, ts, type, data) VALUES(?,?,?,?)",
+                           (cid, time.time(), "message_completed",
+                            json.dumps({"message":{"role":"user","content":text}}, ensure_ascii=False)))
+            add("project", "Aqua-8展架选了木料")
+            add("project", "最后换成竹板，因为重量更轻")
+            add("similar", "Aqua-80展架保留钢板")
+            add("foreign", "Aqua-8展架别的账户")
+            add("hidden", "Aqua-8展架内部草案")
+            query = "之前Aqua-8展架为什么换材料？"
+            db.commit()
+            hits = recall.guide_history(None, guide, query)
+            self.assertEqual(len(hits), 1)
+            self.assertIn("竹板", hits[0]["history"])
+            self.assertFalse(recall.guide_history(None, guide, "群里之前Aqua-8展架为什么换材料？"))
+            for repeat in ("c1", "c2"):
+                add(repeat, query)
+            db.commit()
+            self.assertIn("竹板", recall.guide_history(None, guide, query)[0]["history"])
+            db.execute("DELETE FROM events WHERE session_id IN ('c1','c2') AND data LIKE '%Aqua-8%'")
+            add("project", "仅限本对话，方案仍有变更")
+            db.commit()
+            self.assertFalse(recall.guide_history(None, guide, query))
+
     def test_guide_room_history_preserves_changes_and_excludes_hidden_notes(self):
         runner_db, app_db = recall._paths()
         with sqlite3.connect(app_db) as app:
@@ -75,6 +107,7 @@ class RecallTest(unittest.TestCase):
         chat = SimpleNamespace(id="c_cur", user_id=1, bot_id="bot_guide_1", hidden=False, member_ids=[])
         query = "包车费用上次怎么算的？"
         self.assertIn("现在六百", recall.guide_history(None, chat, query)[0]["history"])
+        self.assertIn("现在六百", recall.guide_history(None, chat, "刚才群里包车费用最后一版是多少？")[0]["history"])
         self.assertFalse(recall.guide_history(None, chat, "包车费用一般是多少？"))
         chat.bot_id = "b1"
         self.assertFalse(recall.guide_history(None, chat, query))
@@ -82,6 +115,19 @@ class RecallTest(unittest.TestCase):
         self.assertFalse(recall.guide_history(None, chat, query))
         page = recall.user_evidence(1, "room", include_rooms=True)
         self.assertEqual([m["text"] for m in page["messages"]], ["帮我算包车费用", "改成两辆车"])
+        first, second = page["messages"]
+        from unittest.mock import Mock
+        db = Mock()
+        db.correction_for_choice.return_value = None
+        db.room_progress.return_value = [
+            dict(root_turn=first["id"], name="预算", state="delivered", outcome="completed"),
+            dict(root_turn=second["id"], name="预算", state="cancelled", outcome=None)]
+        details = recall.user_evidence(1, "room", request_id=first["id"], include_rooms=True, choice_db=db)
+        self.assertEqual(details["request_assignments"][0]["status"], "已完成")
+        self.assertEqual(details["messages"][0]["assignments"][0]["status"], "已停止处理")
+        self.assertEqual(details["messages"][0]["text"], "改成两辆车")
+        history = recall.search_past(1, "包车", choice_db=db, include_rooms=True)[0]["text"]
+        self.assertIn("改成两辆车\n[该条分工状态] 预算：已停止处理", history)
         with sqlite3.connect(runner_db) as runner:
             add("room", "room_prompt", text="仅此对话，包车预算有变")
         self.assertFalse(recall.search_past(1, "包车", include_rooms=True))

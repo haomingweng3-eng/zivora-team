@@ -6,11 +6,14 @@ import hashlib
 import json
 import logging
 import re
+import time
+from collections import OrderedDict
 from pathlib import PurePosixPath
 from typing import Any, Literal
 from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
+import httpx
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -174,6 +177,12 @@ async def _kickstart_greeting(user: User, chat: Chat, bot: dict[str, Any]) -> No
 
 @router.post("/chats")
 async def new_chat(request: Request, body: ChatIn | None = None, user: User = CurrentUser):
+    if body:
+        # A restored client can open the built-in guide before GET /bots.
+        from openmuse.collaboration import guide_id
+        guide = guide_id(user.id)
+        if body.bot_id == guide or guide in body.member_ids:
+            app_state().db.ensure_guide_bot(user.id)
     if body and body.phone_task_id:
         if not body.phone or body.member_ids or body.kickstart:
             raise HTTPException(422, "手机任务只能绑定个人会话")
@@ -333,7 +342,7 @@ async def chat_messages(chat_id: str, limit: int = 200, user: User = CurrentUser
             continue
         item = {"id": message.id, "role": role, "turn_id": message.turn_id, "text": text[:8000], "tool": getattr(message, "tool_name", "") or ""}
         if view:
-            for field in ("client_message_id", "images", "files"):
+            for field in ("client_message_id", "client_surface", "images", "files"):
                 if view.get(field):
                     item[field] = view[field]
         # 群聊里成员身份是通过 user 消息注入的：「（群聊）你现在以群成员「X」的身份回应」
@@ -672,18 +681,21 @@ async def _post_message(chat: Chat, body: MessageIn, user: User, room_digest=Non
                     if not clean:
                         continue
                     if entry.role == "user" or getattr(entry, "kind", "") == "openmuse.room_prompt":
-                        prompts.append(clean[:900])
+                        prompts.append((entry.id, clean[:900]))
                     elif not view.get("earlier_request"):
                         replies.append(f"{author}：{clean[:650]}")
             # Preserve the brief independently of the number of intervening replies.
-            brief = prompts[:1] + prompts[1:][-9:]
+            from openmuse.recall import progress_note, room_progress
+            selected = prompts[:1] + prompts[1:][-9:]
+            progress = room_progress(state.db, user.id, chat.id, [mid for mid, _ in selected])
+            brief = [text + progress_note(progress.get(mid)) for mid, text in selected]
             context = ("以用户记录为准，后续更正优先。成员意见仅供参考。用户记录：\n"
                        + "\n".join(brief) + "\n近期成员意见：\n" + "\n".join(replies[-3:]))
             if len(peers) == len(called):
                 if message.id not in recorded:
                     visible = converter.message(message)
                     data = {"text": text, "files": visible["files"], "images": visible["images"],
-                            "client_message_id": message.client_message_id}
+                            "client_message_id": message.client_message_id, "client_surface": message.client_surface}
                     reference = ""
                     if body.attachments:
                         # The host also needs the original evidence for later questions,
@@ -694,7 +706,7 @@ async def _post_message(chat: Chat, body: MessageIn, user: User, room_digest=Non
                         data=data, for_model="Earlier room question already assigned to peers: " + text + reference))
             else:
                 content.append(TextPart(text=ui.NOTE_PREFIX + "其他被点名的成员已独立接收任务，只回答你负责的部分，不重复委派。"))
-                await session.send(UserMessage(id=message.id, content=content),
+                await session.send(message.model_copy(update={"content": content}),
                                    idempotency_key=f"room:{body.client_message_id}" if room_digest else None).queued()
             item = None
             for member in peers:
@@ -990,10 +1002,27 @@ def _terminal_run(chat_id: str, activity: str) -> dict | None:
             "error": {"message": last["error"] or ""} if last["status"] in ("error", "rejected") else None}
 
 
+# Only request ids and timestamps, never the phone screen or model inputs.
+_phone_activity: OrderedDict[tuple[str, str], tuple[float, int]] = OrderedDict()
+
+
+def _observe_phone_step(chat_id: str, request_id: str):
+    key = (chat_id, request_id)
+    _, count = _phone_activity.pop(key, (0, 0))
+    _phone_activity[key] = (time.monotonic(), count + 1)
+    if len(_phone_activity) > 256:
+        _phone_activity.popitem(last=False)
+
+
 async def _work_state(session, info):
     # Only expose user-facing questions. The owning root routes answers to descendants.
     pending = await session.pending()
     requests = [dict(ui.request(item), session_id=item.session_id) for item in pending if item.answered_by == "user"]
+    for item in requests:
+        if item["type"] == "PhoneRequest" and item["data"].get("source") == "mobile_use":
+            stamp, count = _phone_activity.get((session.id, item["id"]), (0, 0))
+            if count and time.monotonic() - stamp < 45:
+                item["phone_observations"] = count
     workers = [{"id": thread_id(item), "agent": "cloud_computer", "name": "工作电脑",
                 "activity": app_state().relay.cloud.status.get(item.id, "queued"), "queued": 0}
                for item in pending if item.type == "CloudWork"]
@@ -1022,9 +1051,19 @@ async def _work_state(session, info):
         workers.append({"id": "wrap_" + batch["root_turn"], "agent": "peer", "name": "汇总",
                         "activity": "summarizing", "queued": 0})
     activity = ("waiting" if requests else "running" if workers or info.queued else info.activity)
+    settlement = _terminal_run(session.id, activity)
+    if activity == "idle" and (chat := app_state().db.chat(session.id)) and chat.member_ids:
+        # Peer-only prompts never start a host run. Its previous settlement may
+        # belong to an unrelated request, even after reconnecting to the room.
+        latest = next((m for m in reversed(await session.history()) if m.role == "user"
+                       or getattr(m, "kind", "") == "openmuse.room_prompt"), None)
+        if latest and app_state().db.room_request_cancelled(session.id, latest.id):
+            settlement = {"turn_id": latest.id, "state": "stopped", "error": None}
+        elif getattr(latest, "kind", "") == "openmuse.room_prompt":
+            settlement = None
     return {"activity": activity, "workers": workers, "requests": requests,
             "phone_task_id": info.metadata.get("phone_task_id"),
-            "settlement": _terminal_run(session.id, activity)}
+            "settlement": settlement}
 
 
 @router.get("/chats/{chat_id}/status")
@@ -1086,6 +1125,7 @@ async def phone_step(chat_id: str, request_id: str, request: Request, body: dict
         raise HTTPException(422, "无效的手机操作请求")
     if not isinstance(messages[0],dict) or not isinstance(messages[0].get("content"),str):
         raise HTTPException(422, "缺少操作上下文")
+    _observe_phone_step(chat_id, request_id)
     hint = _phone_method(app_state().db, user, reference)
     if hint and isinstance(messages[1], dict) and isinstance(messages[1].get("content"), str):
         messages[1]["content"] += hint
@@ -1093,18 +1133,34 @@ async def phone_step(chat_id: str, request_id: str, request: Request, body: dict
         "历史操作仅在应用、目标和当前控件均匹配时参考。参数只取本次要求，不复用历史收件人、金额、坐标或许可。"
         "入口变化时，根据当前控件含义寻找可逆路径，观察变化后再继续。未获本次授权不得提交。"
 
+        "信息查询时先检查当前页面是否已经有答案。已有相关候选时优先返回实际可见内容，缺项注明未显示，不要为了凑齐字段反复滚动。"
+        "区分单件、组合、起售价和附条件优惠。不要把搜索词当商品名称，用户只问一项时优先返回最相关的一项。"
         "执行前和结束前均比较完整目标与观察值。若用户要求设置目标值，已有非目标值仅是起点。"
         "读到当前值不等于设置完成。不能可靠完成时用 handoff 并说明差异。"
         "页面已给出最新控件，避免连续调用 screen。同屏连续输入优先按稳定文字或控件 ID 分批完成。"
     )
-    response = await request.app.state.phone_client.post("https://api.deepseek.com/v1/chat/completions",
-        headers={"Authorization": "Bearer " + config.api_key},
-        json={"model": "deepseek-flash", "messages": messages, "tools": tools, "tool_choice": "auto",
-              "temperature": 0.1, "thinking": {"type": "enabled"}, "reasoning_effort": "low", "max_tokens": 2000})
-    if not response.is_success:
-        raise HTTPException(502, "手机操作模型未响应")
-    await check_request()
-    return response.json()
+    return await _plan_phone_action(request.app.state.phone_client, config.api_key, messages, tools, check_request)
+
+
+async def _plan_phone_action(client, api_key, messages, tools, check_request):
+    """Retry inference only. Never replay a gesture, and stay below Android's 45s timeout."""
+    payload = {"model": "deepseek-flash", "messages": messages, "tools": tools, "tool_choice": "auto",
+               "temperature": 0.1, "thinking": {"type": "disabled"}, "max_tokens": 1200}
+    for attempt in range(2):
+        if attempt:
+            await check_request()
+        try:
+            async with asyncio.timeout(17):
+                response = await client.post("https://api.deepseek.com/v1/chat/completions",
+                    headers={"Authorization": "Bearer " + api_key}, json=payload)
+        except (httpx.TransportError, TimeoutError):
+            continue
+        if response.is_success:
+            await check_request()
+            return response.json()
+        if response.status_code not in (502, 503, 504):
+            break
+    raise HTTPException(502, "暂时没能分析当前页面，手机操作已暂停。")
 
 
 class AnswerIn(BaseModel):

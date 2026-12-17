@@ -174,6 +174,7 @@
   .zivora-tide:has(>button):not([hidden]) {height:48px}
   .zivora-tide>button {pointer-events:auto;min-height:44px;min-width:60px;margin-left:auto;font-weight:600;color:inherit}
   :root[data-compact-input] {--nav-height:0px;--safe-bottom:0px}
+  :root[data-orca-drawer] .orca-reach,
   :root[data-compact-input] .orca-reach {display:none}
   #root {
     position:fixed;inset:var(--safe-top) 0 calc(var(--safe-bottom) + var(--nav-height));
@@ -293,5 +294,14 @@
 
 .z-room-computer>header strong{flex:1;padding-left:8px;font:500 16px system-ui}
 .z-room-computer .z-frame-pan{position:absolute;inset:0;display:flex;overflow:auto;overscroll-behavior:contain}
-.z-room-computer .z-frame-pan.zoomed canvas{flex:none;width:300%!important;height:auto!important;max-width:none;align-self:flex-start;margin:auto 0}
+.z-room-computer .z-frame-pan.zoomed canvas{touch-action:auto!important;flex:none;width:300%!important;height:auto!important;max-width:none;align-self:flex-start;margin:auto 0}
 .z-room-computer .zivora-switch{min-height:44px}
+
+.sand-message table.z-product-list{display:block;width:100%;border:0}
+.z-product-list thead{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+.z-product-list tbody{display:grid;gap:10px}
+.z-product-list tbody tr{display:grid;grid-template-columns:1fr auto;gap:5px 12px;padding:14px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:16px}
+.z-product-list tbody tr td{padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
+.z-product-list td:first-child{font-weight:600}
+.z-product-list td:nth-child(2){font-size:1.08em;font-weight:650}
+.z-product-list td:nth-child(n+3){font-size:.88em;opacity:.75}

@@ -378,6 +378,14 @@ class CollaborationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("七人已核对", revised)
         self.assertIn("还缺车次", revised)
         self.assertNotIn("十人已核对", revised)
+        with patch("openmuse.api.common.open_session", AsyncMock(return_value=session)), patch("openmuse.agent.make_model") as make:
+            make.return_value.generate = AsyncMock(return_value="新反馈确认了七人，车次待定。")
+            await summarize_delegations(SimpleNamespace(db=db, settings=None), batch)
+            payload = make.return_value.generate.await_args.args[0]
+            self.assertNotIn("十人已核对", payload)
+            self.assertIn("七人已核对", payload)
+            import json
+            self.assertEqual(json.loads(payload)["未重新核验的伙伴"], ["餐饮"])
         text = render_briefing({"summary":"已生成表格 (artifact ID: up_demo)，产物ID：up_demo。\n文件编号：up_other",
                                 "files":[{"id":"up_demo","name":"排期.csv"}], "outcome":"completed"})
         self.assertNotIn("up_demo", text)
@@ -402,7 +410,8 @@ class CollaborationTest(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(db.close)
             owner = db.create_user("room@example.test", "甲", "unused")
             bots = [db.add_bot(owner.id, name, "orb", "#44aa88")["id"] for name in ("总管", "排期", "物资")]
-            state = AppState(SimpleNamespace(data_dir=Path(tmp), timezone="Asia/Shanghai"), db, relay=Mock())
+            state = AppState(SimpleNamespace(database=Path(tmp) / "test.db", data_dir=Path(tmp), timezone="Asia/Shanghai"), db, relay=Mock())
+            state.relay.last_seq.return_value = 0
             set_app_state(state)
             self.addCleanup(set_app_state, None)
             app = FastAPI()
@@ -414,7 +423,7 @@ class CollaborationTest(unittest.IsolatedAsyncioTestCase):
                 db.add_chat(session.id, owner.id, "露营", bot_id=bots[0], member_ids=[*bots, extra])
                 path = f"/api/chats/{session.id}"
                 nonce = uuid4().hex
-                payload = dict(text="@排期 核对时间，@物资 看看装备", client_message_id=nonce)
+                payload = dict(text="@排期 核对时间，@物资 看看装备", client_message_id=nonce, client_surface="mobile")
                 async def interrupt(*args, **kwargs):
                     if args[2] == bots[2]:
                         raise ConnectionError("interrupted")
@@ -433,6 +442,9 @@ class CollaborationTest(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(mid)
                     self.assertEqual([r.json()["message_id"] for r in results], [mid, mid])
                     self.assertEqual([m.id for m in await session.history()], [mid])
+                    stored = (await client.get(path + "/messages")).json()["messages"][0]
+                    self.assertEqual(stored["client_surface"], "mobile")
+                    self.assertEqual(stored["client_message_id"], nonce)
                     self.assertCountEqual([d["target_bot"] for d in db.pending_delegations()], bots[1:])
                     conflict = await client.post(path+"/messages", json=dict(payload, text="换个计划"))
                     self.assertEqual(conflict.status_code, 409)
@@ -456,6 +468,15 @@ class CollaborationTest(unittest.IsolatedAsyncioTestCase):
                     # A newly submitted user instruction supersedes even a retry without tool calls.
                     self.assertEqual((await client.post(retry_paths[0])).status_code, 409)
                     await client.post(path+"/stop")
+                    status = (await client.get(path+"/status")).json()
+                    self.assertEqual(status["settlement"], {"state": "stopped", "error": None,
+                                                            "turn_id": (await session.history())[-1].id})
+                    from openmuse.recall import room_progress
+                    stopped_id = status["settlement"]["turn_id"]
+                    history = room_progress(db, owner.id, session.id, [mid, stopped_id])
+                    self.assertEqual(history[stopped_id], [{"member": "排期", "status": "已停止处理"}])
+                    self.assertEqual([m["status"] for m in history[mid]], ["遇到阻碍", "遇到阻碍"])
+                    self.assertFalse(room_progress(db, owner.id + 1, session.id, [mid, stopped_id]))
                     self.assertEqual((await client.post(path+"/messages", json=payload)).status_code, 409)
                     self.assertFalse(db.pending_delegations())
                     self.assertIsNone(db.room_retry_candidate(owner.id, session.id, retry_paths[0].split("/")[-1]))
@@ -481,6 +502,7 @@ class CollaborationTest(unittest.IsolatedAsyncioTestCase):
                         changed = await client.post(path+"/messages", json=dict(request, attachments=[]))
                         self.assertEqual(changed.status_code, 409)
                     self.assertEqual(len(db.pending_delegations()), 2)
+                    self.assertIsNone((await client.get(path+"/status")).json()["settlement"])
                     for job in db.pending_delegations():
                         self.assertEqual(json.loads(job["inputs"]), [uid])
                         child = await runner.new_session()
@@ -490,9 +512,15 @@ class CollaborationTest(unittest.IsolatedAsyncioTestCase):
                         self.assertIn("walk,37", await _assignment_files(db, owner.id, child.id, [uid]))
                         db.settle_delegation(job, dict(outcome="completed", summary="已核对", files=[]))
                         db.finish_delegation(job["id"])
+                    finished = (await client.get(path+"/status")).json()
+                    self.assertEqual(finished["activity"], "idle")
+                    self.assertIsNone(finished["settlement"])
                     follow = dict(text="@排期 按原表改时间，@交通 另查车次", client_message_id=uuid4().hex)
                     result = await client.post(path+"/messages", json=follow)
                     self.assertEqual(result.status_code, 200, result.text)
+                    for job in db.pending_delegations():
+                        self.assertIn("排期：已停止处理", job["task"])
+                        self.assertIn("物资：已完成", job["task"])
                     self.assertEqual({d["target_bot"]: json.loads(d["inputs"]) for d in db.pending_delegations()},
                                      {bots[1]: [uid], extra: []})
 

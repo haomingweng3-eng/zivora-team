@@ -258,10 +258,17 @@ class Relay:
                                     message_id=message.id, source_at=message.created_at)
             elif message.role == "custom" and message.kind == REPORT:
                 preview = ui.plain(message.data["summary"])
+                late = bool(message.data.get("earlier_request"))
                 if event.seq is not None:
+                    # record_inbox updates the preview exactly once. A second touch
+                    # would bypass its replay and earlier-request protections.
                     db.record_inbox(chat_id, message.id, event.seq, message.created_at, preview,
-                                    job_id=message.data.get("job_id"))
+                                    job_id=message.data.get("job_id"), preserve_preview=late)
                     self.signal(user_id)
+                    self.notify(user_id, "chats")
+                    preview = None
+                elif late:
+                    preview = None
             if preview is not None:
                 db.touch_chat(chat_id, preview=preview)
                 self.notify(user_id, "chats")

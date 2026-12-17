@@ -16,6 +16,25 @@ from openmuse.state import AppState, set_app_state
 
 
 class FallbackTest(unittest.IsolatedAsyncioTestCase):
+    async def test_billing_rejection_skips_repeated_calls_then_retries(self):
+        from work_agent_sdk.models.errors import ModelError
+
+        async def reply(request):
+            yield TextDelta(text="ok")
+
+        primary, backup = Model("primary"), Model("backup")
+        primary.stream = Mock(side_effect=ModelError("billing", status=402))
+        backup.stream = Mock(side_effect=reply)
+        model = FallbackModel(primary, backup)
+        for _ in range(2):
+            self.assertEqual([d.text async for d in model.stream(None)], ["ok"])
+        primary.stream.assert_called_once()
+        model._retry_primary_at = 0
+        primary.stream.side_effect = reply
+        self.assertEqual([d.text async for d in model.stream(None)], ["ok"])
+        self.assertEqual(primary.stream.call_count, 2)
+        self.assertEqual(backup.stream.call_count, 2)
+
     async def test_early_failure(self):
         for error in (RuntimeError("HTTP 402 Insufficient Balance"), ConnectionError()):
             with self.subTest(error=error):

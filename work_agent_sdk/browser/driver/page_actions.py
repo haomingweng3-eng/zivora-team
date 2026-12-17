@@ -156,8 +156,10 @@ class PageActions:
         mouse = tab.page.mouse
         await with_timeout(mouse.move(*start))
         await with_timeout(mouse.down())
-        await with_timeout(mouse.move(*end, steps=10))
-        await with_timeout(mouse.up())
+        try:
+            await with_timeout(mouse.move(*end, steps=10))
+        finally:
+            await with_timeout(mouse.up())
         return {"text": strings.DRAGGED}
 
     async def do_left_mouse_down(self, tab: Tab, args: dict[str, Any]) -> dict[str, Any]:

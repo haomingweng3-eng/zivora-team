@@ -1221,6 +1221,28 @@ class Database:
             self._db.execute("UPDATE chats SET read_seq=MAX(read_seq, ?) WHERE id=?", (seq, chat_id))
             self._refresh_inbox(chat_id)
 
+    def room_progress(self, user_id: int, chat_id: str, message_ids: list[str]) -> list[sqlite3.Row]:
+        """Only the latest public attempt per member, never their private task or draft."""
+        return self._all("""
+            SELECT d.root_turn, b.name, d.state,
+                   CASE WHEN d.state='delivered' THEN json_extract(d.report,'$.outcome') END AS outcome
+            FROM delegations d
+            JOIN chats c ON c.id=d.origin AND c.user_id=d.user_id
+            JOIN bots b ON b.id=d.target_bot AND b.user_id=d.user_id
+            WHERE c.hidden=0 AND COALESCE(c.member_ids,'[]')!='[]'
+              AND d.user_id=? AND d.origin=? AND d.destination=d.origin AND d.notify=1
+              AND d.root_turn IN (SELECT value FROM json_each(?)) AND d.id GLOB 'room_*'
+              AND NOT EXISTS (SELECT 1 FROM delegations n WHERE n.origin=d.origin
+                  AND n.root_turn=d.root_turn AND n.target_bot=d.target_bot AND n.rowid>d.rowid
+                  AND n.id GLOB 'room_*' AND n.notify=1 AND n.destination=n.origin)
+            ORDER BY d.rowid""", user_id, chat_id, json.dumps(message_ids))
+
+    def room_request_cancelled(self, chat_id: str, message_id: str) -> bool:
+        # Retries have their own job IDs but retain the original prompt as root.
+        return self._one("""SELECT 1 FROM delegations WHERE origin=? AND root_turn=?
+                            AND state='cancelled' AND id GLOB 'room_*' LIMIT 1""",
+                         chat_id, message_id) is not None
+
     def room_submission(self, chat_id, nonce):
         return self._one("SELECT * FROM room_submissions WHERE chat_id=? AND nonce=?", chat_id, str(nonce))
 

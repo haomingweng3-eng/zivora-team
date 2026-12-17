@@ -108,7 +108,7 @@ def _visible_sql(room, users_only=False):
     return clause
 
 
-def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = "", *, choice_db=None, include_rooms=False, rooms_only=False) -> list[dict[str, str]]:
+def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = "", *, choice_db=None, include_rooms=False, rooms_only=False, prefer_original=False) -> list[dict[str, str]]:
     db_path, _ = _paths()
     if not os.path.exists(db_path):
         return []
@@ -145,11 +145,15 @@ def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = ""
             if not text or restricted_history(text) or (role == "assistant" and _is_parroting(text)):
                 continue
             cid = row["session_id"]
-            rank = (_match_score(words, text), row["ts"] or 0, row["seq"])
-            if not rank[0] or (cid in best and best[cid][0] >= rank):
+            score = _match_score(words, text)
+            # Repeated look-back questions and their answers should not displace
+            # the conversation containing the user's original decision.
+            original = prefer_original and role == "user" and not (_LOOKBACK.search(text) and re.search(r"[?？]|什么|为何|怎么|哪种|多少", text))
+            rank = (original and score >= 2, score, row["ts"] or 0, row["seq"])
+            if not score or (cid in best and best[cid][0] >= rank):
                 continue
             best[cid] = (rank, {"seq": row["seq"], "chat": titles[cid],
-                "when": time.strftime("%m-%d %H:%M", time.localtime(rank[1])),
+                "when": time.strftime("%m-%d %H:%M", time.localtime(rank[-2])),
                 "entities": summary_entities(text)})
         results = []
         for cid, (_, hit) in sorted(best.items(), key=lambda pair: pair[1][0], reverse=True):
@@ -164,40 +168,52 @@ def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = ""
         con.close()
 
 
+_LOOKBACK = re.compile(r"刚才|刚刚|刚聊过|上一版|最后一版|之前|上次|那次|那天|当时|原来|来着|最后怎么|还记得|前几天|以前|上回")
+
+
 def guide_history(db, chat, query):
     """Fetch a small, attributable history window on explicit look-back questions."""
     from openmuse.collaboration import guide_id
     if (not chat or chat.hidden or chat.member_ids or chat.bot_id != guide_id(chat.user_id)
             or not 4 <= len(query) <= 180 or restricted_history(query)
-            or not re.search(r"之前|上次|那次|那天|当时|原来|来着|最后怎么|还记得|前几天|以前|上回", query)):
+            or not _LOOKBACK.search(query)):
         return []
-    # Do not attach loosely matched records merely because the question is common.
-    words = _keywords(query)[:6]
-    if len(words) < 2:
+    # Generic look-back words must not count as topic matches.
+    topic = re.sub(r"最后|为什么|什么|怎么|哪个|我们|帮我|群聊|群里|群中", " ", _LOOKBACK.sub(" ", query))
+    words = _keywords(topic)[:6]
+    identifiers = [w for w in words if re.fullmatch(r"[a-zA-Z0-9@._-]{4,}", w) and re.search(r"[0-9@._-]", w)]
+    if len(words) < 2 and not identifiers:
         return []
     try:
-        matches = search_past(chat.user_id, query, 6, chat.id, choice_db=db, include_rooms=True, rooms_only=True)
+        matches = search_past(chat.user_id, topic, 6, chat.id, choice_db=db, include_rooms=True,
+                              rooms_only=bool(re.search(r"群里|群聊|群中", query)), prefer_original=True)
     except (sqlite3.Error, OSError):
         return []
-    return [dict(source=m["chat"], when=m["when"], history=m["text"][:1600])
-            for m in matches if _match_score(words, m["text"]) >= 2][:2]
+    result = []
+    for match in matches:
+        lines = match["text"]
+        if identifiers and not any(re.search(r"(?<![a-zA-Z0-9_.@+-])" + re.escape(w) +
+                                             r"(?![a-zA-Z0-9_.@+-])", lines, re.I) for w in identifiers):
+            continue
+        if not identifiers and _match_score(words, lines) < 2:
+            continue
+        # Don't present an incomplete history as the latest decision.
+        if len(lines) > 1600 or "后续用户消息未读完" in lines:
+            continue
+        result.append(dict(source=match["chat"], when=match["when"], history=lines))
+    return result[:2]
 
 
 def _keywords(query: str) -> list[str]:
-    """把查询拆成可检索词：英文按空格，中文补充 2 字 bigram，避免「那个邮箱的事」搜不到。"""
-    query = (query or "").strip()
+    """Keep identifiers intact even when a Chinese question has no spaces."""
     words: list[str] = []
-    for token in re.split(r"[\s,，。！？、]+", query):
-        token = token.strip()
-        if not token:
-            continue
-        if re.search(r"[A-Za-z0-9@._-]", token):
+    pairs: list[str] = []
+    for token in re.findall(r"[a-zA-Z0-9_]+(?:[.@+-][a-zA-Z0-9_]+)*|[^\W\d_a-zA-Z]+", query or ""):
+        if token.isascii():
             words.append(token)
-            continue
-        if len(token) >= 2:
-            words.extend(token[index:index + 2] for index in range(len(token) - 1))
         else:
-            words.append(token)
+            pairs.extend(token[index:index + 2] for index in range(len(token) - 1))
+    words.extend(pairs)
     seen: set[str] = set()
     ordered: list[str] = []
     for word in words:
@@ -332,6 +348,31 @@ def _choice_note(db, user_id, message_id):
     return note
 
 
+def room_progress(db, owner, chat_id, ids):
+    if db is None or not ids:
+        return {}
+    stages = {"queued": "等待处理", "running": "处理中", "settled": "等待回传",
+              "cancelled": "已停止处理", "delivery_failed": "回传失败"}
+    outcomes = {"completed": "已完成", "partial": "部分完成", "blocked": "遇到阻碍",
+                "unverified": "结果待核实"}
+    progress = {}
+    for job in db.room_progress(owner, chat_id, list(ids)):
+        stage = stages.get(job["state"])
+        if job["state"] == "delivered":
+            stage = outcomes.get(job["outcome"], "结果待核实")
+        if stage:
+            name = job["name"]
+            progress.setdefault(job["root_turn"], []).append({
+                "member": "伙伴" if restricted_history(name) else name, "status": stage})
+    return progress
+
+
+def progress_note(assignments):
+    if not assignments:
+        return ""
+    return "\n[该条分工状态] " + "；".join(item["member"] + "：" + item["status"] for item in assignments)
+
+
 def history_window(con, chat_id: str, anchor: int, *, user_id=None, choice_db=None, room=False) -> tuple[str, bool]:
     """Caller supplies an owner-checked chat. Include adjacent evidence and latest turns."""
 
@@ -360,8 +401,10 @@ def history_window(con, chat_id: str, anchor: int, *, user_id=None, choice_db=No
     for item in page["messages"]:
         user_ids[item["seq"]] = item["id"]
         rows[item["seq"]] = f"{item['when']} 用户：{item['text']}"
+    progress = room_progress(choice_db, user_id, chat_id, user_ids.values()) if room else {}
     corrected = False
     for seq, mid in user_ids.items():
+        rows[seq] += progress_note(progress.get(mid))
         if note := _choice_note(choice_db, user_id, mid):
             corrected = True
             rows[seq] += "\n[偏好更正] " + note
@@ -458,26 +501,36 @@ def user_evidence(user_id: int, chat_id: str, *, request_id: str = "", after_seq
                   before_seq: int | None = None, limit: int = 4, choice_db=None, include_rooms=False) -> dict:
     """Read owner-visible messages following the exact request that a report answered."""
     path, _ = _paths()
-    if not os.path.isfile(path) or chat_id not in _chat_titles(user_id, include_rooms=include_rooms):
+    rooms = set()
+    if not os.path.isfile(path) or chat_id not in _chat_titles(user_id, include_rooms=include_rooms, room_ids=rooms):
         return {"unavailable": True}
     with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as con:
         if request_id:
-            anchor = con.execute("""
+            anchor = con.execute(f"""
                 SELECT seq,data FROM events WHERE session_id=? AND type='message_completed'
-                AND json_extract(data,'$.message.role')='user'
+                AND {_visible_sql(chat_id in rooms, True)}
                 AND json_extract(data,'$.message.id')=? LIMIT 1
             """, (chat_id, request_id)).fetchone()
             if not anchor:
                 return {"unavailable": True}
             after_seq, raw = anchor
-            if restricted_history(_text_of(json.loads(raw)["message"])):
+            _, text = _visible_event(json.loads(raw)["message"], chat_id in rooms, user_id, chat_id, choice_db)
+            if restricted_history(text):
                 return {"restricted": True}
-        page = _user_page(con, chat_id, after_seq, before_seq, limit, room=include_rooms)
+        page = _user_page(con, chat_id, after_seq, before_seq, limit, room=chat_id in rooms)
         if page.get("restricted"):
             return page
         if note := _choice_note(choice_db, user_id, request_id):
             page["request_preference_note"] = note
+        ids = [m["id"] for m in page["messages"]]
+        if request_id:
+            ids.append(request_id)
+        progress = room_progress(choice_db, user_id, chat_id, ids) if chat_id in rooms else {}
+        if request_id in progress:
+            page["request_assignments"] = progress[request_id]
         for message in page["messages"]:
+            if message["id"] in progress:
+                message["assignments"] = progress[message["id"]]
             if note := _choice_note(choice_db, user_id, message["id"]):
                 message["preference_note"] = note
         return page

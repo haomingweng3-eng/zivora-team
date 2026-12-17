@@ -75,3 +75,46 @@ class RelayWorkLogTest(unittest.IsolatedAsyncioTestCase):
         self.emit(CustomMessage("agent.result", data={"task_id": "trip", "text": "状态缺失"}))
         self.result("trip", "   ")
         self.assertEqual(self.db.memories(self.user.id, self.bot), [])
+
+    async def test_late_peer_delivery_keeps_latest_preview_and_unread_receipt(self):
+        import json
+        from unittest.mock import AsyncMock, patch
+        from openmuse.collaboration import _deliver_job
+        from openmuse.ui import Converter
+
+        state = self.relay.state
+        state.relay = self.relay
+        original = UserMessage(text="安排两天", turn_id="first")
+        correction = UserMessage(text="行程改为一天", turn_id="second")
+        self.emit(original)
+        self.emit(correction)
+        preview = self.db.chat(self.chat.id).preview
+        history = [original, correction]
+        delivered = []
+
+        async def add(message):
+            history.append(message)
+            event = MessageCompleted(session_id=self.chat.id, message=message, seq=17)
+            delivered.append(event)
+            self.relay._handle(event)
+
+        async def events(**kwargs):
+            for event in delivered:
+                yield event
+
+        session = SimpleNamespace(history=AsyncMock(return_value=history), events=events, add_message=add)
+        job = dict(id="job_early", user_id=self.user.id, origin=self.chat.id, destination=self.chat.id,
+                   root_turn="first", notify=1, request_message_id=original.id,
+                   report=json.dumps(dict(summary="两日行程已整理", bot="出行", outcome="completed")))
+        with patch("openmuse.api.common.open_session", AsyncMock(return_value=session)):
+            await _deliver_job(state, job)
+            await _deliver_job(state, job)
+
+        self.assertEqual(len(delivered), 1)
+        self.assertEqual(self.db.chat(self.chat.id).preview, preview)
+        self.assertTrue(self.db.chat(self.chat.id).proactive_unread)
+        self.assertTrue(Converter().message(delivered[0].message)["earlier_request"])
+        newer = UserMessage(text="只保留上午", turn_id="third")
+        self.emit(newer)
+        self.relay._handle(delivered[0])
+        self.assertIn("只保留上午", self.db.chat(self.chat.id).preview)

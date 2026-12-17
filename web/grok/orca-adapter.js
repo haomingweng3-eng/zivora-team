@@ -861,6 +861,7 @@
   }
 
   function mapActivity(phase, tool, args = {}) {
+    if (tool === 'consult_phone') return mapActivity('working', 'set_status', {text:'正在联系手机'});
     if (tool === 'explore_collection') return mapActivity('working', 'set_status', { text: '正在查找馆藏作品' });
     if (!tool) {
       if (phase === 'thinking') {
@@ -1098,9 +1099,12 @@
   function setActivity(current, phase, activity) {
     if (new URLSearchParams(location.search).has('debug')) console.info('[orca] setActivity', current.phase, '->', phase, (activity && activity.text) || '');
     // Keep the task description readable through the immediate set_status tool return.
-    if (phase==='thinking' && current.phase==='working' && current.activity?._tool==='set_status'
-        && Date.now()-current.activityStartedAt < 6000) {
-      activity=current.activity;
+    if (phase === 'thinking' && current.workers.size) {
+      activity = workerActivity(current);
+      if (activity) phase = 'working';
+    } else if (phase === 'thinking' && current.activity?._tool === 'set_status'
+        && Date.now() - current.activityStartedAt < 6000) {
+      activity = current.activity;
     }
     if (watched === current) {
       document.documentElement.toggleAttribute('data-orca-settled',
@@ -1212,7 +1216,8 @@
 
   function scheduleStatus(current) {
     clearTimeout(current.statusTimer);
-    const delay = current.workers.size ? 3000 : 20000;
+    const phone = [...current.requests.values()].some(r => r.data?.source === 'mobile_use');
+    const delay = phone ? 2000 : current.workers.size ? 3000 : 20000;
     current.statusTimer = setTimeout(() => reconcileActivity(current), delay);
   }
 
@@ -1231,7 +1236,11 @@
       for (const id of current.requests.keys()) if (!requests.has(id)) pendingRequests.delete(id);
       current.requests = requests;
     }
-    if (current.requests.size || status.activity === 'waiting') setActivity(current, 'waiting');
+    const phone = [...current.requests.values()].find(r => r.phone_observations);
+    if (phone) setActivity(current, 'working', mapActivity('working', 'set_status', {
+      text: phone.phone_observations === 1 ? '正在查看手机页面' : '正在手机上处理你的要求'
+    }));
+    else if (current.requests.size || status.activity === 'waiting') setActivity(current, 'waiting');
     else if (current.workers.size) setActivity(current, 'working', workerActivity(current));
     else if (status.activity === 'running') {
       if (!['thinking', 'working', 'streaming'].includes(current.phase))
@@ -1332,13 +1341,16 @@
     if (handset) document.documentElement.toggleAttribute('data-phone-request',
       [...watched.requests.values()].some(r => r.type === 'PhoneRequest'));
     const count = watched.requests.size || watched.workers.size;
-    let label = mode === 'background' ? '后台处理中' : mode === 'thinking' ? '思考中' :
+    let label = mode === 'background' ? (watched.activity?.text || '后台处理中') : mode === 'thinking' ? '思考中' :
       mode === 'streaming' ? '正在回复' : watched.activity?.text || '正在执行';
     if (mode === 'waiting') {
       const type = watched.requests.size === 1 ? watched.requests.values().next().value.type : null;
       label = tideLabels.get(type) ?? '等你处理';
     }
-    const phone = handset && [...watched.requests.values()].find(r=>r.type==='PhoneRequest');
+    const request = [...watched.requests.values()].find(r=>r.type==='PhoneRequest');
+    const phone = handset && request && !request.phone_observations;
+    if (request?.data?.source === 'mobile_use') label = request.phone_observations
+      ? '正在查看手机上的内容' : '等待手机接续';
     let stop = line.querySelector('.z-stop');
     if (!stop) {
       stop = document.createElement('button');
@@ -1368,7 +1380,7 @@
     };
     let action = line.querySelector('button:not(.z-stop)');
     if (phone) {
-      label = phone.data?.source === 'mobile_use' ? '需要你确认手机操作' : '手机上有待处理的请求';
+      label = phone.data?.source === 'mobile_use' ? '等待手机接续' : '手机上有待处理的请求';
       if (!action) {
         action = document.createElement('button');
         action.type = 'button';
@@ -1641,6 +1653,10 @@
   }
 
   function syncPlanCards() {
+    for (const table of document.querySelectorAll('.sand-message[data-role="assistant"] table:not(.z-product-list)')) {
+      const columns = [...table.querySelectorAll('thead th')].map(x => x.textContent.trim());
+      if (columns.join('|') === '商品|价格|店铺|规格') table.classList.add('z-product-list');
+    }
     const messages = [...watched.messages.values()];
     for (const draft of messages) {
       if (draft.kind !== 'openmuse.email_draft' || draft.data?.route?.providerIdentifier !== 'local-mailpit') continue;
@@ -1831,7 +1847,8 @@
       const seaId = button.dataset.agentId || id;
       const isRunning = !!seaId && selected===seaId && face!=='idle';
       const isSleeping = !isActive && !isRunning && ((!!id && sleepingAgents.has(id)) || hasUnreadDot);
-      const mark = button.querySelector('.sand-grok-bot-mark');
+      // Group rows use a composite avatar instead of a single partner mark.
+      const mark = button.querySelector('.sand-group-avatar, .sand-grok-bot-mark');
       oceanMark(mark, seaId, isRunning ? face : isActive ? 'active' : isSleeping ? 'sleep' : 'idle');
       if (isSleeping) {
         button.setAttribute('data-orca-sleeping', 'true');
@@ -2047,6 +2064,10 @@
                 else if (data.message.status === 'completed' && !data.message.error &&
                          ['export_calendar_file', 'draft_email', 'revise_email'].includes(data.message.tool)) {
                   const text = data.message.tool === 'export_calendar_file' ? '正在整理日历文件' : '正在整理邮件草稿';
+                  setActivity(current, 'working', mapActivity('working', 'set_status', { text }));
+                } else if (data.message.status === 'completed' && !data.message.error &&
+                    !['tool_search','set_status'].includes(data.message.tool)) {
+                  const text = data.message.tool === 'consult_phone' ? '正在整理手机返回的结果' : '正在核对结果';
                   setActivity(current, 'working', mapActivity('working', 'set_status', { text }));
                 } else if (data.message.status === 'completed' || data.message.error) {
                   setActivity(current, 'thinking', mapActivity('thinking'));

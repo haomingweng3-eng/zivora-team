@@ -76,7 +76,13 @@ class ModelStep:
             ctx=ctx,
         )
 
-    async def call(self) -> AssistantMessage:
+    async def _updated(self) -> bool:
+        # Only explicit user follow-ups may invalidate an in-flight decision.
+        # Scheduled turns and budget settlement must retain their own context.
+        return (not self.segment.finalizing and self.segment.info.source == "user"
+                and bool(await self.segment._drain_steering(explicit_only=True)))
+
+    async def call(self) -> AssistantMessage | None:
         ctx = self.segment.new_context()
         request = await self.build_request(ctx)
         original = request.messages
@@ -84,6 +90,10 @@ class ModelStep:
         if isinstance(decision, Deny):
             raise TurnRejected(decision.error_info())
 
+        # Memory retrieval can take longer than the gap between user messages.
+        if await self._updated():
+            return None
+        self.superseded = False
         if isinstance(decision, Reply):
             reply = decision.content
             message = (
@@ -103,6 +113,15 @@ class ModelStep:
             except TimeoutError:
                 raise TurnFailed(ErrorInfo(code="time_budget", message="The model reached the task time limit")) from None
 
+        if self.superseded or await self._updated():
+            # Close an existing streaming bubble without registering obsolete actions.
+            if not isinstance(decision, Reply):
+                interrupted = message.model_copy(update={
+                    "turn_id": self.segment.turn_id, "status": "interrupted",
+                    "content": [], "tool_calls": [], "completed_at": time.time(),
+                })
+                await self.worker.append(MessageCompleted(message=interrupted, turn_id=self.segment.turn_id))
+            return None
         message = await self.segment.hooks.after("after_model", ctx, message)
         if self.segment.finalizing and message.tool_calls:
             message = message.model_copy(update={"tool_calls": []})
@@ -124,7 +143,15 @@ class ModelStep:
         )
         await worker.append(MessageStarted(message=started_message, turn_id=turn_id))
 
+        first_delta = True
+
         async def on_delta(delta: dict[str, Any]) -> None:
+            nonlocal first_delta
+            if first_delta:
+                first_delta = False
+                self.superseded = await self._updated()
+            if self.superseded:
+                return
             await worker.append(
                 MessageUpdated(
                     message_id=message_id,

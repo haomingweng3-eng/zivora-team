@@ -17,6 +17,8 @@
     view.resume.hidden = true;
     view.address.hidden = true;
     view.switcher.hidden = true;
+    view.press = null;
+    view.canvas.style.touchAction = '';
     view.connected = false;
     delete view.node.dataset.orcaScreenMode;
     const socket = view.socket;
@@ -56,6 +58,7 @@
     stop(view, mode === 'watch');
     if (!view.visible || !view.node.isConnected) return;
     view.mode = mode;
+
     view.target = target;
     view.connecting = target;
     const serial = ++view.serial;
@@ -167,6 +170,7 @@
         }
         if (!view.connected) {
           view.connected = true;
+          if (mode === 'control') view.canvas.style.touchAction = 'pinch-zoom';
           view.failures = 0;
           view.resume.disabled = false;
           view.resume.hidden = !socket.handoffId;
@@ -185,14 +189,15 @@
     };
   }
 
-  function point(view, event) {
+  function point(view, event, clamp = false) {
     if (!view.meta) return;
     const rect = view.canvas.getBoundingClientRect();
     const ratio = Math.min(rect.width / view.canvas.width, rect.height / view.canvas.height);
     const x = (event.clientX - rect.left - (rect.width - view.canvas.width * ratio) / 2) / (view.canvas.width * ratio);
     const y = (event.clientY - rect.top - (rect.height - view.canvas.height * ratio) / 2) / (view.canvas.height * ratio);
-    if (x < 0 || y < 0 || x >= 1 || y >= 1) return;
-    return { x: Math.floor(x * view.meta.coord_width), y: Math.floor(y * view.meta.coord_height) };
+    if (!Number.isFinite(x + y) || (!clamp && (x < 0 || y < 0 || x >= 1 || y >= 1))) return;
+    const pixel = (v, size) => Math.max(0, Math.min(size - 1, Math.floor(v * size)));
+    return { x: pixel(x, view.meta.coord_width), y: pixel(y, view.meta.coord_height) };
   }
 
   function input(view, action, payload) {
@@ -227,7 +232,7 @@
     const address = document.createElement('form');
     address.className = 'zivora-address';
     address.hidden = true;
-    address.innerHTML = '<input aria-label="工作电脑网址" placeholder="输入网址" autocomplete="off" spellcheck="false" maxlength="2000" required><button aria-label="打开网址">→</button>';
+    address.innerHTML = '<input aria-label="搜索或输入网址" placeholder="搜索或输入网址" autocomplete="off" spellcheck="false" maxlength="2000" required><button aria-label="打开网址">→</button>';
     const field = address.querySelector('input');
     const feedback = document.createElement('small');
     feedback.setAttribute('role','status');
@@ -235,7 +240,7 @@
     const switcher = document.createElement('button');
     switcher.className = 'zivora-switch';
     switcher.hidden = true;
-    switcher.textContent = '打开网址';
+    switcher.textContent = '搜索或打开网址';
     switcher.onclick = event => {
       event.stopPropagation();
       address.hidden = !address.hidden;
@@ -251,13 +256,19 @@
     address.addEventListener('submit', e => {
       e.preventDefault();
       const value = field.value.trim();
-      const url = URL.parse(value.includes('://') ? value : 'https://' + value);
-      if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
+      if (!value) return;
+      const explicit = /^https?:\/\//i.test(value);
+      const unsupported = !explicit && (/^[a-z][a-z0-9+.-]*:(?![0-9]+(?:[/?#]|$))/i.test(value) || value.includes('://'));
+      const addressLike = /^[^\s/?#]+[.。:＠@]/u.test(value) || value.includes('://');
+      const search = !explicit && !addressLike;
+      const url = URL.parse(search ? 'https://cn.bing.com/search?q=' + encodeURIComponent(value)
+        : explicit ? value : 'https://' + value);
+      if (unsupported || !url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
         (view.blank ? placeholder.lastElementChild : feedback).textContent = '请输入有效的网页地址';
         return;
       }
       if (input(view, 'navigate', {url:url.href})) {
-        placeholder.lastElementChild.textContent = '正在打开 ' + url.hostname + '…';
+        placeholder.lastElementChild.textContent = search ? '正在搜索…' : '正在打开 ' + url.hostname + '…';
         if (!view.blank) address.hidden = true;
         field.blur();
       }
@@ -292,7 +303,31 @@
       if (source.includes('rfb')) return view.connected === true;
       return true;
     };
+    canvas.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0 || view.mode !== 'control' || !view.connected) return;
+      if (event.pointerType === 'touch' && canvas.closest('.z-frame-pan.zoomed')) return;
+      const start = point(view, event);
+      if (!start) return;
+      canvas.setPointerCapture(event.pointerId);
+      view.press = { id: event.pointerId, start, x: event.clientX, y: event.clientY };
+    });
+    canvas.addEventListener('lostpointercapture', event => {
+      if (view.press?.id === event.pointerId) view.press = null;
+    });
+    canvas.addEventListener('pointerup', event => {
+      const press = view.press;
+      if (press?.id !== event.pointerId) return;
+      view.press = null;
+      const end = point(view, event, true);
+      if (!end) return;
+      const drag = Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 4;
+      if (drag) input(view, 'left_click_drag', { startX: press.start.x, startY: press.start.y, ...end });
+      else input(view, 'left_click', press.start);
+      if (!node.hasAttribute('tabindex')) node.tabIndex = 0;
+      node.focus({ preventScroll: true });
+    });
     node.addEventListener('click', event => {
+      if (event.target === canvas) return;
       const coordinates = point(view, event);
       if (coordinates && input(view, 'left_click', coordinates)) {
         if (!node.hasAttribute('tabindex')) node.tabIndex = 0;
@@ -304,7 +339,7 @@
       if (coordinates && input(view, 'right_click', coordinates)) event.preventDefault();
     });
     node.addEventListener('pointermove', event => {
-      if (event.target === switcher || event.target === resume) return;
+      if (view.press || event.buttons || event.target === switcher || event.target === resume) return;
       const coordinates = point(view, event);
       if (coordinates && performance.now() - view.lastMove >= 80 && input(view, 'mouse_move', coordinates)) {
         view.lastMove = performance.now();

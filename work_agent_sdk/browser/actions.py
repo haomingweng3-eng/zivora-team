@@ -158,7 +158,7 @@ BROWSER = ActionCatalog(
 # Actions the frontend may run directly while the user has taken over the browser (BoundBrowser.user_input, bypassing the model).
 # switch_tab is handled by user_input itself and switches that session's current tab
 BROWSER_USER_INPUT = frozenset(
-    {"left_click", "double_click", "right_click", "type", "key", "scroll", "navigate", "mouse_move", "switch_tab"}
+    {"left_click", "double_click", "right_click", "type", "key", "scroll", "navigate", "mouse_move", "left_click_drag", "switch_tab"}
 )
 
 KEY_NAMES = {

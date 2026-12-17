@@ -48,7 +48,7 @@ def _prior_choices(rows, chat_id, text):
     candidates = []
     for row in rows:
         earlier = row["text"]
-        if PRIVATE.search(earlier) or LOCAL_MEMORY.search(earlier) or CREDENTIAL.search(earlier) or ONCE.search(earlier):
+        if schedule_preview(earlier) or PRIVATE.search(earlier) or LOCAL_MEMORY.search(earlier) or CREDENTIAL.search(earlier) or ONCE.search(earlier):
             continue
         # Keep recent context in this chat. Other chats are only evidence for
         # a matching choice, never an unfiltered dump of the user's history.
@@ -102,18 +102,51 @@ def _keep_duration(previous: str, updated: str, request: str) -> str:
     return updated[:pos] + f"-{end // 60:02}:{end % 60:02}" + rest
 
 
+def schedule_preview(text):
+    """A bounded draft with a no-write instruction must not populate the shared week."""
+    scoped = re.search(r"(?:只|仅)(?:用|按|根据|整理|列出|展示|做个?草稿|给我看)|预览|试排", text)
+    blocked = re.search(r"(?:别|不要|不用|无需|暂不|禁止)(?:再)?(?:写|加|存|记|录|同步|导入|更新|保存)[^，。；！？\n]{0,8}(?:日历|日程|周表|行程表)", text)
+    requested = re.search(r"(?:帮我记住|请记住|记在你|存到你|提醒我|设个提醒|照常提醒)", text)
+    return bool(scoped and blocked and not requested)
+
+
+def availability_question(text):
+    """A tentative time proposal, not a confirmation or a change to the account."""
+    if not re.fullmatch(r"[^。！？!?；;\n]{2,160}[?？]?", text.strip()):
+        return False
+    if not re.search(r"今天|明天|后天|[今明][晚早]|周[一二三四五六日天末]|星期|礼拜|这周|下周|本周|日程|日历|空档", text):
+        return False
+    if re.search(r"改|取消|调整|推迟|提前|挪|变更|延期|提醒|记|保存|更新|通知|已|原定|定了|约好|确定|"
+                 r"安排一下|帮我|请你|需要|必须|习惯|偏好|喜欢|以后|每[天周月]|不再|刚|有个|我要|我有|我得|要去|要开", text):
+        return False
+    # A statement followed by a question can carry an independent commitment.
+    # Skip extraction only if the lead clause itself is explicitly tentative.
+    parts = re.split(r"[，,]", text)
+    if len(parts) > 3 or any(not re.search(r"想|考虑|如果|要是|假如|打算|约我|邀请我", clause)
+                             for clause in parts[:-1]):
+        return False
+    return bool(re.search(r"能否|是否有空|有空吗|冲突吗|来得及吗|合适吗|可以吗|行不行|行吗|能不能|"
+                          r"能[^，,？?]{0,8}吗|有(?:哪些|什么)安排|还有空吗|有时间吗", text))
+
+
 def _read_only_question(text):
-    """Only bypass extraction for a single inquiry without an asserted change."""
+    """Only bypass extraction if every clause asks a question without asserting a change."""
     if not re.fullmatch(r"[^。！？!?；;\n]{2,160}[?？]", text):
         return False
     # Keep mixed statement/question turns on the normal path. A leading
     # reference to existing context is not itself a new assertion.
     question = re.sub(r"^(?:按|照|根据|结合)(?:照)?[^，,。！？]{1,15}(?:习惯|偏好|日程|记录|计划|安排)[，,]\s*", "", text)
-    if re.search(r"[，,:：]|改|调|挪|变|取消|新增|更新|记|提醒|延|提前|推迟|通知|决定|以后|今后|原定|"
+    # "买了几件" and similar completed actions can be statements inside a question.
+    if "了" in question and (question.startswith(("刚才", "刚刚")) or re.search(r"[，,、]", question)):
+        return False
+    question = re.sub(r"^(?:刚才|刚刚)", "", question)
+    if re.search(r"[:：]|改|调|挪|变|取消|新增|更新|记|提醒|延|提前|推迟|通知|决定|以后|今后|原定|"
                  r"现在|刚|已经|定了|换到|移到|要去|不再|别再|帮我|请你|"
                  r"我(?:们)?(?:选|要|想|打算|更|喜欢|习惯|偏好|倾向|需要|准备|有)", question):
         return False
-    return bool(re.search(r"什么|哪|几[点时个天]|多久|多少|怎么|如何|是否|还是|能否|合适|冲突", question))
+    clauses = re.split(r"[，,、]", question)
+    return all(re.search(r"谁|什么|哪|几[点时个天]|多久|多少|怎么|如何|是否|还是|能否|合适|冲突", clause)
+               for clause in clauses)
 
 
 def _direct_context(user_id, bot_id):
@@ -148,7 +181,7 @@ async def reconcile(user, chat, message, *, intent=None, prior_turn=None):
         # Strip internal file annotations, never learn them as personal preferences.
         if not text or chat.hidden or chat.member_ids or chat.user_id != user.id:
             return []
-        if (state.settings.model_api == "codex-cli" and _read_only_question(text)
+        if ((availability_question(text) or (state.settings.model_api == "codex-cli" and _read_only_question(text)))
                 and not any(isinstance(p, MediaPart) for p in message.content)
                 and strip_notes(message.text) == message.text.rstrip()):
             direct = _direct_context(user.id, chat.bot_id)
@@ -193,7 +226,11 @@ async def reconcile(user, chat, message, *, intent=None, prior_turn=None):
             prompt = [UserMessage(content=[TextPart(text=prompt), *images])]
         if os.environ.get("ZIVORA_TIMINGS") == "1":
             logging.getLogger("openmuse.timing").info("memory lookup seconds=%.3f", time.monotonic() - started)
-        async with asyncio.timeout(40 if state.settings.model_api == "codex-cli" else 10):
+        # A compatible provider can fail over to the CLI inside generate().
+        # Its subprocess must get the same budget as a directly configured CLI.
+        from openmuse.codex_model import CodexCLI
+        cli = isinstance(model, CodexCLI) or isinstance(getattr(model, "fallback", None), CodexCLI)
+        async with asyncio.timeout(40 if cli else 10):
             result = await model.generate(prompt, system=system, thinking="off")
         raw = result if isinstance(result, str) else result.text
         data = json.loads(raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```"))
