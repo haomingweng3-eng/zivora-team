@@ -939,13 +939,6 @@ async def search_hotels(
     return result["summary"]
 
 
-@tool(
-    description=(
-        "Show a native Grok shopping comparison card for products (keyboards, books, electronics, etc.). "
-        "Pass items=[{title, price, currency?, merchant?, url?, image?, badge?, about?, specs?: [{label,value}], reasons?: [{tone:'good'|'caution',title}]}]. "
-        "Only include real data retrieved or clearly marked reference estimates."
-    ),
-)
 async def _enrich_shopping_images(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Best-effort fast og:image / Wikimedia thumbnail lookup so shopping cards show real photos."""
     import httpx
@@ -983,6 +976,13 @@ async def _enrich_shopping_images(items: list[dict[str, Any]]) -> list[dict[str,
     return list(await asyncio.gather(*(fill_one(it) for it in (items or [])[:8])))
 
 
+@tool(
+    description=(
+        "Show a native Grok shopping comparison card for products (keyboards, books, electronics, etc.). "
+        "Pass items=[{title, price, currency?, merchant?, url?, image?, badge?, about?, specs?: [{label,value}], reasons?: [{tone:'good'|'caution',title}]}]. "
+        "Only include real data retrieved or clearly marked reference estimates."
+    ),
+)
 async def show_shopping(
     ctx,
     summary: Annotated[str, Field(description="Short lead-in shown above the shopping card")],
