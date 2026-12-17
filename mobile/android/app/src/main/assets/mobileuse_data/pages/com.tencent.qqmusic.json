@@ -1,0 +1,1 @@
+{"app":"com.tencent.qqmusic","version":"20.9.0.8","pages":{"首页":{"is":[{"text_re":"^搜索 "},{"text":"听歌识曲"}],"controls":{"搜索框":[{"text_re":"^搜索 "}]}},"结果页":{"is":[{"id":"searchItem","editable":true},{"text":"综合 按钮"}],"controls":{"第一首":[{"id":"kme","index":0}],"播放歌手":[{"text_re":"^播放歌手","index":0}]}}}}

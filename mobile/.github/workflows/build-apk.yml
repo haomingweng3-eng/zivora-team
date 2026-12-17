@@ -1,0 +1,56 @@
+name: Build Android APK & Test Engine Core
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-engine-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run Kotlin Engine Core Unit Tests
+        working-directory: engine-core
+        run: |
+          chmod +x gradlew
+          ./gradlew test --no-daemon
+
+  build-android-apk:
+    needs: test-engine-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install dependencies & build web bundle
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+      - name: Download sherpa-onnx AAR if missing
+        run: |
+          mkdir -p android/app/libs
+          if [ ! -f android/app/libs/sherpa-onnx-static-link-onnxruntime-1.13.8.aar ]; then
+            curl -L -o android/app/libs/sherpa-onnx-static-link-onnxruntime-1.13.8.aar \
+              https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar
+          fi
+      - name: Assemble Android Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: grok-bot-mobile-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk

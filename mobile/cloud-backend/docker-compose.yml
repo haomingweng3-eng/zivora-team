@@ -1,0 +1,23 @@
+services:
+  grokbot-cloud:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: grokbot-cloud-pc
+    restart: unless-stopped
+    ports:
+      - "18870:18870"
+    environment:
+      - GROKBOT_DATA_DIR=/var/lib/grokbot
+      - GROKBOT_WORKSPACE_DIR=/var/lib/grokbot/workspace
+      - GROKBOT_BASE_URL=${GROKBOT_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      - GROKBOT_MODEL=${GROKBOT_MODEL:-qwen-plus}
+      - GROKBOT_VISION_MODEL=${GROKBOT_VISION_MODEL:-qwen-vl-plus}
+      - GROKBOT_API_KEY=${GROKBOT_API_KEY:-}
+      - GROKBOT_API_TOKEN=${GROKBOT_API_TOKEN:-}
+      - GROKBOT_SHELL_APPROVAL=true
+      - GROKBOT_BROWSER_HEADLESS=true
+      - GROKBOT_TIMEZONE=Asia/Shanghai
+    volumes:
+      - ./data:/var/lib/grokbot
+    shm_size: "1gb"

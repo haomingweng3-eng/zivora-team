@@ -1,0 +1,476 @@
+{
+  "dev5": {
+    "schemas": 65,
+    "pairs": [
+      [
+        "get_weather",
+        true,
+        false,
+        false
+      ],
+      [
+        "convert_timezone",
+        true,
+        false,
+        false
+      ],
+      [
+        "convert_currency",
+        true,
+        false,
+        false
+      ],
+      [
+        "search_github_repos",
+        true,
+        false,
+        false
+      ],
+      [
+        "query_train_tickets",
+        true,
+        false,
+        true
+      ],
+      [
+        "get_weather",
+        true,
+        true,
+        false
+      ],
+      [
+        "convert_currency",
+        true,
+        true,
+        true
+      ]
+    ],
+    "multi": [
+      [
+        true,
+        false
+      ],
+      [
+        true,
+        false
+      ],
+      [
+        true,
+        true
+      ]
+    ],
+    "constraints": [
+      false,
+      false,
+      false
+    ],
+    "checks": {
+      "invalid_video": false,
+      "未读": true,
+      "提交失败，必填字段缺失": false,
+      "提交成功，回执号 631": true,
+      "仅用 MCP 查询 GitHub 项目星数": false,
+      "仅用 MCP 查询明天天气": true,
+      "用 Excel 作为输入，把结果导出为 Word": false,
+      "分别交付 Excel 和 Word": false,
+      "合同已核对": true,
+      "合同已核对，失败次数为零。": false,
+      "empty_search": false
+    }
+  },
+  "dev11": {
+    "schemas": 65,
+    "pairs": [
+      [
+        "get_weather",
+        true,
+        false,
+        false
+      ],
+      [
+        "convert_timezone",
+        true,
+        false,
+        false
+      ],
+      [
+        "convert_currency",
+        true,
+        false,
+        false
+      ],
+      [
+        "search_github_repos",
+        true,
+        false,
+        false
+      ],
+      [
+        "query_train_tickets",
+        true,
+        false,
+        true
+      ],
+      [
+        "get_weather",
+        true,
+        true,
+        false
+      ],
+      [
+        "convert_currency",
+        true,
+        true,
+        true
+      ]
+    ],
+    "multi": [
+      [
+        true,
+        false
+      ],
+      [
+        true,
+        false
+      ],
+      [
+        true,
+        true
+      ]
+    ],
+    "constraints": [
+      false,
+      false,
+      false
+    ],
+    "checks": {
+      "invalid_video": true,
+      "未读": true,
+      "提交失败，必填字段缺失": true,
+      "提交成功，回执号 631": true,
+      "仅用 MCP 查询 GitHub 项目星数": true,
+      "仅用 MCP 查询明天天气": true,
+      "用 Excel 作为输入，把结果导出为 Word": true,
+      "分别交付 Excel 和 Word": true,
+      "合同已核对": true,
+      "合同已核对，失败次数为零。": true,
+      "empty_search": false
+    }
+  },
+  "dev_desc": {
+    "schemas": 65,
+    "pairs": [
+      [
+        "get_weather",
+        true,
+        false,
+        true
+      ],
+      [
+        "convert_timezone",
+        true,
+        false,
+        true
+      ],
+      [
+        "convert_currency",
+        true,
+        false,
+        true
+      ],
+      [
+        "search_github_repos",
+        true,
+        false,
+        true
+      ],
+      [
+        "query_train_tickets",
+        true,
+        false,
+        true
+      ],
+      [
+        "get_weather",
+        true,
+        true,
+        false
+      ],
+      [
+        "convert_currency",
+        true,
+        true,
+        true
+      ]
+    ],
+    "multi": [
+      [
+        true,
+        false
+      ],
+      [
+        true,
+        true
+      ],
+      [
+        true,
+        true
+      ]
+    ],
+    "constraints": [
+      false,
+      false,
+      false
+    ],
+    "checks": {
+      "invalid_video": true,
+      "未读": true,
+      "提交失败，必填字段缺失": true,
+      "提交成功，回执号 631": true,
+      "仅用 MCP 查询 GitHub 项目星数": true,
+      "仅用 MCP 查询明天天气": true,
+      "用 Excel 作为输入，把结果导出为 Word": true,
+      "分别交付 Excel 和 Word": true,
+      "合同已核对": true,
+      "合同已核对，失败次数为零。": true,
+      "empty_search": false
+    }
+  },
+  "dev12": {
+    "schemas": 65,
+    "pairs": [
+      [
+        "get_weather",
+        true,
+        true,
+        true
+      ],
+      [
+        "convert_timezone",
+        true,
+        true,
+        true
+      ],
+      [
+        "convert_currency",
+        true,
+        true,
+        true
+      ],
+      [
+        "search_github_repos",
+        true,
+        true,
+        true
+      ],
+      [
+        "query_train_tickets",
+        true,
+        true,
+        true
+      ],
+      [
+        "get_weather",
+        true,
+        true,
+        true
+      ],
+      [
+        "convert_currency",
+        true,
+        true,
+        true
+      ]
+    ],
+    "multi": [
+      [
+        true,
+        true
+      ],
+      [
+        true,
+        true
+      ],
+      [
+        true,
+        true
+      ]
+    ],
+    "constraints": [
+      true,
+      true,
+      true
+    ],
+    "checks": {
+      "invalid_video": true,
+      "未读": true,
+      "提交失败，必填字段缺失": true,
+      "提交成功，回执号 631": true,
+      "仅用 MCP 查询 GitHub 项目星数": true,
+      "仅用 MCP 查询明天天气": true,
+      "用 Excel 作为输入，把结果导出为 Word": true,
+      "分别交付 Excel 和 Word": true,
+      "合同已核对": true,
+      "合同已核对，失败次数为零。": true,
+      "empty_search": false
+    }
+  },
+  "dev13": {
+    "schemas": 65,
+    "pairs": [
+      [
+        "get_weather",
+        true,
+        true,
+        true
+      ],
+      [
+        "convert_timezone",
+        true,
+        true,
+        true
+      ],
+      [
+        "convert_currency",
+        true,
+        true,
+        true
+      ],
+      [
+        "search_github_repos",
+        true,
+        true,
+        true
+      ],
+      [
+        "query_train_tickets",
+        true,
+        true,
+        true
+      ],
+      [
+        "get_weather",
+        true,
+        true,
+        true
+      ],
+      [
+        "convert_currency",
+        true,
+        true,
+        true
+      ]
+    ],
+    "multi": [
+      [
+        true,
+        true
+      ],
+      [
+        true,
+        true
+      ],
+      [
+        true,
+        true
+      ]
+    ],
+    "constraints": [
+      true,
+      true,
+      true
+    ],
+    "checks": {
+      "invalid_video": true,
+      "未读": true,
+      "提交失败，必填字段缺失": true,
+      "提交成功，回执号 631": true,
+      "仅用 MCP 查询 GitHub 项目星数": true,
+      "仅用 MCP 查询明天天气": true,
+      "用 Excel 作为输入，把结果导出为 Word": true,
+      "分别交付 Excel 和 Word": true,
+      "合同已核对": true,
+      "合同已核对，失败次数为零。": true,
+      "empty_search": true
+    }
+  },
+  "dev14": {
+    "schemas": 65,
+    "pairs": [
+      [
+        "get_weather",
+        true,
+        true,
+        true
+      ],
+      [
+        "convert_timezone",
+        true,
+        true,
+        true
+      ],
+      [
+        "convert_currency",
+        true,
+        true,
+        true
+      ],
+      [
+        "search_github_repos",
+        true,
+        true,
+        true
+      ],
+      [
+        "query_train_tickets",
+        true,
+        true,
+        true
+      ],
+      [
+        "get_weather",
+        true,
+        true,
+        true
+      ],
+      [
+        "convert_currency",
+        true,
+        true,
+        true
+      ]
+    ],
+    "multi": [
+      [
+        true,
+        true
+      ],
+      [
+        true,
+        true
+      ],
+      [
+        true,
+        true
+      ]
+    ],
+    "constraints": [
+      true,
+      true,
+      true
+    ],
+    "checks": {
+      "invalid_video": true,
+      "未读": true,
+      "提交失败，必填字段缺失": true,
+      "提交成功，回执号 631": true,
+      "仅用 MCP 查询 GitHub 项目星数": true,
+      "仅用 MCP 查询明天天气": true,
+      "用 Excel 作为输入，把结果导出为 Word": true,
+      "分别交付 Excel 和 Word": true,
+      "合同已核对": true,
+      "合同已核对，失败次数为零。": true,
+      "empty_search": true
+    }
+  }
+}

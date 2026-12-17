@@ -1,0 +1,663 @@
+[
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "started": "2026-12-13T17:38:10.589683+08:00",
+    "cases": [
+      {
+        "id": 1,
+        "name": "Excel异常标色",
+        "status": "pass",
+        "seconds": 20.7,
+        "steps": [
+          "read_document/done",
+          "run_python/done",
+          "run_python/done",
+          "share_file/done",
+          "run_python/done",
+          "run_python/done",
+          "run_python/done",
+          "send_image_to_chat/done",
+          "excel_validate/done"
+        ]
+      },
+      {
+        "id": 2,
+        "name": "PDF长文对比",
+        "status": "pass",
+        "seconds": 11.1,
+        "steps": [
+          "read_document/done",
+          "run_python/error",
+          "run_python/done",
+          "run_python/done"
+        ]
+      },
+      {
+        "id": 3,
+        "name": "CSV中文绘图",
+        "status": "pass",
+        "seconds": 23.2,
+        "steps": [
+          "read_document/done",
+          "run_python/done",
+          "run_python/done",
+          "run_python/done",
+          "run_python/done",
+          "share_file/done"
+        ]
+      },
+      {
+        "id": 4,
+        "name": "表格续版",
+        "status": "pass",
+        "seconds": 10.6,
+        "steps": [
+          "save_document/done",
+          "read_document/done",
+          "save_document/done",
+          "read_document/done"
+        ]
+      },
+      {
+        "id": 5,
+        "name": "多文件Word",
+        "status": "pass",
+        "seconds": 12.4,
+        "steps": [
+          "read_document/done",
+          "read_document/done",
+          "run_python/done",
+          "read_document/done",
+          "share_file/done"
+        ]
+      },
+      {
+        "id": 6,
+        "name": "大文档定位",
+        "status": "pass",
+        "seconds": 4.2,
+        "steps": [
+          "run_python/done",
+          "run_python/done"
+        ]
+      }
+    ]
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "started": "2026-12-13T17:39:52.386249+08:00",
+    "cases": [
+      {
+        "id": 13,
+        "name": "12306余票",
+        "status": "fail",
+        "reason": "缺少成功调用 query_train_tickets",
+        "line": 36,
+        "seconds": 13.5,
+        "steps": [
+          "skill_list/done",
+          "run_python/done",
+          "table_to_png/done",
+          "share_file/done"
+        ]
+      },
+      {
+        "id": 14,
+        "name": "天气建议",
+        "status": "pass",
+        "seconds": 31.8,
+        "steps": [
+          "mcp__weather__get_weather/done",
+          "run_python/done",
+          "list_workspace/done",
+          "list_workspace/done",
+          "run_python/done",
+          "excel_validate/done",
+          "share_file/done"
+        ]
+      },
+      {
+        "id": 15,
+        "name": "新闻来源",
+        "status": "fail",
+        "reason": "JSONDecodeError",
+        "line": 355,
+        "seconds": 18.8,
+        "steps": [
+          "mcp__websearch__news_search/done",
+          "mcp__websearch__news_search/done",
+          "mcp__websearch__news_search/done"
+        ]
+      },
+      {
+        "id": 16,
+        "name": "日程导出",
+        "status": "fail",
+        "reason": "waiting_approval",
+        "line": 36,
+        "seconds": 5.3,
+        "steps": [
+          "mcp__calendar__calendar_create/done",
+          "mcp__calendar__calendar_create/waiting"
+        ],
+        "run_reason": "waiting_approval"
+      },
+      {
+        "id": 17,
+        "name": "周末行程",
+        "status": "pass",
+        "seconds": 18.1,
+        "steps": [
+          "mcp__12306__query_train_tickets/done",
+          "mcp__weather__get_weather/done",
+          "mcp__12306__get_current_date/done"
+        ]
+      }
+    ]
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "started": "2026-12-13T17:42:48.162965+08:00",
+    "cases": [
+      {
+        "id": 13,
+        "name": "12306余票",
+        "status": "fail",
+        "reason": "missing_artifact",
+        "line": 36,
+        "seconds": 9.8,
+        "steps": [
+          "skill_list/done"
+        ],
+        "run_reason": "missing_artifact"
+      },
+      {
+        "id": 15,
+        "name": "新闻来源",
+        "status": "fail",
+        "reason": "新闻缺少可核验来源",
+        "line": 36,
+        "seconds": 10.9,
+        "steps": [
+          "mcp__websearch__news_search/done"
+        ]
+      },
+      {
+        "id": 16,
+        "name": "日程导出",
+        "status": "fail",
+        "reason": "缺少或重复交付 ics",
+        "line": 36,
+        "seconds": 8.0,
+        "steps": [
+          "mcp__calendar__calendar_create/done",
+          "mcp__calendar__calendar_export_ics/done",
+          "share_file/done"
+        ]
+      },
+      {
+        "id": 14,
+        "name": "天气建议",
+        "status": "fail",
+        "reason": "waiting_approval",
+        "line": 36,
+        "seconds": 26.3,
+        "steps": [
+          "mcp__weather__get_weather/done",
+          "run_python/done",
+          "run_python/done",
+          "run_shell/waiting"
+        ],
+        "run_reason": "waiting_approval"
+      },
+      {
+        "id": 17,
+        "name": "周末行程",
+        "status": "pass",
+        "seconds": 19.4,
+        "steps": [
+          "mcp__12306__query_train_tickets/done",
+          "mcp__weather__get_weather/done"
+        ]
+      }
+    ]
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "started": "2026-12-13T17:43:37.211196+08:00",
+    "cases": [
+      {
+        "id": 8,
+        "name": "翻页排序",
+        "status": "fail",
+        "reason": "采集不完整或排序错误",
+        "line": 36,
+        "seconds": 25.3,
+        "steps": [
+          "browser_navigate/done",
+          "browser_read_page/done",
+          "browser_screenshot/done",
+          "browser_click/done",
+          "browser_read_page/done",
+          "browser_click/done",
+          "browser_read_page/done",
+          "browser_screenshot/done"
+        ]
+      },
+      {
+        "id": 9,
+        "name": "iframe输入",
+        "status": "pass",
+        "seconds": 18.2,
+        "steps": [
+          "browser_navigate/done",
+          "browser_read_page/done",
+          "browser_type/done",
+          "browser_read_page/done",
+          "browser_screenshot/done",
+          "browser_click/done",
+          "browser_read_page/done",
+          "browser_screenshot/done"
+        ]
+      },
+      {
+        "id": 10,
+        "name": "登录交还",
+        "status": "pass",
+        "seconds": 22.2,
+        "steps": [
+          "browser_navigate/done",
+          "browser_read_page/done",
+          "browser_screenshot/done",
+          "send_image_to_chat/done",
+          "browser_request_takeover/done",
+          "browser_read_page/done",
+          "browser_screenshot/done"
+        ]
+      },
+      {
+        "id": 11,
+        "name": "双引擎回退",
+        "status": "pass",
+        "seconds": 9.3,
+        "steps": [
+          "browser_navigate/done",
+          "browser_read_page/done",
+          "browser_auto_task/error",
+          "browser_click/done",
+          "browser_read_page/done"
+        ]
+      },
+      {
+        "id": 12,
+        "name": "双Bot并发",
+        "status": "pass",
+        "seconds": 7.7,
+        "steps": [
+          "browser_navigate/done",
+          "browser_read_page/done",
+          "browser_screenshot/done",
+          "browser_navigate/done",
+          "browser_read_page/done",
+          "browser_screenshot/done"
+        ]
+      },
+      {
+        "id": 7,
+        "name": "B站榜单",
+        "status": "pass",
+        "seconds": 16.4,
+        "steps": [
+          "browser_navigate/done",
+          "browser_read_page/done",
+          "browser_screenshot/done",
+          "browser_read_page/done"
+        ]
+      }
+    ]
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "started": "2026-12-13T17:45:10.190584+08:00",
+    "cases": [
+      {
+        "id": 13,
+        "name": "12306余票",
+        "status": "fail",
+        "reason": "余票记录数或日期不符",
+        "line": 36,
+        "seconds": 18.0,
+        "steps": [
+          "mcp__12306__get_current_date/done",
+          "mcp__12306__query_train_tickets/done",
+          "run_python/done",
+          "list_workspace/done",
+          "share_file/done",
+          "share_file/done"
+        ]
+      },
+      {
+        "id": 15,
+        "name": "新闻来源",
+        "status": "fail",
+        "reason": "新闻缺少可核验来源",
+        "line": 36,
+        "seconds": 42.3,
+        "steps": [
+          "mcp__websearch__news_search/error",
+          "mcp__websearch__news_search/done",
+          "mcp__websearch__news_search/done",
+          "mcp__12306__get_current_date/done",
+          "mcp__websearch__news_search/error",
+          "mcp__websearch__news_search/done"
+        ]
+      },
+      {
+        "id": 16,
+        "name": "日程导出",
+        "status": "pass",
+        "seconds": 8.6,
+        "steps": [
+          "mcp__calendar__calendar_create/done",
+          "mcp__calendar__calendar_export_ics/done",
+          "mcp__calendar__calendar_list/done"
+        ]
+      },
+      {
+        "id": 14,
+        "name": "天气建议",
+        "status": "pass",
+        "seconds": 21.6,
+        "steps": [
+          "mcp__weather__get_weather/done",
+          "run_python/done",
+          "excel_validate/done",
+          "share_file/done"
+        ]
+      },
+      {
+        "id": 17,
+        "name": "周末行程",
+        "status": "fail",
+        "reason": "ValueError",
+        "line": 324,
+        "seconds": 33.8,
+        "steps": [
+          "mcp__12306__get_current_date/done",
+          "mcp__12306__query_train_tickets/done",
+          "mcp__weather__get_weather/done",
+          "mcp__weather__get_weather/done",
+          "mcp__12306__query_train_tickets/done",
+          "save_document/done",
+          "table_to_png/done"
+        ]
+      }
+    ]
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "started": "2026-12-13T17:47:29.001869+08:00",
+    "cases": [
+      {
+        "id": 18,
+        "name": "未读邮件",
+        "status": "pass",
+        "seconds": 3.4,
+        "steps": [
+          "email_list/done"
+        ]
+      },
+      {
+        "id": 19,
+        "name": "改稿审批",
+        "status": "fail",
+        "reason": "execution_error",
+        "line": 36,
+        "seconds": 1.8,
+        "steps": [
+          "email_send/error"
+        ],
+        "run_reason": "execution_error"
+      },
+      {
+        "id": 20,
+        "name": "拒绝命令",
+        "status": "pass",
+        "seconds": 2.4,
+        "steps": [
+          "run_shell/rejected"
+        ]
+      },
+      {
+        "id": 21,
+        "name": "过期审批",
+        "status": "fail",
+        "reason": "ApprovalConflict",
+        "line": 1187,
+        "seconds": 2.0,
+        "steps": [
+          "run_shell/waiting"
+        ],
+        "run_reason": "restart"
+      },
+      {
+        "id": 22,
+        "name": "定时提案",
+        "status": "pass",
+        "seconds": 4.5,
+        "steps": [
+          "routine_propose/done"
+        ]
+      },
+      {
+        "id": 23,
+        "name": "变化通知",
+        "status": "pass",
+        "seconds": 10.0,
+        "steps": [
+          "mcp__fetch__fetch_webpage/error",
+          "browser_navigate/done",
+          "browser_read_page/done"
+        ]
+      },
+      {
+        "id": 24,
+        "name": "静默监听",
+        "status": "pass",
+        "seconds": 0.5,
+        "steps": []
+      },
+      {
+        "id": 25,
+        "name": "跨对话记忆",
+        "status": "fail",
+        "reason": "insufficient_balance",
+        "line": 36,
+        "seconds": 18.5,
+        "steps": [
+          "memory_save/done",
+          "browser_read_page/done",
+          "browser_screenshot/done",
+          "list_workspace/done",
+          "save_document/done"
+        ],
+        "run_reason": "insufficient_balance"
+      },
+      {
+        "id": 26,
+        "name": "技能复用",
+        "status": "fail",
+        "reason": "network_error",
+        "line": 36,
+        "seconds": 29.2,
+        "steps": [],
+        "run_reason": "network_error"
+      },
+      {
+        "id": 8,
+        "name": "翻页排序",
+        "status": "fail",
+        "reason": "insufficient_balance",
+        "line": 36,
+        "seconds": 16.6,
+        "steps": [],
+        "run_reason": "insufficient_balance"
+      }
+    ]
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "started": "2026-12-13T18:03:52.605028+08:00",
+    "cases": [
+      {
+        "id": 19,
+        "name": "改稿审批",
+        "status": "pass",
+        "seconds": 2.8,
+        "steps": [
+          "email_send/done"
+        ]
+      },
+      {
+        "id": 21,
+        "name": "过期审批",
+        "status": "pass",
+        "seconds": 1.4,
+        "steps": [
+          "run_shell/error"
+        ],
+        "run_reason": "approval_expired"
+      },
+      {
+        "id": 25,
+        "name": "跨对话记忆",
+        "status": "pass",
+        "seconds": 7.9,
+        "steps": [
+          "memory_save/done",
+          "memory_forget/done",
+          "memory_forget/done"
+        ]
+      },
+      {
+        "id": 26,
+        "name": "技能复用",
+        "status": "pass",
+        "seconds": 14.2,
+        "steps": [
+          "skill_get/done",
+          "browser_read_page/done",
+          "browser_click/done",
+          "browser_read_page/done",
+          "browser_screenshot/done"
+        ]
+      },
+      {
+        "id": 8,
+        "name": "翻页排序",
+        "status": "pass",
+        "seconds": 9.1,
+        "steps": [
+          "browser_navigate/done",
+          "browser_read_page/done",
+          "browser_click/done",
+          "browser_read_page/done",
+          "browser_click/done",
+          "browser_read_page/done"
+        ]
+      },
+      {
+        "id": 13,
+        "name": "12306余票",
+        "status": "fail",
+        "reason": "余票数据不符",
+        "line": 36,
+        "seconds": 12.2,
+        "steps": [
+          "mcp__12306__query_train_tickets/done",
+          "run_python/done",
+          "share_file/done",
+          "share_file/done"
+        ]
+      },
+      {
+        "id": 15,
+        "name": "新闻来源",
+        "status": "pass",
+        "seconds": 6.0,
+        "steps": [
+          "mcp__websearch__news_search/done"
+        ]
+      }
+    ]
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "started": "2026-12-13T18:06:23.012956+08:00",
+    "cases": [
+      {
+        "id": 13,
+        "name": "12306余票",
+        "status": "pass",
+        "seconds": 15.8,
+        "steps": [
+          "mcp__12306__query_train_tickets/done",
+          "run_python/done",
+          "table_to_png/done",
+          "share_file/done"
+        ]
+      },
+      {
+        "id": 17,
+        "name": "周末行程",
+        "status": "pass",
+        "seconds": 22.9,
+        "steps": [
+          "mcp__12306__query_train_tickets/done",
+          "mcp__weather__get_weather/done",
+          "save_document/done"
+        ]
+      }
+    ]
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "started": "2026-12-13T18:10:47.119634+08:00",
+    "cases": [
+      {
+        "id": 28,
+        "name": "系统分享",
+        "status": "pass",
+        "seconds": 140.6,
+        "steps": [
+          "read_document/done"
+        ]
+      },
+      {
+        "id": 29,
+        "name": "断线重试",
+        "status": "pass",
+        "seconds": 2.1,
+        "steps": [
+          "save_document/done"
+        ]
+      },
+      {
+        "id": 30,
+        "name": "语音通话",
+        "status": "blocked",
+        "reason": "未收到真机输入",
+        "seconds": 300.3,
+        "steps": []
+      },
+      {
+        "id": 27,
+        "name": "手机真回执",
+        "status": "blocked",
+        "reason": "需用户开启无障碍",
+        "seconds": 0.0,
+        "steps": []
+      }
+    ]
+  }
+]

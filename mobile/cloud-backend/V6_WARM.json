@@ -1,0 +1,156 @@
+{
+  "model": "deepseek-v4.1-flash-1017",
+  "warm": true,
+  "rows": [
+    {
+      "id": 16,
+      "seconds": 10.5,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 25747,
+      "experience": 1
+    },
+    {
+      "id": 15,
+      "seconds": 11.14,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 25539,
+      "experience": 1
+    },
+    {
+      "id": 14,
+      "seconds": 11.23,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 25389,
+      "experience": 1
+    },
+    {
+      "id": 13,
+      "seconds": 13.64,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 24984,
+      "experience": 1
+    },
+    {
+      "id": 18,
+      "seconds": 7.56,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 25379,
+      "experience": 1
+    },
+    {
+      "id": 17,
+      "seconds": 8.48,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 25801,
+      "experience": 1
+    },
+    {
+      "id": 31,
+      "seconds": 10.78,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        2
+      ],
+      "usage": 36208,
+      "experience": 1
+    },
+    {
+      "id": 8,
+      "seconds": 22.2,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "run_python",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 53888,
+      "experience": 1
+    }
+  ]
+}

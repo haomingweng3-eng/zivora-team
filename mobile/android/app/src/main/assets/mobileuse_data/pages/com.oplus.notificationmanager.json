@@ -1,0 +1,1 @@
+{"app":"com.oplus.notificationmanager","version":"17.0.0","pages":{"通知页":{"is":[{"text":"允许通知"},{"id":"switch_widget"}],"controls":{"允许通知":[{"id":"switch_widget","above":{"text":"置顶通知"}},{"id":"switch_widget","index":0}]}}}}

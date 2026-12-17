@@ -1,0 +1,121 @@
+{
+  "model": "deepseek-v4.1-flash-1017",
+  "warm": false,
+  "rows": [
+    {
+      "id": 2,
+      "seconds": 5.92,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__finance__convert_currency"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 12360,
+      "experience": 0
+    },
+    {
+      "id": 13,
+      "seconds": 9.78,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "list_workspace",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 24800,
+      "experience": 0
+    },
+    {
+      "id": 26,
+      "seconds": 3.03,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__12306__query_train_tickets"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 12398,
+      "experience": 0
+    },
+    {
+      "id": 19,
+      "seconds": 13.12,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "observations": [
+        "failed"
+      ],
+      "revisions": [
+        1
+      ],
+      "usage": 34940,
+      "experience": 0
+    },
+    {
+      "id": 8,
+      "seconds": 22.2,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 46765,
+      "experience": 0
+    },
+    {
+      "id": 31,
+      "seconds": 24.28,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "read_document",
+        "share_file",
+        "run_python",
+        "excel_validate",
+        "share_file"
+      ],
+      "retries": 1,
+      "observations": [],
+      "revisions": [
+        2
+      ],
+      "usage": 75229,
+      "experience": 0
+    }
+  ]
+}

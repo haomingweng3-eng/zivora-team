@@ -1,0 +1,545 @@
+{
+  "model": "deepseek-v4.1-flash-1017",
+  "warm": false,
+  "rows": [
+    {
+      "id": 3,
+      "seconds": 4.94,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__knowledge__search_github_repos"
+      ],
+      "retries": 0,
+      "usage": 11881,
+      "experience": 0
+    },
+    {
+      "id": 5,
+      "seconds": 5.2,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__12306__query_train_tickets"
+      ],
+      "retries": 0,
+      "usage": 12121,
+      "experience": 0
+    },
+    {
+      "id": 2,
+      "seconds": 5.2,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__finance__convert_currency"
+      ],
+      "retries": 0,
+      "usage": 12379,
+      "experience": 0
+    },
+    {
+      "id": 4,
+      "seconds": 5.27,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__knowledge__search_arxiv"
+      ],
+      "retries": 0,
+      "usage": 11627,
+      "experience": 0
+    },
+    {
+      "id": 1,
+      "seconds": 5.5,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__weather__get_weather"
+      ],
+      "retries": 0,
+      "usage": 11441,
+      "experience": 0
+    },
+    {
+      "id": 6,
+      "seconds": 2.73,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__time_utils__convert_timezone"
+      ],
+      "retries": 0,
+      "usage": 11911,
+      "experience": 0
+    },
+    {
+      "id": 10,
+      "seconds": 9.0,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace",
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 33137,
+      "experience": 0
+    },
+    {
+      "id": 9,
+      "seconds": 12.66,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 33819,
+      "experience": 0
+    },
+    {
+      "id": 8,
+      "seconds": 14.45,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "run_python",
+        "excel_validate",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 49752,
+      "experience": 0
+    },
+    {
+      "id": 11,
+      "seconds": 12.28,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 33827,
+      "experience": 0
+    },
+    {
+      "id": 7,
+      "seconds": 16.53,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 40651,
+      "experience": 0
+    },
+    {
+      "id": 15,
+      "seconds": 4.09,
+      "ok": false,
+      "reason": "waiting_approval",
+      "trace": [
+        "run_python",
+        "run_python!"
+      ],
+      "retries": 0,
+      "usage": 11896,
+      "experience": 0
+    },
+    {
+      "id": 13,
+      "seconds": 6.31,
+      "ok": false,
+      "reason": "ValueError",
+      "trace": [
+        "list_workspace",
+        "read_document",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 25529,
+      "experience": 0
+    },
+    {
+      "id": 14,
+      "seconds": 5.91,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 24637,
+      "experience": 0
+    },
+    {
+      "id": 16,
+      "seconds": 7.26,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 24790,
+      "experience": 0
+    },
+    {
+      "id": 17,
+      "seconds": 5.91,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 26126,
+      "experience": 0
+    },
+    {
+      "id": 18,
+      "seconds": 6.2,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 24833,
+      "experience": 0
+    },
+    {
+      "id": 12,
+      "seconds": 16.52,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 44681,
+      "experience": 0
+    },
+    {
+      "id": 23,
+      "seconds": 5.61,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "usage": 17015,
+      "experience": 0
+    },
+    {
+      "id": 20,
+      "seconds": 15.91,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "usage": 34891,
+      "experience": 0
+    },
+    {
+      "id": 24,
+      "seconds": 11.53,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_navigate",
+        "browser_read_page",
+        "browser_screenshot"
+      ],
+      "retries": 0,
+      "usage": 43238,
+      "experience": 0
+    },
+    {
+      "id": 26,
+      "seconds": 3.19,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__12306__query_train_tickets"
+      ],
+      "retries": 0,
+      "usage": 12355,
+      "experience": 0
+    },
+    {
+      "id": 25,
+      "seconds": 8.91,
+      "ok": false,
+      "reason": "tool_failed",
+      "trace": [
+        "mcp__knowledge__search_arxiv!",
+        "mcp__websearch__web_search",
+        "mcp__fetch__fetch_webpage",
+        "mcp__websearch__news_search!"
+      ],
+      "retries": 0,
+      "usage": 39039,
+      "experience": 0
+    },
+    {
+      "id": 27,
+      "seconds": 3.03,
+      "ok": false,
+      "reason": "insufficient_evidence",
+      "trace": [
+        "mcp__media__get_youtube_video!"
+      ],
+      "retries": 0,
+      "usage": 12028,
+      "experience": 0
+    },
+    {
+      "id": 28,
+      "seconds": 2.42,
+      "ok": true,
+      "reason": "",
+      "trace": [],
+      "retries": 0,
+      "usage": 5611,
+      "experience": 0
+    },
+    {
+      "id": 29,
+      "seconds": 3.03,
+      "ok": false,
+      "reason": "loop_breaker",
+      "trace": [
+        "mcp__time_utils__convert_timezone!",
+        "mcp__time_utils__convert_timezone!",
+        "mcp__time_utils__convert_timezone!",
+        "mcp__time_utils__convert_timezone!"
+      ],
+      "retries": 0,
+      "usage": 13242,
+      "experience": 0
+    },
+    {
+      "id": 19,
+      "seconds": 36.88,
+      "ok": false,
+      "reason": "unverified_action",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page",
+        "browser_extract!",
+        "browser_extract",
+        "browser_screenshot",
+        "run_python!",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 2,
+      "usage": 109043,
+      "experience": 0
+    },
+    {
+      "id": 30,
+      "seconds": 10.25,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace",
+        "run_python",
+        "run_python"
+      ],
+      "retries": 0,
+      "usage": 29586,
+      "experience": 0
+    },
+    {
+      "id": 32,
+      "seconds": 10.42,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 40837,
+      "experience": 0
+    },
+    {
+      "id": 33,
+      "seconds": 11.61,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "share_file",
+        "read_document",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 42380,
+      "experience": 0
+    },
+    {
+      "id": 35,
+      "seconds": 4.08,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace"
+      ],
+      "retries": 0,
+      "usage": 12756,
+      "experience": 0
+    },
+    {
+      "id": 36,
+      "seconds": 6.2,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 22189,
+      "experience": 0
+    },
+    {
+      "id": 34,
+      "seconds": 16.09,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace",
+        "run_python",
+        "run_python",
+        "share_file",
+        "run_python",
+        "excel_validate",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 61440,
+      "experience": 0
+    },
+    {
+      "id": 31,
+      "seconds": 32.45,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "excel_validate",
+        "run_python",
+        "excel_validate",
+        "run_python",
+        "excel_validate",
+        "run_python",
+        "excel_validate",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 109416,
+      "experience": 0
+    },
+    {
+      "id": 22,
+      "seconds": 62.67,
+      "ok": false,
+      "reason": "unverified_action",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page",
+        "browser_screenshot",
+        "list_workspace",
+        "run_python!",
+        "run_python!",
+        "browser_read_page",
+        "save_document",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 2,
+      "usage": 155650,
+      "experience": 0
+    },
+    {
+      "id": 21,
+      "seconds": 72.22,
+      "ok": false,
+      "reason": "unverified_action",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page",
+        "browser_screenshot",
+        "browser_read_page",
+        "browser_extract!",
+        "browser_extract"
+      ],
+      "retries": 2,
+      "usage": 95537,
+      "experience": 0
+    }
+  ]
+}

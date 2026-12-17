@@ -1,0 +1,4 @@
+include ':app'
+includeBuild('../engine-core')
+
+apply from: 'capacitor.settings.gradle'

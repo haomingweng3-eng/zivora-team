@@ -1,0 +1,1 @@
+{"app":"com.sina.weibo","version":"16.9.3","pages":{"主界面":{"is":[{"cls":"FrameLayout","text":"发现","clickable":true},{"cls":"FrameLayout","text":"首页","clickable":true}],"controls":{"发现":[{"cls":"FrameLayout","text":"发现","clickable":true}]}}}}

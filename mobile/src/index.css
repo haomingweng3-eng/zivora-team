@@ -1,0 +1,391 @@
+@import "tailwindcss";
+
+:root {
+  /* Apple Semantic Surfaces (HIG Light) */
+  --apple-bg: #ffffff;
+  --apple-bg-grouped: #f2f2f7;
+  --apple-bg-cell: #ffffff;
+  --apple-label: #000000;
+  --apple-label-2: rgba(60, 60, 67, 0.72);
+  --apple-label-3: rgba(60, 60, 67, 0.38);
+  --apple-separator: rgba(60, 60, 67, 0.14);
+  --apple-fill: rgba(120, 120, 128, 0.16);
+  --apple-fill-2: rgba(120, 120, 128, 0.1);
+  --apple-green: #34c759;
+  --apple-switch-off: #e9e9eb;
+
+  /* Apple Liquid Glass Functional Layer (iOS 26 Specular Refraction) */
+  --glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.90) 0%, rgba(248, 248, 252, 0.78) 100%);
+  --glass-bg-subtle: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(245, 245, 250, 0.76) 100%);
+  --glass-border: rgba(255, 255, 255, 0.88);
+  --glass-outer-ring: rgba(15, 23, 42, 0.068);
+  --glass-highlight: rgba(255, 255, 255, 0.98);
+
+  /* Apple Fluid Motion */
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-press: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.12);
+}
+
+@layer base {
+  * {
+    -webkit-tap-highlight-color: transparent;
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family:
+      -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+      "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei",
+      sans-serif;
+    font-optical-sizing: auto;
+    color: var(--apple-label);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    touch-action: manipulation;
+  }
+}
+
+/* Optical Typography Helpers */
+.safe-top-pad {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 18px);
+}
+.safe-top-overlay {
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+}
+.safe-chat-scroll-top {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 114px);
+}
+
+.apple-title {
+  letter-spacing: -0.022em;
+  line-height: 1.2;
+}
+.apple-headline {
+  letter-spacing: -0.012em;
+  line-height: 1.3;
+}
+.apple-caption {
+  letter-spacing: 0.01em;
+}
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* =========================================================
+   Apple iOS 26 Liquid Glass — Specular Rim & Multi-Layer Depth
+   ========================================================= */
+.liquid-glass {
+  position: relative;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(200%);
+  backdrop-filter: blur(28px) saturate(200%);
+  box-shadow:
+    inset 0 1px 0.5px var(--glass-highlight),
+    inset 0 -0.5px 0.5px rgba(15, 23, 42, 0.045),
+    0 0 0 0.5px var(--glass-outer-ring),
+    0 8px 24px -4px rgba(15, 23, 42, 0.085),
+    0 2px 6px rgba(15, 23, 42, 0.04);
+}
+
+.liquid-glass::before,
+.liquid-glass-subtle::before,
+.liquid-glass-composer::before,
+.liquid-glass-chip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(255, 255, 255, 0.32) 45%,
+    rgba(15, 23, 42, 0.06) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.liquid-glass-subtle {
+  position: relative;
+  background: var(--glass-bg-subtle);
+  -webkit-backdrop-filter: blur(26px) saturate(195%);
+  backdrop-filter: blur(26px) saturate(195%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.96),
+    inset 0 -0.5px 0.5px rgba(15, 23, 42, 0.04),
+    0 0 0 0.5px rgba(15, 23, 42, 0.06),
+    0 6px 20px -4px rgba(15, 23, 42, 0.07),
+    0 1.5px 4px rgba(15, 23, 42, 0.035);
+}
+
+.liquid-glass-composer {
+  position: relative;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(248, 248, 252, 0.84) 100%);
+  -webkit-backdrop-filter: blur(34px) saturate(210%);
+  backdrop-filter: blur(34px) saturate(210%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 1),
+    inset 0 -0.5px 1px rgba(15, 23, 42, 0.045),
+    0 0 0 0.5px rgba(15, 23, 42, 0.072),
+    0 12px 34px -6px rgba(15, 23, 42, 0.11),
+    0 3px 8px rgba(15, 23, 42, 0.045);
+}
+
+.liquid-glass-chip {
+  position: relative;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(246, 246, 250, 0.82) 100%);
+  -webkit-backdrop-filter: blur(20px) saturate(185%);
+  backdrop-filter: blur(20px) saturate(185%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.96),
+    0 0 0 0.5px rgba(15, 23, 42, 0.068),
+    0 3px 10px -2px rgba(15, 23, 42, 0.065),
+    0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+/* Content Layer — Crisp Apple Inset Grouped Card (NEVER muddy glass) */
+.apple-card {
+  background: var(--apple-bg-cell);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 0 0.5px rgba(15, 23, 42, 0.052),
+    0 2px 10px -2px rgba(15, 23, 42, 0.04),
+    0 1px 2px rgba(15, 23, 42, 0.025);
+}
+
+/* Refined Bot Bubble Surface (Apple Messages / Grok Bot crisp neutral ceramic) */
+.apple-bubble-bot {
+  background: linear-gradient(180deg, #F5F5F8 0%, #EFEFF4 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 0 0 0.5px rgba(15, 23, 42, 0.04),
+    0 1px 3px rgba(15, 23, 42, 0.025);
+}
+
+/* Tactile Secondary Pill Button */
+.apple-btn-secondary {
+  background: linear-gradient(180deg, rgba(120, 120, 128, 0.10) 0%, rgba(120, 120, 128, 0.145) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 0 0 0.5px rgba(15, 23, 42, 0.04);
+}
+
+/* Recessed Apple Input Well with smooth focus ring */
+.apple-input {
+  background: rgba(118, 118, 128, 0.095);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 0 0 0.5px rgba(15, 23, 42, 0.045);
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+.apple-input:focus {
+  background: #ffffff;
+  box-shadow:
+    0 0 0 3px rgba(0, 122, 255, 0.16),
+    inset 0 0 0 1px rgba(0, 122, 255, 0.55);
+}
+
+/* Scroll Edge Blur Mask (Apple HIG Progressive Fog) */
+.scroll-edge-top {
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(255, 255, 255, 0.96) 44%,
+    rgba(255, 255, 255, 0.72) 72%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(to bottom, black 64%, transparent 100%);
+  mask-image: linear-gradient(to bottom, black 64%, transparent 100%);
+}
+
+.scroll-edge-bottom-light {
+  background: linear-gradient(
+    to top,
+    rgba(255, 255, 255, 0.99) 0%,
+    rgba(255, 255, 255, 0.9) 48%,
+    rgba(255, 255, 255, 0.45) 78%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+.scroll-edge-bottom-grouped {
+  background: linear-gradient(
+    to top,
+    rgba(242, 242, 247, 0.99) 0%,
+    rgba(242, 242, 247, 0.88) 52%,
+    rgba(242, 242, 247, 0) 100%
+  );
+}
+
+/* Instant Pointer-Down Tactile Press (Emil Kowalski §1 + Apple Spring) */
+.apple-press {
+  transition:
+    transform 160ms var(--ease-press),
+    box-shadow 180ms ease,
+    background-color 150ms ease,
+    opacity 140ms ease;
+}
+.apple-press:active {
+  transform: scale(0.962);
+}
+
+.apple-press-row {
+  transition: background-color 110ms ease;
+}
+.apple-press-row:active {
+  background-color: rgba(120, 120, 128, 0.11);
+}
+
+/* Authentic iOS Switch (51x31pt) */
+.ios-switch {
+  position: relative;
+  width: 51px;
+  height: 31px;
+  border-radius: 999px;
+  background: var(--apple-switch-off);
+  transition: background-color 240ms var(--ease-sheet);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.ios-switch[data-checked="true"] {
+  background: var(--apple-green);
+}
+.ios-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow:
+    0 3px 8px rgba(0, 0, 0, 0.15),
+    0 1px 1px rgba(0, 0, 0, 0.08),
+    0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  transition: transform 280ms var(--ease-sheet);
+}
+.ios-switch[data-checked="true"] .ios-switch-thumb {
+  transform: translateX(20px);
+}
+
+/* Bot eye blink animation */
+@keyframes botBlink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.12);
+  }
+}
+
+.bot-eyes-blink {
+  transform-origin: center;
+  animation: botBlink 5.4s ease-in-out infinite;
+}
+
+/* Voice waveform animation */
+@keyframes waveBar {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.voice-bar {
+  animation: waveBar 0.88s ease-in-out infinite;
+  transform-origin: center;
+}
+
+/* Apple Sheet & Push Navigation Curves */
+@keyframes applePushIn {
+  from {
+    transform: translateX(16%);
+    opacity: 0.65;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes appleSheetUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes appleFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-slide-right {
+  animation: applePushIn 0.34s var(--ease-sheet) forwards;
+}
+
+.animate-slide-up {
+  animation: appleSheetUp 0.38s var(--ease-sheet) forwards;
+}
+
+.animate-fade-in {
+  animation: appleFadeIn 0.2s ease-out forwards;
+}
+
+/* Accessibility Fallbacks (Apple HIG + Emil §14) */
+@media (prefers-reduced-motion: reduce) {
+  .animate-slide-right,
+  .animate-slide-up {
+    animation: appleFadeIn 0.18s ease forwards;
+  }
+  .bot-eyes-blink,
+  .voice-bar {
+    animation: none;
+  }
+  .apple-press:active {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-glass,
+  .liquid-glass-subtle,
+  .liquid-glass-composer {
+    background: #ffffff;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
+  }
+}

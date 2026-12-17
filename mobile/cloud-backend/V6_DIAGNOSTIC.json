@@ -1,0 +1,63 @@
+{
+  "model": "deepseek-v4.1-flash-1017",
+  "warm": false,
+  "rows": [
+    {
+      "id": 27,
+      "seconds": 5.28,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__media__get_youtube_video!"
+      ],
+      "retries": 0,
+      "usage": 11937,
+      "experience": 0
+    },
+    {
+      "id": 15,
+      "seconds": 11.69,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 25871,
+      "experience": 0
+    },
+    {
+      "id": 13,
+      "seconds": 12.08,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python!",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 32008,
+      "experience": 0
+    },
+    {
+      "id": 25,
+      "seconds": 12.31,
+      "ok": false,
+      "reason": "tool_failed",
+      "trace": [
+        "mcp__knowledge__search_arxiv!",
+        "mcp__websearch__web_search",
+        "mcp__fetch__fetch_webpage",
+        "mcp__websearch__news_search!"
+      ],
+      "retries": 0,
+      "usage": 39033,
+      "experience": 0
+    }
+  ]
+}

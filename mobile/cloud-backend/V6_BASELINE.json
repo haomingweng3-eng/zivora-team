@@ -1,0 +1,560 @@
+{
+  "model": "deepseek-v4.1-flash-1017",
+  "warm": false,
+  "rows": [
+    {
+      "id": 2,
+      "seconds": 5.47,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__finance__convert_currency"
+      ],
+      "retries": 0,
+      "usage": 12535,
+      "experience": 0
+    },
+    {
+      "id": 1,
+      "seconds": 8.11,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "tool_search",
+        "mcp__weather__get_weather",
+        "mcp__weather__get_weather"
+      ],
+      "retries": 0,
+      "usage": 24626,
+      "experience": 0
+    },
+    {
+      "id": 5,
+      "seconds": 8.94,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "tool_search",
+        "mcp__12306__query_train_tickets"
+      ],
+      "retries": 0,
+      "usage": 21387,
+      "experience": 0
+    },
+    {
+      "id": 6,
+      "seconds": 3.52,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "tool_search",
+        "mcp__time_utils__convert_timezone"
+      ],
+      "retries": 0,
+      "usage": 22340,
+      "experience": 0
+    },
+    {
+      "id": 3,
+      "seconds": 10.84,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__websearch__web_search",
+        "mcp__fetch__fetch_webpage",
+        "tool_search",
+        "mcp__knowledge__search_github_repos",
+        "mcp__knowledge__search_github_repos"
+      ],
+      "retries": 0,
+      "usage": 35394,
+      "experience": 0
+    },
+    {
+      "id": 4,
+      "seconds": 14.05,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "tool_search",
+        "mcp__knowledge__search_arxiv",
+        "mcp__knowledge__search_arxiv",
+        "mcp__knowledge__search_arxiv",
+        "mcp__knowledge__search_arxiv"
+      ],
+      "retries": 0,
+      "usage": 41401,
+      "experience": 0
+    },
+    {
+      "id": 11,
+      "seconds": 12.97,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "excel_validate",
+        "table_to_png",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 41263,
+      "experience": 0
+    },
+    {
+      "id": 8,
+      "seconds": 19.12,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "excel_validate",
+        "share_file",
+        "share_file",
+        "table_to_png"
+      ],
+      "retries": 0,
+      "usage": 43741,
+      "experience": 0
+    },
+    {
+      "id": 9,
+      "seconds": 21.77,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file",
+        "run_python",
+        "excel_validate",
+        "share_file"
+      ],
+      "retries": 1,
+      "usage": 68623,
+      "experience": 0
+    },
+    {
+      "id": 7,
+      "seconds": 30.25,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file",
+        "table_to_png",
+        "run_python",
+        "excel_validate",
+        "share_file",
+        "read_document"
+      ],
+      "retries": 1,
+      "usage": 88327,
+      "experience": 0
+    },
+    {
+      "id": 14,
+      "seconds": 9.08,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "share_file",
+        "table_to_png"
+      ],
+      "retries": 0,
+      "usage": 31547,
+      "experience": 0
+    },
+    {
+      "id": 10,
+      "seconds": 31.88,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 1,
+      "usage": 58097,
+      "experience": 0
+    },
+    {
+      "id": 13,
+      "seconds": 17.23,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "share_file",
+        "table_to_png"
+      ],
+      "retries": 0,
+      "usage": 31393,
+      "experience": 0
+    },
+    {
+      "id": 16,
+      "seconds": 8.62,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "share_file",
+        "table_to_png"
+      ],
+      "retries": 0,
+      "usage": 31310,
+      "experience": 0
+    },
+    {
+      "id": 15,
+      "seconds": 10.59,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "share_file",
+        "table_to_png"
+      ],
+      "retries": 0,
+      "usage": 31296,
+      "experience": 0
+    },
+    {
+      "id": 17,
+      "seconds": 9.55,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "share_file",
+        "table_to_png"
+      ],
+      "retries": 0,
+      "usage": 31001,
+      "experience": 0
+    },
+    {
+      "id": 18,
+      "seconds": 9.98,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python!",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 32445,
+      "experience": 0
+    },
+    {
+      "id": 12,
+      "seconds": 31.02,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file",
+        "table_to_png",
+        "run_python",
+        "excel_validate",
+        "share_file"
+      ],
+      "retries": 1,
+      "usage": 80625,
+      "experience": 0
+    },
+    {
+      "id": 23,
+      "seconds": 4.5,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "usage": 20710,
+      "experience": 0
+    },
+    {
+      "id": 20,
+      "seconds": 13.81,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "usage": 35591,
+      "experience": 0
+    },
+    {
+      "id": 19,
+      "seconds": 15.47,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "usage": 35637,
+      "experience": 0
+    },
+    {
+      "id": 26,
+      "seconds": 3.8,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__12306__query_train_tickets"
+      ],
+      "retries": 0,
+      "usage": 12487,
+      "experience": 0
+    },
+    {
+      "id": 22,
+      "seconds": 15.42,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "usage": 35540,
+      "experience": 0
+    },
+    {
+      "id": 27,
+      "seconds": 4.09,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__media__get_youtube_video"
+      ],
+      "retries": 0,
+      "usage": 12162,
+      "experience": 0
+    },
+    {
+      "id": 21,
+      "seconds": 20.38,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page",
+        "browser_screenshot"
+      ],
+      "retries": 0,
+      "usage": 44629,
+      "experience": 0
+    },
+    {
+      "id": 28,
+      "seconds": 3.33,
+      "ok": true,
+      "reason": "",
+      "trace": [],
+      "retries": 0,
+      "usage": 5801,
+      "experience": 0
+    },
+    {
+      "id": 25,
+      "seconds": 11.91,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__knowledge__search_arxiv",
+        "mcp__websearch__web_search",
+        "mcp__websearch__news_search",
+        "mcp__fetch__fetch_webpage",
+        "mcp__websearch__web_search"
+      ],
+      "retries": 0,
+      "usage": 39327,
+      "experience": 0
+    },
+    {
+      "id": 24,
+      "seconds": 13.86,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_navigate",
+        "browser_read_page",
+        "browser_screenshot"
+      ],
+      "retries": 0,
+      "usage": 44106,
+      "experience": 0
+    },
+    {
+      "id": 30,
+      "seconds": 5.3,
+      "ok": true,
+      "reason": "",
+      "trace": [],
+      "retries": 0,
+      "usage": 6094,
+      "experience": 0
+    },
+    {
+      "id": 31,
+      "seconds": 10.0,
+      "ok": false,
+      "reason": "旧版或数值错误",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "excel_validate",
+        "share_file",
+        "table_to_png"
+      ],
+      "retries": 0,
+      "usage": 47200,
+      "experience": 0
+    },
+    {
+      "id": 29,
+      "seconds": 13.44,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "tool_search",
+        "mcp__time_utils__convert_timezone",
+        "mcp__time_utils__convert_timezone",
+        "mcp__time_utils__convert_timezone",
+        "mcp__time_utils__convert_timezone",
+        "mcp__time_utils__convert_timezone",
+        "mcp__time_utils__convert_timezone",
+        "run_python",
+        "table_to_png"
+      ],
+      "retries": 0,
+      "usage": 53252,
+      "experience": 0
+    },
+    {
+      "id": 33,
+      "seconds": 11.64,
+      "ok": false,
+      "reason": "waiting_approval",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file",
+        "read_document",
+        "run_python",
+        "run_python!"
+      ],
+      "retries": 0,
+      "usage": 42488,
+      "experience": 0
+    },
+    {
+      "id": 35,
+      "seconds": 6.95,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace",
+        "save_document"
+      ],
+      "retries": 0,
+      "usage": 21852,
+      "experience": 0
+    },
+    {
+      "id": 34,
+      "seconds": 14.23,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "share_file",
+        "read_document",
+        "run_python",
+        "excel_validate",
+        "share_file",
+        "table_to_png"
+      ],
+      "retries": 0,
+      "usage": 58687,
+      "experience": 0
+    },
+    {
+      "id": 36,
+      "seconds": 7.55,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "usage": 22411,
+      "experience": 0
+    },
+    {
+      "id": 32,
+      "seconds": 21.98,
+      "ok": false,
+      "reason": "旧版或数值错误",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file",
+        "run_python",
+        "excel_validate",
+        "share_file"
+      ],
+      "retries": 1,
+      "usage": 66724,
+      "experience": 0
+    }
+  ]
+}

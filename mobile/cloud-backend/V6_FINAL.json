@@ -1,0 +1,669 @@
+{
+  "model": "deepseek-v4.1-flash-1017",
+  "warm": false,
+  "rows": [
+    {
+      "id": 2,
+      "seconds": 6.34,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__finance__convert_currency"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 12375,
+      "experience": 0
+    },
+    {
+      "id": 5,
+      "seconds": 6.41,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__12306__query_train_tickets"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 12131,
+      "experience": 0
+    },
+    {
+      "id": 4,
+      "seconds": 6.53,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__knowledge__search_arxiv"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 11612,
+      "experience": 0
+    },
+    {
+      "id": 1,
+      "seconds": 6.56,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__weather__get_weather"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 11438,
+      "experience": 0
+    },
+    {
+      "id": 3,
+      "seconds": 6.89,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__knowledge__search_github_repos"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 11925,
+      "experience": 0
+    },
+    {
+      "id": 6,
+      "seconds": 2.73,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__time_utils__convert_timezone"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 11918,
+      "experience": 0
+    },
+    {
+      "id": 9,
+      "seconds": 11.97,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace",
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 34465,
+      "experience": 0
+    },
+    {
+      "id": 7,
+      "seconds": 13.39,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 34122,
+      "experience": 0
+    },
+    {
+      "id": 11,
+      "seconds": 10.86,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 34103,
+      "experience": 0
+    },
+    {
+      "id": 8,
+      "seconds": 15.5,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 36057,
+      "experience": 0
+    },
+    {
+      "id": 10,
+      "seconds": 16.41,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 40907,
+      "experience": 0
+    },
+    {
+      "id": 14,
+      "seconds": 7.12,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 26595,
+      "experience": 0
+    },
+    {
+      "id": 13,
+      "seconds": 8.5,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 24792,
+      "experience": 0
+    },
+    {
+      "id": 15,
+      "seconds": 6.74,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "list_workspace",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 26106,
+      "experience": 0
+    },
+    {
+      "id": 12,
+      "seconds": 10.95,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 34378,
+      "experience": 0
+    },
+    {
+      "id": 16,
+      "seconds": 7.14,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 25622,
+      "experience": 0
+    },
+    {
+      "id": 18,
+      "seconds": 6.23,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 25137,
+      "experience": 0
+    },
+    {
+      "id": 17,
+      "seconds": 7.74,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 25399,
+      "experience": 0
+    },
+    {
+      "id": 19,
+      "seconds": 12.88,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "observations": [
+        "failed"
+      ],
+      "revisions": [
+        1
+      ],
+      "usage": 34940,
+      "experience": 0
+    },
+    {
+      "id": 20,
+      "seconds": 12.22,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "observations": [
+        "confirmed"
+      ],
+      "revisions": [
+        1
+      ],
+      "usage": 34887,
+      "experience": 0
+    },
+    {
+      "id": 21,
+      "seconds": 12.5,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "observations": [
+        "unknown"
+      ],
+      "revisions": [
+        1
+      ],
+      "usage": 34997,
+      "experience": 0
+    },
+    {
+      "id": 26,
+      "seconds": 2.58,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__12306__query_train_tickets"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 12389,
+      "experience": 0
+    },
+    {
+      "id": 23,
+      "seconds": 13.06,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_screenshot"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 24448,
+      "experience": 0
+    },
+    {
+      "id": 22,
+      "seconds": 13.44,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_click",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "observations": [
+        "failed"
+      ],
+      "revisions": [
+        1
+      ],
+      "usage": 34998,
+      "experience": 0
+    },
+    {
+      "id": 25,
+      "seconds": 7.7,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__knowledge__search_arxiv!",
+        "mcp__websearch__web_search",
+        "mcp__fetch__fetch_webpage",
+        "mcp__websearch__news_search!"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 38987,
+      "experience": 0
+    },
+    {
+      "id": 29,
+      "seconds": 1.55,
+      "ok": true,
+      "reason": "",
+      "trace": [],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 5832,
+      "experience": 0
+    },
+    {
+      "id": 27,
+      "seconds": 4.11,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "mcp__media__get_youtube_video!"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 12087,
+      "experience": 0
+    },
+    {
+      "id": 24,
+      "seconds": 8.03,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "browser_navigate",
+        "browser_read_page",
+        "browser_navigate",
+        "browser_read_page"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 34500,
+      "experience": 0
+    },
+    {
+      "id": 28,
+      "seconds": 2.44,
+      "ok": true,
+      "reason": "",
+      "trace": [],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 5614,
+      "experience": 0
+    },
+    {
+      "id": 32,
+      "seconds": 10.48,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        2
+      ],
+      "usage": 41057,
+      "experience": 0
+    },
+    {
+      "id": 33,
+      "seconds": 11.76,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "share_file",
+        "read_document",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1,
+        1
+      ],
+      "usage": 42553,
+      "experience": 0
+    },
+    {
+      "id": 30,
+      "seconds": 14.2,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace",
+        "run_python",
+        "list_workspace",
+        "run_python"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 37901,
+      "experience": 0
+    },
+    {
+      "id": 35,
+      "seconds": 3.97,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "list_workspace"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 12832,
+      "experience": 0
+    },
+    {
+      "id": 34,
+      "seconds": 14.89,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "run_python",
+        "share_file",
+        "read_document",
+        "run_python",
+        "excel_validate",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1,
+        1
+      ],
+      "usage": 56157,
+      "experience": 0
+    },
+    {
+      "id": 36,
+      "seconds": 7.28,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "run_python",
+        "share_file"
+      ],
+      "retries": 0,
+      "observations": [],
+      "revisions": [
+        1
+      ],
+      "usage": 21735,
+      "experience": 0
+    },
+    {
+      "id": 31,
+      "seconds": 25.67,
+      "ok": true,
+      "reason": "",
+      "trace": [
+        "read_document",
+        "run_python",
+        "run_python",
+        "share_file",
+        "run_python",
+        "share_file"
+      ],
+      "retries": 1,
+      "observations": [],
+      "revisions": [
+        2
+      ],
+      "usage": 69750,
+      "experience": 0
+    }
+  ]
+}
