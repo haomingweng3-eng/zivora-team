@@ -291,28 +291,125 @@ def places(*, summary: str, items: list[dict[str, Any]]) -> dict[str, Any]:
     return wrap(summary, [card])
 
 
-def shopping(*, summary: str, items: list[dict[str, Any]]) -> dict[str, Any]:
-    """shopping 卡片（对齐原版 kind=shopping）。
+def _https_url(url: str, fallback: str = "https://www.google.com") -> str:
+    clean = str(url or "").strip()
+    if clean.startswith("https://") and "@" not in clean.split("/", 3)[2]:
+        return clean
+    if clean.startswith("http://"):
+        return "https://" + clean[len("http://"):]
+    return fallback
 
-    items 每项：{"title", "price", "currency"?, "merchant"?, "url"?, "image"?}
-    """
-    cards = [{
-        "kind": "shopping",
-        "shopping": {
-            "items": [
+
+def shopping(*, summary: str, items: list[dict[str, Any]], follow_ups: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    """Native Grok shopping v2 card matching renderer validator C0/i0."""
+    products = []
+    for item in (items or [])[:8]:
+        title = str(item.get("title") or "").strip()[:120]
+        if not title:
+            continue
+        raw_price = item.get("price")
+        try:
+            amount = float(raw_price) if raw_price is not None and raw_price != "" else 0.0
+        except (TypeError, ValueError):
+            amount = 0.0
+        currency = str(item.get("currency") or "CNY").upper()[:3]
+        seller = str(item.get("merchant") or item.get("seller") or "参考报价").strip()[:60] or "参考报价"
+        url = _https_url(str(item.get("url") or ""), "https://s.taobao.com")
+        offer: dict[str, Any] = {
+            "seller": seller,
+            "url": url,
+            "price": {"amount": round(amount, 2), "currency": currency},
+        }
+        if item.get("note"):
+            offer["note"] = str(item["note"])[:120]
+        product: dict[str, Any] = {
+            "title": title,
+            "variants": [{"options": {}, "selected": True, "offers": [offer]}],
+        }
+        images = [
+            _https_url(img, "")
+            for img in ([item["image"]] if isinstance(item.get("image"), str) and item.get("image") else (item.get("images") or []))
+            if str(img or "").strip().startswith(("https://", "http://"))
+        ]
+        if images:
+            product["images"] = [u for u in images if u][:4]
+        if item.get("badge"):
+            product["badge"] = str(item["badge"])[:32]
+        if item.get("about"):
+            product["about"] = str(item["about"])[:180]
+        if isinstance(item.get("specs"), list):
+            specs = [
+                {"label": str(s.get("label") or "")[:32], "value": str(s.get("value") or "")[:80]}
+                for s in item["specs"][:6]
+                if isinstance(s, dict) and s.get("label") and s.get("value")
+            ]
+            if specs:
+                product["specs"] = specs
+        if isinstance(item.get("reasons"), list):
+            reasons = [
                 {
-                    "title": str(item.get("title") or "")[:120],
-                    "price": item.get("price"),
-                    "currency": item.get("currency") or "CNY",
-                    "merchant": item.get("merchant") or "",
-                    "url": item.get("url") or "",
-                    "image": item.get("image") or "",
+                    "tone": "caution" if s.get("tone") == "caution" else "good",
+                    "title": str(s.get("title") or "")[:80],
+                    **({"detail": str(s["detail"])[:120]} if s.get("detail") else {}),
                 }
-                for item in (items or [])[:12]
-            ],
-        },
-    }]
-    return wrap(summary, cards)
+                for s in item["reasons"][:4]
+                if isinstance(s, dict) and s.get("title")
+            ]
+            if reasons:
+                product["reasons"] = reasons
+        products.append(product)
+    if not products:
+        raise ValueError("shopping card requires at least one product with a title")
+    card: dict[str, Any] = {
+        "kind": "shopping",
+        "v": 2,
+        "sentAtMs": int(time.time() * 1000),
+        "products": products,
+    }
+    if follow_ups:
+        built_fu = [
+            {"label": str(f.get("label") or "")[:40], "prompt": str(f.get("prompt") or "")[:160]}
+            for f in follow_ups[:4]
+            if isinstance(f, dict) and f.get("label") and f.get("prompt")
+        ]
+        if built_fu:
+            card["followUps"] = built_fu
+    return wrap(summary, [card])
+
+
+def dining(*, summary: str, restaurants: list[dict[str, Any]]) -> dict[str, Any]:
+    """Native Grok dining card matching renderer validator t1/Q$."""
+    built = []
+    for r in (restaurants or [])[:10]:
+        name = str(r.get("name") or "").strip()[:120]
+        if not name:
+            continue
+        entry: dict[str, Any] = {
+            "name": name,
+            "url": _https_url(str(r.get("url") or ""), "https://www.dianping.com"),
+            "slots": [],
+        }
+        if r.get("rating") is not None:
+            try:
+                val = float(r["rating"])
+                if 0.0 <= val <= 5.0:
+                    entry["rating"] = round(val, 1)
+            except (TypeError, ValueError):
+                pass
+        if r.get("price"):
+            entry["price"] = str(r["price"]).strip()[:8]
+        for slot in (r.get("slots") or [])[:8]:
+            if isinstance(slot, dict) and slot.get("date") and slot.get("time"):
+                entry["slots"].append({"date": str(slot["date"])[:10], "time": str(slot["time"])[:5]})
+        built.append(entry)
+    if not built:
+        raise ValueError("dining card requires at least one restaurant with a name")
+    card = {
+        "kind": "dining",
+        "provider": "yelp",
+        "restaurants": built,
+    }
+    return wrap(summary, [card])
 
 
 def car_rental_rates(*, summary: str, place: str, rates: list[dict[str, Any]],

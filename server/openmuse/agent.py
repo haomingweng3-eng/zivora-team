@@ -940,9 +940,85 @@ async def search_hotels(
 
 @tool(
     description=(
-        "Show any other native Grok card kind (dining, places, event_ticket, shopping, "
-        "reservation, finance, x, portfolio, car rentals). Pass the exact structured card payload; "
-        "only use data you actually retrieved. Prefer search_hotels / show_flights / show_weather for those."
+        "Show a native Grok shopping comparison card for products (keyboards, books, electronics, etc.). "
+        "Pass items=[{title, price, currency?, merchant?, url?, image?, badge?, about?, specs?: [{label,value}], reasons?: [{tone:'good'|'caution',title}]}]. "
+        "Only include real data retrieved or clearly marked reference estimates."
+    ),
+)
+async def show_shopping(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the shopping card")],
+    items: Annotated[list[dict[str, Any]], Field(description="List of 1-8 products to compare")],
+) -> str:
+    try:
+        data = native_cards.shopping(summary=summary, items=items)
+    except ValueError as exc:
+        raise ToolError(str(exc), code="bad_card") from None
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown shopping card."))
+    return f"Shown shopping card with {len(items)} item(s)."
+
+
+@tool(
+    description=(
+        "Show a native Grok dining/restaurant card for food, cafe, or restaurant recommendations. "
+        "Pass restaurants=[{name, url?, rating? (0-5), price? (short e.g. '¥120' or '$$'), slots?: [{date:'YYYY-MM-DD',time:'HH:MM'}]}]."
+    ),
+)
+async def show_dining(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the dining card")],
+    restaurants: Annotated[list[dict[str, Any]], Field(description="List of 1-10 restaurants or cafes")],
+) -> str:
+    try:
+        data = native_cards.dining(summary=summary, restaurants=restaurants)
+    except ValueError as exc:
+        raise ToolError(str(exc), code="bad_card") from None
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown dining card."))
+    return f"Shown dining card with {len(restaurants)} restaurant(s)."
+
+
+@tool(
+    description=(
+        "Show a native Grok places card for attractions, architecture, exhibitions, cafes, or city spots. "
+        "Pass items=[{name, address?, mapsUrl?, primaryType?, note?, attribution?}]."
+    ),
+)
+async def show_places(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the places card")],
+    items: Annotated[list[dict[str, Any]], Field(description="List of 1-8 places")],
+) -> str:
+    if not items:
+        raise ToolError("places card requires at least one item", code="bad_card")
+    data = native_cards.places(summary=summary, items=items)
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown places card."))
+    return f"Shown places card with {len(items)} place(s)."
+
+
+@tool(
+    description=(
+        "Show a native Grok car rental rates comparison card. "
+        "Pass place, days, and rates=[{vendor, model, price, currency?, transmission?, seats?}]."
+    ),
+)
+async def show_car_rentals(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the car rental card")],
+    place: Annotated[str, Field(description="Pickup city or airport")],
+    rates: Annotated[list[dict[str, Any]], Field(description="List of rental options")],
+    days: Annotated[int, Field(ge=1, le=60)] = 1,
+) -> str:
+    if not rates:
+        raise ToolError("car_rental_rates card requires at least one rate", code="bad_card")
+    data = native_cards.car_rental_rates(summary=summary, place=place, rates=rates, days=days)
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown car rental rates card."))
+    return f"Shown car rental card for {place}."
+
+
+@tool(
+    description=(
+        "Show any other native Grok card kind (event_ticket, event_listings, reservation, finance, x, portfolio). "
+        "Prefer show_shopping / show_dining / show_places / show_car_rentals / search_hotels / show_flights / show_weather when applicable."
     ),
 )
 async def show_card(
@@ -1935,9 +2011,12 @@ def build_agent(settings: Settings, model: Any) -> Agent:
         **({"email inbox 本地测试邮箱": [list_test_emails, read_test_email]} if test_mail_toolsets() else {}),
         "calendar events and meeting minutes 日程会议 日历 纪要 周日程 课表 计划 有空 空闲": [list_calendar_events, find_free_slots, save_weekly_timetable, adjust_timetable_occurrence, export_calendar_file, meeting_minutes, create_weekly_schedule],
         "weather forecast 天气预报 气温 下雨 穿衣": [weather_report, show_weather],
-        "transport flights rail hotels booking 交通机票酒店火车票 高铁 动车 民宿": [
-            train_price_live, search_flights, show_flights, search_trains, search_hotels, booking_links, feizhu_links],
-        "maps routes places 地图路线地点 附近 餐厅 景点 导航 交互地图": [map_route, search_places, create_interactive_map],
+        "transport flights rail hotels booking car rental 交通机票酒店火车票 高铁 动车 民宿 租车 自驾": [
+            train_price_live, search_flights, show_flights, search_trains, search_hotels, show_car_rentals, booking_links, feizhu_links],
+        "maps routes places dining 地图路线地点 附近 餐厅 美食 咖啡馆 景点 展览 建筑 攻略 导航 交互地图 订座": [
+            map_route, search_places, show_places, show_dining, create_interactive_map],
+        "shopping products compare buy 商品 选购 比价 推荐 买 键盘 教材 耳机 电脑 淘宝 京东 评测": [
+            show_shopping, compare_options],
         "routines reminders webhooks 定时提醒网页监控 每天 每周 自动化侦察": [manage_routine, create_webhook_routine, watch_page, scout_automations],
         "canvas interactive page web app private saved progress steps quiz 可点击 分步 练习 交互页面 应用 画布互动页面 看板 仪表盘 图表 可视化 预算 持久化主页 高清图 走势图": [create_canvas_page, upsert_persistent_page, list_persistent_pages, create_interactive_chart, render_data_chart, create_project_board, create_budget_planner],
         "office documents pptx xlsx docx pdf zip 办公文档 演示文稿 幻灯片 表格 报告 压缩包": [create_pptx, create_xlsx, create_docx, create_pdf, inspect_zip, create_zip],
