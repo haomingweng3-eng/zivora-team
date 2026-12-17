@@ -486,3 +486,89 @@ def car_rental_rates(*, summary: str, place: str, rates: list[dict[str, Any]],
         },
     }]
     return wrap(summary, cards)
+
+
+_FINANCE_CATEGORY_MAP = {
+    "rent": "RENT_AND_UTILITIES", "housing": "RENT_AND_UTILITIES", "utilities": "RENT_AND_UTILITIES",
+    "房租": "RENT_AND_UTILITIES", "住宿": "RENT_AND_UTILITIES", "水电": "RENT_AND_UTILITIES",
+    "food": "FOOD_AND_DRINK", "dining": "FOOD_AND_DRINK", "restaurant": "FOOD_AND_DRINK",
+    "餐饮": "FOOD_AND_DRINK", "美食": "FOOD_AND_DRINK", "吃饭": "FOOD_AND_DRINK", "咖啡": "FOOD_AND_DRINK",
+    "shopping": "GENERAL_MERCHANDISE", "merchandise": "GENERAL_MERCHANDISE",
+    "购物": "GENERAL_MERCHANDISE", "日用": "GENERAL_MERCHANDISE", "数码": "GENERAL_MERCHANDISE",
+    "entertainment": "ENTERTAINMENT", "娱乐": "ENTERTAINMENT", "电影": "ENTERTAINMENT", "演出": "ENTERTAINMENT",
+    "transport": "TRANSPORTATION", "transportation": "TRANSPORTATION", "commute": "TRANSPORTATION",
+    "交通": "TRANSPORTATION", "通勤": "TRANSPORTATION", "打车": "TRANSPORTATION", "地铁": "TRANSPORTATION",
+    "travel": "TRAVEL", "flight": "TRAVEL", "hotel": "TRAVEL", "旅行": "TRAVEL", "机票": "TRAVEL", "酒店": "TRAVEL",
+    "personal": "PERSONAL_CARE", "个人护理": "PERSONAL_CARE",
+    "medical": "MEDICAL", "health": "MEDICAL", "医疗": "MEDICAL", "健康": "MEDICAL",
+    "home": "HOME_IMPROVEMENT", "家居": "HOME_IMPROVEMENT",
+    "services": "GENERAL_SERVICES", "服务": "GENERAL_SERVICES", "订阅": "GENERAL_SERVICES",
+}
+_VALID_FINANCE_CATS = frozenset({
+    "RENT_AND_UTILITIES", "FOOD_AND_DRINK", "GENERAL_MERCHANDISE", "ENTERTAINMENT",
+    "TRANSPORTATION", "TRAVEL", "PERSONAL_CARE", "MEDICAL", "HOME_IMPROVEMENT",
+    "GENERAL_SERVICES", "GOVERNMENT_AND_NON_PROFIT", "BANK_FEES", "LOAN_PAYMENTS",
+    "INCOME", "TRANSFER_IN", "TRANSFER_OUT", "OTHER",
+})
+
+
+def _norm_finance_category(raw_cat: str) -> str:
+    clean = str(raw_cat or "").strip()
+    upper = clean.upper().replace(" ", "_").replace("-", "_")
+    if upper in _VALID_FINANCE_CATS:
+        return upper
+    low = clean.lower()
+    for key, mapped in _FINANCE_CATEGORY_MAP.items():
+        if key in low:
+            return mapped
+    return "OTHER"
+
+
+def finance_spending(
+    *,
+    summary: str,
+    date_from: str,
+    date_to: str,
+    categories: list[dict[str, Any]],
+    currency: str = "CNY",
+    pending_amount: float = 0.0,
+    partial: bool = False,
+) -> dict[str, Any]:
+    """Native Grok finance_spending card matching renderer Dxt/Sxt/yxt schema.
+
+    categories item: {"category": "FOOD_AND_DRINK" | "餐饮" | ..., "amount": 650.0} (or "cents": 65000).
+    """
+    merged: dict[str, int] = {}
+    for item in (categories or [])[:12]:
+        cat = _norm_finance_category(item.get("category") or item.get("name") or "OTHER")
+        if item.get("cents") is not None:
+            cents = max(0, int(item["cents"]))
+        else:
+            cents = max(0, int(round(float(item.get("amount") or 0) * 100)))
+        if cents > 0:
+            merged[cat] = merged.get(cat, 0) + cents
+    if not merged:
+        raise ValueError("finance_spending card requires at least one category with a positive amount")
+    cat_list = [{"category": k, "cents": v} for k, v in sorted(merged.items(), key=lambda kv: -kv[1])]
+    total_cents = sum(v for v in merged.values())
+    today = datetime.date.today()
+    d_from = str(date_from or today.replace(day=1).isoformat()).strip()[:10]
+    d_to = str(date_to or today.isoformat()).strip()[:10]
+    card = {
+        "kind": "finance_spending",
+        "finance": {
+            "view": "spending",
+            "currency": str(currency or "CNY").strip().upper()[:6],
+            "period": {
+                "from": d_from,
+                "to": d_to,
+                "spentCents": total_cents,
+                "categories": cat_list,
+                "partial": bool(partial),
+            },
+            "pendingCents": max(0, int(round(float(pending_amount or 0) * 100))),
+            "filter": {},
+        },
+    }
+    return wrap(summary, [card])
+

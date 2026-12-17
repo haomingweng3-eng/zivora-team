@@ -92,10 +92,10 @@ _GUIDANCE = (
     ({"list_calendar_events", "find_free_slots", "save_weekly_timetable", "adjust_timetable_occurrence",
       "create_weekly_schedule", "export_calendar_file", "create_calendar_event", "schedule_task"},
      "按日期核对日历，personal_plans 只是记忆。合并变更、去重并剔除取消项，逐行列日期、星期、时间和事项，不推断空闲。"
-     "课表核对起止周、单双周和节次，单次调课只改对应日期。区分预览和写入。手机日历用 consult_phone event，分别核对事件和提醒回执。"
+     "课表核对起止周、单双周和节次，单次调课只改对应日期；若返回 upcoming_conflicts 或 conflicts_on_date，主动指出冲突并给出可用空档建议。安排多日学习或工作周计划时，优先同时用 create_weekly_schedule 呈现可视化周表。区分预览和写入。手机日历用 consult_phone event，分别核对事件和提醒回执。"
      "只要求提醒时用 schedule_task，plan_key 为安排全名，at 为提醒时刻。"),
-    ({"consult_phone", "browser_navigate", "browser_get_page_text", "show_shopping", "show_dining", "show_places", "show_car_rentals"},
-     "商品对比优先调用 show_shopping、餐厅推荐调用 show_dining、景点地点调用 show_places、租车调用 show_car_rentals，直接呈现原生交互卡片，而不只输出纯文字。只列有依据的商品、价格、店铺和规格，缺项标未显示，勿拼接不同商品属性。提交订单前核对商家、规格、数量与总额并取得当次确认。"),
+    ({"consult_phone", "browser_navigate", "browser_get_page_text", "show_shopping", "show_dining", "show_places", "show_car_rentals", "show_spending"},
+     "商品对比优先调用 show_shopping、餐厅推荐调用 show_dining、景点地点调用 show_places、租车调用 show_car_rentals、预算或消费拆分调用 show_spending，直接呈现原生交互卡片，而不只输出纯文字。若通过 consult_phone 从手机应用查回真实商品、餐厅或地点，也优先整理为对应原生卡片展示。只列有依据的商品、价格、店铺和规格，缺项标未显示，勿拼接不同商品属性。提交订单前核对商家、规格、数量与总额并取得当次确认。"),
     ({"train_price_live", "search_trains", "search_flights", "show_flights", "search_hotels", "booking_links", "feizhu_links"},
      "交通查询核对日期、站点和方向，按班次逐行列表，保留出到时间、席别、余票、票价和来源，缺项标未查到。"
      "不拼接不同班次的数据。12306 官方表可直接展示至40行，其余长表交付文件。查询不代表预订。"),

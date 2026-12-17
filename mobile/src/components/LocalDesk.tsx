@@ -153,7 +153,13 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
       if(!id||p.status||p.data.localOnly||!p.info.connected)return
       run('接收手机请求',async()=>{
         const job=(await p.desktopTasks(true)).chats.find(j=>j.id===id&&j.linked&&j.needs_phone)
-        if(job){dismiss();await p.rejoin(job)}
+        if(job){
+          dismiss()
+          await p.rejoin(job)
+          if(!p.error&&!p.current.pending&&!p.current.executing&&!p.current.outgoing&&!p.current.reply&&p.info.connected&&!p.data.localOnly){
+            await desktop()
+          }
+        }
       })
     }
     window.addEventListener('zivora-rejoin',resume)

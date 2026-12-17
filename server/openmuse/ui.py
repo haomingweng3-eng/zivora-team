@@ -163,6 +163,7 @@ _STATIC_LABELS: dict[str, str] = {
     "show_dining": "正在整理餐厅推荐卡",
     "show_places": "正在整理地点卡片",
     "show_events": "正在整理活动与展览卡",
+    "show_spending": "正在整理消费与预算卡",
     "show_reservation": "正在整理预约信息卡",
     "show_car_rentals": "正在对比租车方案",
     "daily_briefing": "正在汇总你的今日简报",

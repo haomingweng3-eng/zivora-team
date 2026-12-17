@@ -1073,8 +1073,39 @@ async def daily_briefing(
 
 @tool(
     description=(
+        "Show a native Grok spending/budget breakdown card (finance_spending) with a visual category chart. "
+        "Use whenever the user asks to summarize, compare, or plan expenses, travel budgets, or monthly spending. "
+        "Pass date_from/date_to (YYYY-MM-DD), currency ('CNY'/'USD'), and categories=[{category, amount}]."
+    ),
+)
+async def show_spending(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the spending breakdown card")],
+    categories: Annotated[list[dict[str, Any]], Field(description="List of 1-12 spending categories with category name and amount")],
+    date_from: Annotated[str, Field(description="Start date YYYY-MM-DD")] = "",
+    date_to: Annotated[str, Field(description="End date YYYY-MM-DD")] = "",
+    currency: Annotated[str, Field(description="Currency code like CNY or USD")] = "CNY",
+    pending_amount: Annotated[float, Field(description="Optional pending/unconfirmed spend amount")] = 0.0,
+) -> str:
+    try:
+        data = native_cards.finance_spending(
+            summary=summary,
+            date_from=date_from,
+            date_to=date_to,
+            categories=categories,
+            currency=currency,
+            pending_amount=pending_amount,
+        )
+    except ValueError as exc:
+        raise ToolError(str(exc), code="bad_card") from None
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown finance spending card."))
+    return f"Shown spending breakdown card with {len(categories)} category item(s)."
+
+
+@tool(
+    description=(
         "Show any other native Grok card kind (event_ticket, event_listings, reservation, finance, x, portfolio). "
-        "Prefer show_shopping / show_dining / show_places / show_car_rentals / search_hotels / show_flights / show_weather when applicable."
+        "Prefer show_shopping / show_dining / show_places / show_car_rentals / show_spending / search_hotels / show_flights / show_weather when applicable."
     ),
 )
 async def show_card(
@@ -2073,6 +2104,8 @@ def build_agent(settings: Settings, model: Any) -> Agent:
             map_route, search_places, show_places, show_dining, show_reservation, show_events, create_interactive_map],
         "shopping products compare buy 商品 选购 比价 推荐 买 键盘 教材 耳机 电脑 淘宝 京东 评测": [
             show_shopping, compare_options],
+        "finance budget spending expense 预算 消费 账单 花销 开支 财务 记账": [
+            show_spending, create_budget_planner],
         "routines reminders webhooks 定时提醒网页监控 每天 每周 自动化侦察": [manage_routine, create_webhook_routine, watch_page, scout_automations],
         "canvas interactive page web app private saved progress steps quiz 可点击 分步 练习 交互页面 应用 画布互动页面 看板 仪表盘 图表 可视化 预算 持久化主页 高清图 走势图": [create_canvas_page, upsert_persistent_page, list_persistent_pages, create_interactive_chart, render_data_chart, create_project_board, create_budget_planner],
         "office documents pptx xlsx docx pdf zip 办公文档 演示文稿 幻灯片 表格 报告 压缩包": [create_pptx, create_xlsx, create_docx, create_pdf, inspect_zip, create_zip],

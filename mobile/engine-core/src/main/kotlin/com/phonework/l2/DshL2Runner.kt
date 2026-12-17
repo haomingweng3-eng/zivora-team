@@ -118,6 +118,7 @@ class DshL2Runner(
         }
         var textOnlyRetries = 0
         var stalled = 0
+        var lastPlanKey = ""
 
         val recentScreens = ArrayDeque<Int>()
         var turnIdx = 0
@@ -136,6 +137,10 @@ class DshL2Runner(
             val fingerprint = currentScreen.elements.map { listOf(it.viewId,it.label,it.desc) }.hashCode() to currentScreen.packageName
             val key = fingerprint.hashCode()
             if (recentScreens.count { it == key } >= 4) {
+                val blocker = detectBlocker(currentScreen)
+                if (blocker != null) {
+                    return finish("handback", blocker.second, reason = blocker.first)
+                }
                 return finish("handback", "反复回到同一页面，暂时没有新进展。"+collectedAll.distinct().takeLast(8).joinToString("，"))
             }
             recentScreens.addLast(key)
@@ -187,6 +192,20 @@ class DshL2Runner(
                 }
 
                 is L2ModelTurn.CallRunPlan -> {
+                    val planKey = "$key::${decision.planJson.trim()}"
+                    if (planKey == lastPlanKey && stalled > 0) {
+                        val blocker = detectBlocker(currentScreen)
+                        if (blocker != null) {
+                            return finish("handback", blocker.second, reason = blocker.first)
+                        }
+                        history.add("第 $turnIdx 轮提示：上一步相同操作未引起页面变化，请换用滑动、返回或选择其他可见控件；若遇到登录或验证码，请直接调用 handoff 交回用户。")
+                        stalled++
+                        if (stalled >= 3) {
+                            return finish("handback", "页面连续多次没有可确认的进展，请检查当前应用。")
+                        }
+                        continue
+                    }
+                    lastPlanKey = planKey
                     if (decision.thought.isNotBlank()) onProgress?.invoke(decision.thought)
                     val plan = try {
                         PhonePlanParser.parse(decision.planJson)
@@ -218,6 +237,10 @@ class DshL2Runner(
                         currentScreen=fresh
                         planRunner.rememberObservation(fresh)
                         if(stalled>0)history.add("同一页面没有变化，不要再读屏。换一种操作；若有普通广告浮层，尝试关闭它。")
+                        if(stalled>=2){
+                            val blocker = detectBlocker(fresh)
+                            if (blocker != null) return finish("handback", blocker.second, reason = blocker.first)
+                        }
                         if(stalled>=3)return finish("handback","页面连续三次没有可确认的进展，请检查当前应用。")
                     }else stalled=0
                     when (res.outcome) {
@@ -263,5 +286,27 @@ class DshL2Runner(
             val old=prior[key] ?: return@mapNotNull null
             if(old==new)null else key+" "+SafetyGate.redactSensitiveText(old).take(48)+" → "+SafetyGate.redactSensitiveText(new).take(48)
         }.take(5).joinToString("，")
+    }
+
+    private fun detectBlocker(screen: ScreenObservation): Pair<String, String>? {
+        val visible = screen.elements.asSequence()
+            .filterNot { it.isPassword }
+            .map { "${it.label} ${it.desc}".trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+        if (visible.isEmpty()) return null
+        val captchaHints = listOf("滑块验证", "安全验证", "人机验证", "拖动滑块", "拼图验证", "点击验证", "行为验证")
+        if (captchaHints.any { visible.contains(it) }) {
+            return "captcha_required" to "当前页面出现安全验证/人机校验，请你在手机上手动完成验证后再交还给我继续。"
+        }
+        val paymentHints = listOf("确认付款", "立即支付", "输入支付密码", "指纹支付", "刷脸支付", "免密支付")
+        if (paymentHints.any { visible.contains(it) }) {
+            return "payment_confirmation_required" to "已到达支付确认页面，涉及资金操作由你亲自核对并完成。"
+        }
+        val loginHints = listOf("验证码登录", "手机号登录", "密码登录", "请先登录", "一键登录", "微信登录", "短信验证码", "账号登录")
+        if (loginHints.any { visible.contains(it) }) {
+            return "login_required" to "当前应用需要登录或输入验证码，请你在手机上完成登录后再告诉我继续。"
+        }
+        return null
     }
 }

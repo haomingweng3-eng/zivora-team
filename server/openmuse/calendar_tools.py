@@ -589,7 +589,14 @@ async def save_weekly_timetable(
         saved_count += 1
     entries = sorted(by_key.values(), key=lambda c: (int(c["weekday"]), c["start"], c["title"]))
     _save_timetable(user_id, entries)
-    return json.dumps({"status": "saved", "updated_courses": saved_count, "total_courses": len(entries)}, ensure_ascii=False)
+    zone = ZoneInfo(app_state().settings.timezone or "Asia/Shanghai")
+    today = datetime.datetime.now(zone).date()
+    upcoming = calendar_range(user_id, str(today), str(today + datetime.timedelta(days=13)))
+    overlaps = upcoming.get("overlaps") or []
+    result: dict[str, Any] = {"status": "saved", "updated_courses": saved_count, "total_courses": len(entries)}
+    if overlaps:
+        result["upcoming_conflicts"] = overlaps[:8]
+    return json.dumps(result, ensure_ascii=False)
 
 
 @tool(
@@ -637,7 +644,11 @@ async def adjust_timetable_occurrence(
         course["exceptions"] = excs
         updated_titles.append(str(course.get("title") or ""))
     _save_timetable(user_id, entries)
-    return json.dumps({"status": "adjusted", "date": date.strip(), "action": action, "courses": updated_titles}, ensure_ascii=False)
+    day_conflicts = calendar_range(user_id, date.strip(), date.strip()).get("overlaps") or []
+    result: dict[str, Any] = {"status": "adjusted", "date": date.strip(), "action": action, "courses": updated_titles}
+    if day_conflicts:
+        result["conflicts_on_date"] = day_conflicts[:8]
+    return json.dumps(result, ensure_ascii=False)
 
 
 def compute_free_slots(
