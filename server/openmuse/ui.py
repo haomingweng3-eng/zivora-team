@@ -152,6 +152,10 @@ _STATIC_LABELS: dict[str, str] = {
     "watch_page": "正在设置网页变化监控",
     "compare_options": "正在整理多维对比方案",
     "explore_collection": "正在筛选比对候选列表",
+    "list_calendar_events": "正在核对日程和课表",
+    "save_weekly_timetable": "正在保存每周课表",
+    "adjust_timetable_occurrence": "正在调整单次课表安排",
+    "find_free_slots": "正在核对可用空闲时段",
     "save_memory": "正在写入长期记忆",
     "list_memories": "正在读取长期记忆",
     "forget_memory": "正在更新长期记忆",
@@ -237,6 +241,8 @@ class Converter:
                         files = json.loads(part.text[len(FILES_PREFIX) :])
                     except ValueError:
                         files = []
+            if surface := getattr(message, "client_surface", None):
+                base["client_surface"] = surface
             if receipt := getattr(message, "client_message_id", None):
                 base["client_message_id"] = receipt
             return {**base, "text": message.text, "images": images, "files": files}
@@ -282,7 +288,8 @@ class Converter:
             if message.kind == "openmuse.room_prompt":
                 return {**base, "role": "user", "text": message.data["text"], "room_prompt": True,
                         "files": message.data.get("files", []), "images": message.data.get("images", []),
-                        "client_message_id": message.data.get("client_message_id")}
+                        "client_message_id": message.data.get("client_message_id"),
+                        "client_surface": message.data.get("client_surface")}
             if message.kind == "openmuse.acknowledgement":
                 return {**base, "role": "assistant", "text": message.data["text"]}
             if message.kind == "openmuse.coordinator_report":
