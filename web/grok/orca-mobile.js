@@ -194,10 +194,10 @@ Promise.withResolvers ??= function() {
     if(account && !sidebar.querySelector('.orca-phone-links')){
       const links=document.createElement('nav');
       links.className='orca-phone-links';
-      for(const kind of ['日程','记忆','任务','文件']){
+      for(const kind of ['模板','日程','记忆','任务','文件']){
         const button=document.createElement('button');
         button.textContent=kind;
-        button.onclick=()=>{drawer(false);if(kind==='文件')location.href='./library.html';else openRecords(kind)};
+        button.onclick=()=>{drawer(false);if(kind==='模板')location.href='./templates.html';else if(kind==='文件')location.href='./library.html';else openRecords(kind)};
         links.append(button);
       }
       if (sessionStorage.getItem('zivora.handset')) {

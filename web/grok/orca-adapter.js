@@ -3306,6 +3306,7 @@
       dock.append(link);
       return link;
     };
+    add('模板市场','templates.html');
     add('资料库','library.html');
     const screen=add('实时画面','screen.html',true);
     const url=new URL(screen.href);

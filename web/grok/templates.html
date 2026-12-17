@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模板市场 · 知意而行</title>
+<style>
+  :root {
+    --bg: #0e0e10;
+    --surface: #161619;
+    --surface-hover: #1d1d22;
+    --line: rgba(252, 252, 252, 0.07);
+    --line-strong: rgba(252, 252, 252, 0.14);
+    --ink: #fcfcfc;
+    --muted: rgba(252, 252, 252, 0.58);
+    --faint: rgba(252, 252, 252, 0.36);
+    --pill: rgba(252, 252, 252, 0.11);
+    --btn-bg: #fcfcfc;
+    --btn-ink: #111113;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #fcfcfc;
+      --surface: #f4f4f6;
+      --surface-hover: #ececef;
+      --line: rgba(20, 20, 20, 0.08);
+      --line-strong: rgba(20, 20, 20, 0.16);
+      --ink: #141414;
+      --muted: rgba(20, 20, 20, 0.6);
+      --faint: rgba(20, 20, 20, 0.38);
+      --pill: rgba(20, 20, 20, 0.08);
+      --btn-bg: #141414;
+      --btn-ink: #fcfcfc;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; min-height: 100%; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell { max-width: 820px; margin: 0 auto; padding: 0 18px 72px; }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    padding: 16px 0 12px; border-bottom: 1px solid var(--line);
+  }
+  .topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .back {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border-radius: 999px; color: var(--muted);
+    text-decoration: none; transition: background .12s, color .12s;
+  }
+  .back:hover { background: var(--surface); color: var(--ink); }
+  .back svg { width: 18px; height: 18px; }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; flex: 1; }
+  .ghost-btn {
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    font: 500 12px/1 inherit; padding: 7px 12px; border-radius: 999px; cursor: pointer;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .ghost-btn:hover { background: var(--surface); color: var(--ink); border-color: var(--line-strong); }
+  .search-wrap { position: relative; display: flex; align-items: center; }
+  .search-wrap svg {
+    position: absolute; left: 13px; width: 15px; height: 15px; color: var(--faint); pointer-events: none;
+  }
+  input[type="search"] {
+    width: 100%; height: 38px; padding: 0 14px 0 36px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+    font: 14px/1 inherit; outline: none; transition: border-color .12s, background .12s;
+  }
+  input[type="search"]::placeholder { color: var(--faint); }
+  input[type="search"]:focus { border-color: var(--line-strong); background: var(--surface-hover); }
+  .tabs { display: flex; gap: 4px; margin-top: 12px; flex-wrap: wrap; }
+  .tab {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 6px 12px; border-radius: 999px; font: 500 13px/1 inherit;
+    cursor: pointer; transition: background .12s, color .12s;
+  }
+  .tab:hover { color: var(--ink); background: var(--surface); }
+  .tab[aria-selected="true"] { background: var(--pill); color: var(--ink); font-weight: 600; }
+  main { padding-top: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 620px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 15px 16px; border-radius: 14px;
+    background: var(--surface); border: 1px solid var(--line);
+    transition: background .12s, border-color .12s;
+  }
+  .card:hover { background: var(--surface-hover); border-color: var(--line-strong); }
+  .card-top { display: flex; align-items: flex-start; gap: 10px; }
+  .avatar {
+    width: 34px; height: 34px; border-radius: 10px; flex: 0 0 auto;
+    display: grid; place-items: center; background: var(--pill); color: var(--ink);
+    font-size: 13px; font-weight: 600;
+  }
+  .card-head { flex: 1; min-width: 0; }
+  .card-title { font-size: 14.5px; font-weight: 600; color: var(--ink); line-height: 1.3; }
+  .card-cat { font-size: 11.5px; color: var(--faint); margin-top: 2px; }
+  .clone-btn {
+    border: 0; background: var(--pill); color: var(--ink);
+    font: 500 12px/1 inherit; padding: 7px 12px; border-radius: 999px;
+    cursor: pointer; flex: 0 0 auto; transition: background .12s, opacity .12s;
+  }
+  .clone-btn:hover { background: var(--btn-bg); color: var(--btn-ink); }
+  .desc { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: auto; }
+  .chip {
+    font-size: 11px; color: var(--faint); padding: 3px 8px;
+    border-radius: 999px; border: 1px solid var(--line);
+  }
+  .sample {
+    font-size: 12px; color: var(--faint); background: color-mix(in srgb, var(--bg) 55%, transparent);
+    border-radius: 9px; padding: 7px 10px; line-height: 1.45;
+  }
+  .empty { padding: 72px 0; text-align: center; color: var(--faint); font-size: 13.5px; }
+
+  dialog {
+    width: min(440px, calc(100vw - 28px)); padding: 0; border-radius: 18px;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line-strong);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, .48);
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, .58); backdrop-filter: blur(4px); }
+  .dlg-body { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .dlg-head { display: flex; align-items: center; justify-content: space-between; }
+  .dlg-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+  .dlg-close {
+    border: 0; background: transparent; color: var(--muted); width: 28px; height: 28px;
+    border-radius: 999px; cursor: pointer; font-size: 16px;
+  }
+  .dlg-close:hover { background: var(--surface); color: var(--ink); }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .field input[type="text"], .field textarea {
+    width: 100%; border-radius: 10px; padding: 9px 12px;
+    background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+    font: 14px/1.45 inherit; outline: none;
+  }
+  .field textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .field input:focus, .field textarea:focus { border-color: var(--line-strong); }
+  .colors { display: flex; gap: 8px; flex-wrap: wrap; }
+  .swatch {
+    width: 24px; height: 24px; border-radius: 999px; border: 2px solid transparent; cursor: pointer;
+  }
+  .swatch[aria-checked="true"] { border-color: var(--ink); transform: scale(1.1); }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .primary-btn {
+    border: 0; background: var(--btn-bg); color: var(--btn-ink);
+    font: 600 13px/1 inherit; padding: 9px 16px; border-radius: 999px; cursor: pointer;
+  }
+  .primary-btn:disabled { opacity: .45; cursor: default; }
+  .status { font-size: 12px; color: var(--muted); min-height: 16px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="topbar">
+      <a class="back" href="./index.html" aria-label="返回对话" title="返回对话">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </a>
+      <h1>模板市场</h1>
+      <button id="importJsonBtn" class="ghost-btn" type="button">导入 JSON</button>
+    </div>
+    <div class="search-wrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="搜索模板、技能或演示场景">
+    </div>
+    <div class="tabs" id="tabs" role="tablist"></div>
+  </header>
+  <main><div class="grid" id="grid"></div></main>
+</div>
+
+<dialog id="cloneDialog">
+  <div class="dlg-body">
+    <div class="dlg-head">
+      <h2 id="dlgTitle">克隆伙伴</h2>
+      <button class="dlg-close" type="button" id="dlgClose" aria-label="关闭">×</button>
+    </div>
+    <p class="desc" id="dlgDesc"></p>
+    <div class="field">
+      <label for="botName">伙伴名称（外观与能力完全解耦）</label>
+      <input id="botName" type="text" maxlength="60">
+    </div>
+    <div class="field">
+      <label>海洋角色主题色</label>
+      <div class="colors" id="swatches"></div>
+    </div>
+    <label class="check"><input id="optSkills" type="checkbox" checked> 附带预装技能（Skills）</label>
+    <label class="check"><input id="optRoutines" type="checkbox"> 附带例行任务（默认暂停，确认后开启）</label>
+    <div class="status" id="dlgStatus"></div>
+    <div class="dlg-foot">
+      <button class="ghost-btn" type="button" id="dlgCancel">取消</button>
+      <button class="primary-btn" type="button" id="dlgConfirm">创建并打开</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="jsonDialog">
+  <div class="dlg-body">
+    <div class="dlg-head">
+      <h2>导入自定义模板 JSON</h2>
+      <button class="dlg-close" type="button" id="jsonClose" aria-label="关闭">×</button>
+    </div>
+    <div class="field">
+      <label for="jsonInput">粘贴导出的模板 JSON（仅含角色指令与技能，不含隐私与凭证）</label>
+      <textarea id="jsonInput" placeholder='{"name":"我的科研助手","specialty":"论文精读","instructions":"..."}'></textarea>
+    </div>
+    <div class="status" id="jsonStatus"></div>
+    <div class="dlg-foot">
+      <button class="ghost-btn" type="button" id="jsonCancel">取消</button>
+      <button class="primary-btn" type="button" id="jsonConfirm">导入并打开</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+  let token = sessionStorage.getItem('orca.next.token') || localStorage.getItem('orca.cached.token') || '';
+  const grid = document.getElementById('grid');
+  const tabs = document.getElementById('tabs');
+  const q = document.getElementById('q');
+  const cloneDialog = document.getElementById('cloneDialog');
+  const jsonDialog = document.getElementById('jsonDialog');
+  const PALETTE = ['#38bdb2', '#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6', '#10b981', '#6c7a89'];
+  let allTemplates = [];
+  let activeCat = '__featured__';
+  let activeTemplate = null;
+  let pickedColor = PALETTE[0];
+
+  async function ensureToken() {
+    if (token) return true;
+    try {
+      const r = await fetch('/api/auth/demo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      if (!r.ok) return false;
+      const d = await r.json();
+      token = d.token || '';
+      if (token) { sessionStorage.setItem('orca.next.token', token); localStorage.setItem('orca.cached.token', token); }
+      return !!token;
+    } catch { return false; }
+  }
+
+  function renderSwatches() {
+    const box = document.getElementById('swatches');
+    box.innerHTML = '';
+    for (const c of PALETTE) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'swatch';
+      b.style.background = c;
+      b.setAttribute('aria-checked', String(c === pickedColor));
+      b.onclick = () => { pickedColor = c; renderSwatches(); };
+      box.appendChild(b);
+    }
+  }
+
+  function renderTabs() {
+    const cats = [...new Set(allTemplates.map(t => t.category))];
+    const defs = [{ key: '__featured__', label: '演示精选' }, { key: '', label: '全部' }]
+      .concat(cats.map(c => ({ key: c, label: c })));
+    tabs.innerHTML = '';
+    for (const d of defs) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tab';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(d.key === activeCat));
+      b.textContent = d.label;
+      b.onclick = () => { activeCat = d.key; renderTabs(); renderGrid(); };
+      tabs.appendChild(b);
+    }
+  }
+
+  function openClone(tpl) {
+    activeTemplate = tpl;
+    document.getElementById('dlgTitle').textContent = '克隆 · ' + tpl.name;
+    document.getElementById('dlgDesc').textContent = tpl.tagline;
+    document.getElementById('botName').value = tpl.name;
+    document.getElementById('optSkills').checked = true;
+    document.getElementById('optRoutines').checked = (tpl.starter_routines || []).length > 0;
+    document.getElementById('dlgStatus').textContent = '';
+    renderSwatches();
+    cloneDialog.showModal();
+  }
+
+  function renderGrid() {
+    const needle = q.value.trim().toLowerCase();
+    const items = allTemplates.filter(t => {
+      if (!needle) {
+        if (activeCat === '__featured__' && !t.featured) return false;
+        if (activeCat && activeCat !== '__featured__' && t.category !== activeCat) return false;
+      } else {
+        const hay = [t.name, t.en_name, t.category, t.tagline, t.specialty, t.slug].join(' ').toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+    if (!items.length) {
+      grid.innerHTML = '<div class="empty">没有匹配的模板</div>';
+      return;
+    }
+    grid.innerHTML = '';
+    for (const t of items) {
+      const card = document.createElement('article');
+      card.className = 'card';
+
+      const top = document.createElement('div');
+      top.className = 'card-top';
+      const av = document.createElement('div');
+      av.className = 'avatar';
+      av.textContent = t.name.slice(0, 1);
+      const head = document.createElement('div');
+      head.className = 'card-head';
+      head.innerHTML = `<div class="card-title"></div><div class="card-cat"></div>`;
+      head.querySelector('.card-title').textContent = t.name;
+      head.querySelector('.card-cat').textContent = t.category + (t.featured ? ' · 演示推荐' : '');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'clone-btn';
+      btn.textContent = '一键克隆';
+      btn.onclick = () => openClone(t);
+      top.append(av, head, btn);
+
+      const desc = document.createElement('p');
+      desc.className = 'desc';
+      desc.textContent = t.tagline;
+
+      card.append(top, desc);
+
+      const sample = (t.sample_prompts || [])[0];
+      if (sample) {
+        const sp = document.createElement('div');
+        sp.className = 'sample';
+        sp.textContent = '试试说：“' + sample + '”';
+        card.appendChild(sp);
+      }
+
+      const chips = document.createElement('div');
+      chips.className = 'chips';
+      for (const s of (t.starter_skills || []).slice(0, 2)) {
+        const c = document.createElement('span');
+        c.className = 'chip';
+        c.textContent = '技能 · ' + s.name;
+        chips.appendChild(c);
+      }
+      if ((t.starter_routines || []).length) {
+        const c = document.createElement('span');
+        c.className = 'chip';
+        c.textContent = '例行任务 ×' + t.starter_routines.length;
+        chips.appendChild(c);
+      }
+      if (chips.childElementCount) card.appendChild(chips);
+      grid.appendChild(card);
+    }
+  }
+
+  async function load() {
+    if (!(await ensureToken())) { grid.innerHTML = '<div class="empty">需要登录</div>'; return; }
+    const res = await fetch('/api/templates', { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) { grid.innerHTML = '<div class="empty">加载失败 ' + res.status + '</div>'; return; }
+    const data = await res.json();
+    allTemplates = data.templates || [];
+    renderTabs();
+    renderGrid();
+  }
+
+  document.getElementById('dlgClose').onclick = () => cloneDialog.close();
+  document.getElementById('dlgCancel').onclick = () => cloneDialog.close();
+  document.getElementById('dlgConfirm').onclick = async () => {
+    if (!activeTemplate) return;
+    const btn = document.getElementById('dlgConfirm');
+    const st = document.getElementById('dlgStatus');
+    btn.disabled = true;
+    st.textContent = '正在创建伙伴…';
+    try {
+      const res = await fetch('/api/templates/' + encodeURIComponent(activeTemplate.slug) + '/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({
+          name: document.getElementById('botName').value.trim() || activeTemplate.name,
+          color: pickedColor,
+          install_skills: document.getElementById('optSkills').checked,
+          install_routines: document.getElementById('optRoutines').checked,
+        }),
+      });
+      if (!res.ok) throw Error('创建失败 (' + res.status + ')');
+      const out = await res.json();
+      location.href = './index.html?appearance=' + encodeURIComponent(out.chat.id);
+    } catch (e) {
+      st.textContent = e.message;
+      btn.disabled = false;
+    }
+  };
+
+  document.getElementById('importJsonBtn').onclick = () => {
+    document.getElementById('jsonStatus').textContent = '';
+    jsonDialog.showModal();
+  };
+  document.getElementById('jsonClose').onclick = () => jsonDialog.close();
+  document.getElementById('jsonCancel').onclick = () => jsonDialog.close();
+  document.getElementById('jsonConfirm').onclick = async () => {
+    const btn = document.getElementById('jsonConfirm');
+    const st = document.getElementById('jsonStatus');
+    let parsed;
+    try { parsed = JSON.parse(document.getElementById('jsonInput').value); }
+    catch { st.textContent = 'JSON 格式有误，请检查括号与引号。'; return; }
+    btn.disabled = true;
+    st.textContent = '正在导入…';
+    try {
+      const res = await fetch('/api/templates/import-json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify(parsed),
+      });
+      if (!res.ok) throw Error('导入失败 (' + res.status + ')');
+      const out = await res.json();
+      location.href = './index.html?appearance=' + encodeURIComponent(out.chat.id);
+    } catch (e) {
+      st.textContent = e.message;
+      btn.disabled = false;
+    }
+  };
+
+  q.addEventListener('input', renderGrid);
+  load();
+</script>
+</body>
+</html>

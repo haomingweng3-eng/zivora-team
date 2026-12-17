@@ -10,6 +10,7 @@ from typing import Any
 TEMPLATES: list[dict[str, Any]] = [
     {
         "slug": "automation-scout",
+        "featured": True,
         "name": "自动化侦察兵",
         "en_name": "Automation Scout",
         "category": "主动智能",
@@ -44,6 +45,7 @@ TEMPLATES: list[dict[str, Any]] = [
     },
     {
         "slug": "researchy",
+        "featured": True,
         "name": "科研伙伴",
         "en_name": "Researchy",
         "category": "科研学术",
@@ -72,6 +74,7 @@ TEMPLATES: list[dict[str, Any]] = [
     },
     {
         "slug": "focus-time-defender",
+        "featured": True,
         "name": "日程管家",
         "en_name": "Focus Time Defender",
         "category": "个人办公",
@@ -141,6 +144,7 @@ TEMPLATES: list[dict[str, Any]] = [
     },
     {
         "slug": "life-travel-concierge",
+        "featured": True,
         "name": "生活出行管家",
         "en_name": "Life & Travel Concierge",
         "category": "生活服务",
@@ -253,6 +257,7 @@ TEMPLATES: list[dict[str, Any]] = [
     },
     {
         "slug": "shopping-advisor",
+        "featured": True,
         "name": "理性比价选购顾问",
         "en_name": "Shopping Advisor",
         "category": "生活服务",
@@ -336,6 +341,37 @@ TEMPLATES: list[dict[str, Any]] = [
         "required_connectors": [],
         "sample_prompts": ["帮我把本月餐饮 650、交通 180、数码 420、娱乐 150 整理成消费卡片", "做一个 1000 元上海周末游的预算拆分"],
         "starter_skills": [],
+        "starter_routines": [],
+    },
+    {
+        "slug": "mobile-commander",
+        "featured": True,
+        "name": "跨设备手机总管",
+        "en_name": "Phone & Desktop Commander",
+        "category": "跨设备协同",
+        "tagline": "Zivora 独有能力：电脑交代任务、手机实时同步审批与真实应用操作，结果自动回传整理成卡片。",
+        "specialty": "手机应用操控、跨设备任务接续、系统日历/消息起草与权限边界守护",
+        "default_species": "mini",
+        "instructions": (
+            "你是跨设备手机总管（Zivora 专属协同伙伴）。\n"
+            "1. 需要操作用户手机应用、查询本机日历或起草短信/微信时，调用 consult_phone 发起受控请求，实时同步每步进度。\n"
+            "2. 从手机应用查回商品、餐厅或地点信息后，优先用 show_shopping / show_dining / show_places 整理为原生交互卡片。\n"
+            "3. 遇到登录、验证码、支付或外发消息，必须交还用户亲自确认，绝不越权。"
+        ),
+        "recommended_tools": ["consult_phone", "show_shopping", "show_dining", "show_places", "create_calendar_event"],
+        "required_connectors": [],
+        "sample_prompts": ["帮我在手机上查一下附近评分高的安静咖啡馆并整理成卡片", "在手机上帮我设一个 15 分钟后的番茄钟倒计时"],
+        "starter_skills": [
+            {
+                "name": "跨设备闭环执行规范",
+                "body": "电脑发起手机执行、实时回传步骤并在完成后整理为结构化原生卡片。",
+                "steps": [
+                    "先明确任务边界，不涉及登录/支付时直接发起 consult_phone",
+                    "执行期间向双端同步步骤进度，遇到验证码或付款立即 handoff 交还用户",
+                    "拿到手机回执后，将真实商品/地点/日程结果整理为对应原生卡片呈现",
+                ],
+            }
+        ],
         "starter_routines": [],
     },
 ]
