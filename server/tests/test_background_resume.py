@@ -1,3 +1,4 @@
+from starlette.requests import Request
 import asyncio
 import tempfile
 import unittest
@@ -43,15 +44,16 @@ class ResumeTest(unittest.IsolatedAsyncioTestCase):
                 async with asyncio.timeout(5):
                     while not await root.pending():
                         await asyncio.sleep(.03)
-                snapshot = await chat_status(root.id, user)
+                request = Request({"type": "http", "headers": []})
+                snapshot = await chat_status(root.id, request, user)
                 self.assertEqual(snapshot["activity"], "waiting")
                 self.assertIsNone(snapshot["settlement"])
                 req, = snapshot["requests"]
                 self.assertEqual(req["session_id"], worker.id)
                 self.assertEqual(req["type"], "AskUser")
-                await answer_request(root.id, req["id"], AnswerIn(value={"selected":["PDF"]}), user)
+                await answer_request(root.id, req["id"], AnswerIn(value={"selected":["PDF"]}), request, user)
                 async with asyncio.timeout(5):
-                    while (await chat_status(root.id, user))["workers"]:
+                    while (await chat_status(root.id, request, user))["workers"]:
                         await asyncio.sleep(.03)
-                self.assertFalse((await chat_status(root.id, user))["requests"])
+                self.assertFalse((await chat_status(root.id, request, user))["requests"])
                 self.assertTrue(any("PDF" in m.text for m in await worker.history() if m.role == "tool"))

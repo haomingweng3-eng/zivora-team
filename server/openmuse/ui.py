@@ -115,6 +115,9 @@ def _clip(value: Any, limit: int = MAX_DATA) -> Any:
 
 
 _STATIC_LABELS: dict[str, str] = {
+    "consult_phone": "正在和手机核对",
+    "cloud_computer": "正在交接给云端工作电脑",
+    "read_github_source": "正在查阅仓库源码",
     "draft_email": "正在起草邮件",
     "revise_email": "正在修改邮件草稿",
     "recall_past": "正在查找历史对话记忆",
@@ -234,6 +237,8 @@ class Converter:
                         files = json.loads(part.text[len(FILES_PREFIX) :])
                     except ValueError:
                         files = []
+            if receipt := getattr(message, "client_message_id", None):
+                base["client_message_id"] = receipt
             return {**base, "text": message.text, "images": images, "files": files}
 
         if role == "assistant":
@@ -275,13 +280,26 @@ class Converter:
             if not message.display:
                 return None
             if message.kind == "openmuse.room_prompt":
-                return {**base, "role": "user", "text": message.data["text"], "room_prompt": True}
+                return {**base, "role": "user", "text": message.data["text"], "room_prompt": True,
+                        "files": message.data.get("files", []), "images": message.data.get("images", []),
+                        "client_message_id": message.data.get("client_message_id")}
             if message.kind == "openmuse.acknowledgement":
                 return {**base, "role": "assistant", "text": message.data["text"]}
             if message.kind == "openmuse.coordinator_report":
                 from openmuse.proactive import render_briefing
 
+                parent = message.data.get("room_request_id")
+                if not parent:  # Historic room assignments encoded the prompt in the job id.
+                    match = re.match(r"room_(msg_[a-z0-9]+)_", message.data.get("job_id") or "")
+                    parent = match.group(1) if match else None
+                complete = message.data.get("outcome") == "completed" and not any(
+                    message.data.get(k) for k in ("remaining", "proposal", "source"))
                 return {**base, "role": "assistant", "text": render_briefing(message.data), "files": message.data.get("files", []),
+                        "request_message_id": message.data.get("request_message_id"),
+                        "room_blocked_request": message.data.get("room_blocked_request"),
+                        "room_request_id": parent, "room_completed": bool(parent and complete),
+                        "earlier_request": bool(message.data.get("earlier_request")),
+                        "foldable_report": bool(message.data.get("request_message_id") and complete),
                         "proactive": True, "job_id": message.data.get("job_id"), "author": message.data.get("bot") or "专职助手"}
             data = message.data if isinstance(message.data, dict) else {}
             value = data.get("card") if isinstance(data.get("card"), dict) else (
@@ -322,6 +340,8 @@ class Converter:
             return []
 
         if isinstance(event, RequestOpened):
+            if event.request.type == "CloudWork":
+                return []
             return [{"type": "request", "request": request(event.request)}]
 
         if isinstance(event, RequestClosed):

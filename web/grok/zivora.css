@@ -99,7 +99,7 @@
  .z-device:popover-open{animation:z-enter .18s var(--z-ease)}
 }
 .sand-agent-item .z-actor{inset:0;width:100%;height:100%}
-.sand-message-block:has(.z-steps)>:not(.z-steps),.sand-message-block:has(.z-event)>.sand-file-card-wrap{display:none!important}
+.sand-message-block:has(.z-steps:not(.z-reports))>:not(.z-steps),.sand-message-block:has(.z-event)>.sand-file-card-wrap{display:none!important}
 .z-steps{color:var(--z-muted);font:14px/1.65 XVF,"PingFang SC",system-ui;padding:4px 0}
 .z-steps summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:9px}
 .z-steps summary:after{content:"";width:6px;height:6px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg);transition:transform .16s}
@@ -142,7 +142,7 @@
   .sand-agents-sidebar__footer{padding:16px 18px!important}
   [data-sidebar-account]{display:flex!important;gap:10px!important;align-items:center}
   [data-sidebar-account] button{flex:none!important;margin:0!important}
-  [data-sidebar-account] :is([data-sidebar-account-pill],[data-sidebar-marketplace],#orca-routine-button){
+  [data-sidebar-account] :is([data-sidebar-account-pill],[data-sidebar-marketplace],#orca-routine-button,#z-pair-phone){
     width:36px!important;height:36px!important;min-width:36px!important;padding:0!important;
     border-radius:50%!important;display:grid!important;place-items:center;background:var(--z-surface)!important;
     box-shadow:inset 0 0 0 1px var(--z-line);font-size:0!important}
@@ -336,3 +336,23 @@ dialog.z-character{position:fixed;inset:0;margin:auto;padding:22px 24px;color:va
 @media(prefers-reduced-motion:no-preference){
  #orca-dock,.z-preferences .pref[open]>div,.z-workspace details[open] nav,.z-more[open]>div{animation:z-enter .18s var(--z-ease)}
 }
+
+.z-handset-code{margin:auto;padding:24px;border:1px solid var(--z-line);border-radius:22px;background:var(--z-surface);color:inherit;width:min(340px,90vw);box-shadow:0 14px 60px #0003;font:15px/1.55 system-ui}
+.z-handset-code::backdrop{background:#05162e45}
+.z-handset-code output{display:block;margin:18px 0;text-align:center;font:600 28px/1.6 ui-monospace,monospace;user-select:text;letter-spacing:.04em}
+.z-handset-code p{opacity:.8;margin-bottom:18px}
+.z-handset-code button{width:100%;height:42px;border-radius:22px;background:#126bce;color:white;cursor:pointer}
+
+.sand-author-run__avatar[data-swim]{position:relative;overflow:visible}
+.sand-author-run__avatar[data-swim]>.z-actor{inset:0;width:100%;height:100%}
+.z-reports summary{min-height:44px;touch-action:manipulation}
+.z-reports li{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Use a readable @ for mentions in the composer and sent messages. */
+.sand-inserted-chip[data-type="mention"] > [aria-hidden="true"]:first-child{display:none!important}
+.sand-inserted-chip[data-type="mention"] > span:last-child::before{content:"@"}
+.sand-message-block .sand-inserted-chip[data-type="mention"] > span:last-child{color:inherit!important;text-decoration:underline;text-underline-offset:3px}
+
+.z-chat-plans{display:grid;gap:6px;width:100%;margin-top:12px;padding:12px 14px;background:#529bde15;color:inherit;text-align:left;font:15px/1.55 system-ui;border:1px solid #529bde38;border-radius:16px;cursor:pointer}
+.z-chat-plans strong,.z-chat-plans small{color:light-dark(#156398,#91ceff)}
+.z-chat-plans small{font-size:13px}

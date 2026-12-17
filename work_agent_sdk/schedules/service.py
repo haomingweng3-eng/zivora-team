@@ -76,6 +76,23 @@ class ScheduleService(Service):
         self.store = store
         self._task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
+        self._changed = asyncio.Event()
+        # Wake hints bridge dequeue -> completed turn. They never contain
+        # notification text or authorize delivery, and expire on their own.
+        self._reminder_hints: dict[str, tuple[str, float]] = {}
+
+    def _expire_reminder_hints(self) -> None:
+        now = time.monotonic()
+        for key, (_, until) in list(self._reminder_hints.items()):
+            if until <= now:
+                self._reminder_hints.pop(key, None)
+
+    def pending_reminders(self, sessions: set[str]) -> bool:
+        self._expire_reminder_hints()
+        return any(sid in sessions for sid, _ in self._reminder_hints.values())
+
+    def reminder_settled(self, job_id: str) -> None:
+        self._reminder_hints.pop(job_id, None)
 
     async def attach(self, api: RunnerAPI) -> None:
         await super().attach(api)
@@ -98,6 +115,9 @@ class ScheduleService(Service):
         weekdays: list[int] | None = None,
         timezone: str = "UTC",
         reuse_prompt: bool = False,
+        notification_only: bool = False,
+        plan_key: str | None = None,
+        lead_seconds: int | None = None,
         check_immediately: bool = False,
         event_type: str | None = None,
         event_key_hash: str | None = None,
@@ -150,6 +170,11 @@ class ScheduleService(Service):
                 timezone=timezone,
             )
 
+        if plan_key is not None or lead_seconds is not None:
+            if not plan_key or lead_seconds is None or lead_seconds < 0 or record.kind != "once" or not notification_only:
+                raise ValueError("Invalid reminder binding")
+            record.plan_key, record.lead_seconds = plan_key, lead_seconds
+        record.notification_only = notification_only
         record.next_run = now if check_immediately and record.kind == "every" else next_run(record, now)
         async with self._lock:
             if reuse_prompt:
@@ -157,6 +182,7 @@ class ScheduleService(Service):
                 if existing:
                     return existing
             await self.jobs.put(record)
+            self._changed.set()
 
         return record
 
@@ -168,6 +194,40 @@ class ScheduleService(Service):
         if record is None:
             raise LookupError(f"Scheduled task not found: {job_id}")
         return record
+
+    async def hold_plan(self, expected: ScheduleRecord) -> None:
+        """Keep the reminder's lead time and home chat, but disarm the obsolete deadline."""
+        async with self._lock:
+            job = await self.get(expected.id)
+            if (job != expected or job.kind != "once" or job.paused or not job.plan_key
+                    or not job.notification_only):
+                raise ValueError("Plan reminder changed")
+            job.at = job.next_run = None
+            job.prompt = f"{job.plan_key} · 等待新时间"
+            await self.jobs.put(job)
+            self._changed.set()
+
+    async def change_once(self, expected: ScheduleRecord, at: float | None, *, plan_text: str | None = None) -> None:
+        """Compare and move/cancel under the same lock as delivery, without recreating a fired job."""
+        async with self._lock:
+            current = await self.get(expected.id)
+            if current.kind != "once" or current != expected:
+                raise ValueError("Scheduled task changed")
+            if at is None:
+                await self.jobs.delete(current.id)
+                return
+            if current.paused or at <= time.time():
+                raise ValueError("Inactive task or past time")
+            if plan_text is None:
+                # A direct edit to a reminder sets a fixed time independent of the event.
+                current.plan_key = current.lead_seconds = None
+            elif current.plan_key and current.notification_only:
+                current.prompt = plan_text
+            else:
+                raise ValueError("No plan attached")
+            current.at = current.next_run = at
+            await self.jobs.put(current)
+            self._changed.set()
 
     async def pause(self, job_id: str) -> None:
         async with self._lock:
@@ -181,9 +241,12 @@ class ScheduleService(Service):
             record.paused = False
             record.next_run = next_run(record, time.time())
             await self.jobs.put(record)
+            self._changed.set()
 
     async def run_now(self, job_id: str) -> None:
         record = await self.get(job_id)
+        if record.plan_key and record.at is None:
+            raise ValueError("请先确定安排的新时间。")
         if record.kind == "event":
             raise ValueError("等待来源系统推送事件后运行。")
         if not await self._deliver(record, scheduled_at=time.time()):
@@ -228,17 +291,31 @@ class ScheduleService(Service):
 
     async def _loop(self) -> None:
         while True:
+            self._changed.clear()
+            delay = CHECK_INTERVAL
             try:
-                await self.run_due_jobs()
+                due = await self.run_due_jobs()
+                if due is not None:
+                    delay = min(delay, max(0, due - time.time()))
             except Exception:
                 logger.exception("Error checking scheduled tasks")
-            await asyncio.sleep(CHECK_INTERVAL)
+            try:
+                async with asyncio.timeout(delay):
+                    await self._changed.wait()
+            except TimeoutError:
+                pass
 
-    async def run_due_jobs(self) -> None:
+    async def run_due_jobs(self) -> float | None:
+        """Return the next wake time without scanning the store a second time."""
+        earliest = None
         moment = time.time()
         async with self._lock:
             for record in await self.jobs.list():
-                if record.paused or record.next_run is None or record.next_run > moment:
+                if record.paused or record.next_run is None:
+                    continue
+                if record.next_run > moment:
+                    if earliest is None or record.next_run < earliest:
+                        earliest = record.next_run
                     continue
 
                 try:
@@ -253,6 +330,9 @@ class ScheduleService(Service):
                     await self.jobs.delete(record.id)
                 else:
                     await self.jobs.put(record)
+                    if earliest is None or record.next_run < earliest:
+                        earliest = record.next_run
+        return earliest
 
     async def _deliver(self, record: ScheduleRecord, *, scheduled_at: float,
                        external_event: dict[str, str | float] | None = None) -> bool:
@@ -264,7 +344,9 @@ class ScheduleService(Service):
             data={"schedule_id": record.id, "prompt": record.prompt, "scheduled_at": scheduled_at},
             for_model=strings.FIRED.format(id=record.id, prompt=record.prompt),
         )
-        metadata = {"schedule_id": record.id, "scheduled_at": scheduled_at, "routine_prompt": record.prompt,
+        if record.notification_only:
+            message.data["notification_only"] = True
+        metadata = {"schedule_id": record.id, "scheduled_at": scheduled_at, "notification_only": record.notification_only, "routine_prompt": record.prompt,
                     "deadline": scheduled_at + ROUTINE_WALL_SECONDS,
                     "active_seconds": ROUTINE_ACTIVE_SECONDS, "model_steps": ROUTINE_MODEL_STEPS}
         idempotency_key = f"schedule:{record.id}:{scheduled_at}"
@@ -276,10 +358,17 @@ class ScheduleService(Service):
             metadata["external_event"] = {name: external_event[name] for name in
                                            ("id", "title", "source_url", "deadline", "status", "occurred_at")
                                           if name in external_event}
+        if record.notification_only:
+            self._expire_reminder_hints()
+            self._reminder_hints[record.id] = (record.session_id, time.monotonic() + 120)
         try:
             await self.api.enqueue(record.session_id, message, source="schedule", metadata=metadata,
                                    idempotency_key=idempotency_key)
         except (SessionClosed, KeyError):
+            self.reminder_settled(record.id)
             return False
+        except BaseException:
+            self.reminder_settled(record.id)
+            raise
 
         return True

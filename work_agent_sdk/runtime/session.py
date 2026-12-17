@@ -272,9 +272,14 @@ class Session:
 
     async def _submission_result(self, worker: SessionWorker, item_id: str, turn_id: str | None) -> TurnResult | None:
         if turn_id is None:
-            if not any(item.id == item_id for item in await worker.queued_items()):
+            if any(item.id == item_id for item in await worker.queued_items()):
+                return None
+            # A claim atomically removes the item and assigns a turn. The first
+            # read may predate that transaction; absence alone is not a stop.
+            latest = await worker.core.store.submission(item_id)
+            turn_id = latest[1] if latest else None
+            if turn_id is None:
                 return TurnResult(status="cancelled")
-            return None
         events = await worker.core.store.events(self.id, types={TurnEnded.type})
         event = next((event for event in reversed(events) if isinstance(event, TurnEnded) and event.turn_id == turn_id), None)
         return event.result if event else None
@@ -285,6 +290,12 @@ class Session:
         item_id = self._submission_id(idempotency_key)
         stored = await worker.core.store.submission(item_id)
         return await self._submission_result(worker, item_id, stored[1]) if stored else None
+
+    async def submission_message_id(self, idempotency_key: str) -> str | None:
+        """An acceptance receipt is independent of whether execution succeeded."""
+        worker = await self._worker()
+        stored = await worker.core.store.submission(self._submission_id(idempotency_key))
+        return stored[0].message.id if stored else None
 
     async def has_submission(self, idempotency_key: str) -> bool:
         worker = await self._worker()

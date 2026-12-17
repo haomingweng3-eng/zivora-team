@@ -150,6 +150,9 @@ class BaseMessage(BaseModel):
 
 
 class UserMessage(_AcceptsText, BaseMessage):
+    # Client-declared context only; never a device credential or capability.
+    client_surface: Literal["desktop", "mobile"] | None = None
+    client_message_id: str | None = None
     role: Literal["user"] = "user"
     content: list[Part] = Field(default_factory=list)
 

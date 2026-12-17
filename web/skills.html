@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>技能 · Grok Bot</title>
+<title>技能 · Zivora</title>
 <style>
   :root{--bg:#0e0e0e;--pane:#161616;--card:#1f1f1f;--line:#2a2a2a;--text:#f2f2f2;--dim:#a8a8a8;--faint:#6f6f6f;--accent:#00b8a9}
   *{box-sizing:border-box}
@@ -31,7 +31,7 @@
 </head>
 <body>
 <header>
-  <a class="back" href="/grok/">←</a>
+  <a class="back" href="/">←</a>
   <h1>技能</h1>
   <span class="sub">学到的流程</span>
   <a class="back" href="/memory.html">记忆 →</a>
@@ -41,7 +41,7 @@
 <script>
 const tokenKey = 'orca.next.token';
 async function getToken(){
-  let token = sessionStorage.getItem(tokenKey);
+  let token = sessionStorage.getItem(tokenKey) || localStorage.getItem('orca.cached.token');
   if (token) return token;
   try{
     const r = await fetch('/api/auth/demo',{method:'POST'});
@@ -59,7 +59,7 @@ const fmt = v => {
 (async () => {
   const app = document.getElementById('app');
   const token = await getToken();
-  if(!token){ app.innerHTML = '<div class="empty">请先打开 /grok/ 完成登录</div>'; return; }
+  if(!token){ app.innerHTML = '<div class="empty">请先在 Zivora 连接你的工作区</div>'; return; }
   let skills = [];
   try{
     const r = await fetch('/api/skills',{headers:{Authorization:'Bearer '+token}});

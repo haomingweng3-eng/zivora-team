@@ -83,12 +83,21 @@ class BrowserAvailability(Hooks):
 
         # Background completion is a durable agent.result input. Yield the parent
         # now, so polling cannot consume the worker's decisions or steer it with
-        # stale instructions. Explicit user follow-ups arrive as a separate turn.
+        # stale instructions. A correction may have arrived in the SAME turn
+        # while the dispatch tool was running. Never silence that newer input.
+        last_input = max((i for i, m in enumerate(messages) if isinstance(m, UserMessage)), default=-1)
         if any(isinstance(m, ToolResultMessage) and not m.error and (
             (m.tool_name == "agent" and isinstance(m.data, dict) and m.data.get("status") == "running")
             or m.tool_name == "message_agent"
-        ) for m in messages):
+        ) for m in messages[last_input + 1:]):
             return Reply("[quiet]")
+        if last_input > 0 and any(isinstance(m, ToolResultMessage) and m.tool_name in ("agent", "message_agent")
+                                  for m in messages[:last_input]):
+            request.system += (
+                "\n刚收到用户补充，后台任务已启动。若是修订，先在正文简短回应，"
+                "立即用 message_agent 把变更发给正在工作的原助手，保留未变条件，不能重复启动。"
+                "独立问题直接回答。没有执行回执不能说成果已完成。"
+            )
 
         results = [
             message.data for message in messages
@@ -300,7 +309,7 @@ class ResearchTableReview(Hooks):
         observations = [
             self._evidence_excerpt(message.text, keys) for message in evidence_results
             if message.status == "completed" and not message.error and message.text
-            and message.tool_name in {"browser_get_page_text", "browser_read_page", "browser_batch"}
+            and message.tool_name in {"browser_find", "browser_get_page_text", "browser_read_page", "browser_batch"}
         ]
         if not observations:
             return None
@@ -392,7 +401,7 @@ class CompletionBudget(Hooks):
     delivery_actions = frozenset({"save_document", "save_csv", "share_file", "create_xlsx", "create_pdf",
                                   "create_pptx", "create_docx", "create_zip", "upsert_persistent_page",
                                   "create_canvas_page", "publish_data_app", "edit_saved_page"})
-    verification_actions = frozenset({"browser_batch", "browser_get_page_text", "browser_read_page"})
+    verification_actions = frozenset({"browser_batch", "browser_find", "browser_get_page_text", "browser_read_page"})
 
     def __init__(self, max_steps: int):
         self.max_steps = max_steps

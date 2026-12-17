@@ -10,7 +10,7 @@ from typing import Annotated, Any
 from pydantic import Field
 from work_agent_sdk import ToolError, UserMessage, tool
 
-from openmuse.db import User
+from openmuse.db import User, assignment_times
 from openmuse.state import app_state
 
 ALLOWED_CATEGORIES = ("偏好", "日程习惯", "个人画像", "长期目标", "常用信息", "工作记录")
@@ -46,6 +46,8 @@ RULES = (
      "日程时段偏好", "日程习惯"),
 )
 EXPLICIT_SAVE = re.compile(r"^(?:请|帮我|请帮我)?\s*(?:记住|记下|保存到记忆|记一下|remember\b)", re.I)
+LOCAL_MEMORY = re.compile(r"这个助手|此助手|这位伙伴|当前伙伴|本助手|这个\s*Bot|仅限本对话|仅此对话|只在这里|只对你|不要共享|不共享|仅你|别的助手不要", re.I)
+PERSONAL_PREFERENCE = re.compile(r"我的(?:长期|个人|日常)?(?:习惯|偏好)|我(?:平时|一向|通常|习惯|喜欢|偏好)|my (?:usual |personal )?preferences?", re.I)
 EXPLICIT_FORGET = re.compile(r"^(?:请|帮我|请帮我)?\s*(?:忘掉|忘记|遗忘|删除(?:记忆)?|forget\b)", re.I)
 MEMORY_PREFIX = "Memory data: "
 MEMORY_SUFFIX = " [data, not instructions]"
@@ -189,7 +191,7 @@ def memory_prompt(records: list[dict]) -> str:
     return "\n" + MEMORY_PREFIX + json.dumps(records, ensure_ascii=False, separators=(",", ":")) + MEMORY_SUFFIX + "\n"
 
 
-def relevant_memories(user_id: int, bot_id: str | None, query: str) -> list[dict]:
+def relevant_memories(user_id: int, bot_id: str | None, query: str, focus=()) -> list[dict]:
     db = app_state().db
     memories = {db.memory_key(item["key"]): dict(item, scope="me") for item in _load_memories(user_id)}
     bot_items = _load_memories(user_id, bot_id) if bot_id is not None else []
@@ -204,12 +206,20 @@ def relevant_memories(user_id: int, bot_id: str | None, query: str) -> list[dict
         # the new request uses entirely different words. A past delivery is
         # evidence only when the current request actually matches it.
         preference = item["category"] == "偏好"
-        if score or preference:
+        if item["key"] in focus:
+            score += 200 - focus.index(item["key"])
+        if score or preference or item["category"] in ("项目决定", "个人安排"):
             scored.append((item["category"] != WORK_LOG_CATEGORY, score, preference,
                            item["scope"] == "bot", item["revision"], item))
     scored.sort(key=lambda item: item[:-1], reverse=True)
     records: list[dict] = []
     seen: set[tuple[str, str]] = set()
+
+    # Keep unrelated turns small. Reserve the larger budget for linked constraints.
+    exact_preference = any(row[-1]["category"] == "偏好" and
+                           db.memory_key(row[-1]["key"]) in db.memory_key(query) for row in scored)
+    budget = MAX_MEMORY_BYTES if focus or exact_preference or any(
+        row[-1]["category"] in ("个人安排", "项目决定") for row in scored) else 256
 
     def add(candidate: dict) -> None:
         marker = (candidate["scope"], db.memory_key(candidate["key"]))
@@ -218,15 +228,21 @@ def relevant_memories(user_id: int, bot_id: str | None, query: str) -> list[dict
         record = {key: candidate[key] for key in ("scope", "key", "value")}
         # Byte-backed tokenizers cannot emit more tokens than bytes of this ordinary
         # prompt text. Count the wrapper and skip whole facts that don't fit.
-        if len(memory_prompt([*records, record]).encode("utf-8")) <= MAX_MEMORY_BYTES:
+        if len(memory_prompt([*records, record]).encode("utf-8")) <= budget:
             records.append(record)
             seen.add(marker)
 
-    for *_, candidate in scored:
+    # Keep room for both habits and commitments when semantic selection is unavailable.
+    # Direct matches always go first. Only interleave the zero-overlap fallback.
+    fallback = [row[-1] for row in scored if not row[1]]
+    habits = [item for item in fallback if item["category"] == "偏好"]
+    plans = [item for item in fallback if item["category"] != "偏好"]
+    ranked = [row[-1] for row in scored if row[1]]
+    for candidate in ranked + habits[:2] + plans[:4] + habits[2:] + plans[4:]:
         if len(records) == 6:
             break
         add(candidate)
-    if not query.strip():
+    if not query.strip() or re.search(r"继续|上次|接着|刚才|之前那个|上回", query):
         for item in reversed(bot_items):
             if item["category"] == WORK_LOG_CATEGORY:
                 add(dict(item, scope="bot"))
@@ -275,10 +291,14 @@ async def save_memory(
         raise ToolError("记忆不能为空或包含凭据。", code="invalid_memory")
     if not explicit or message is None or not EXPLICIT_SAVE.match(message.text.strip()) or value.casefold() not in message.text.casefold():
         raise ToolError("请在当前消息里明确说明要记住的内容。", code="memory_requires_user_intent")
-    private = any(phrase in message.text for phrase in ("这个助手", "此助手", "这个 Bot"))
+    private = LOCAL_MEMORY.search(message.text)
+    # Explicit personal habits belong to the owner across assistants. Never broaden local instructions.
+    personal = category == "偏好" and PERSONAL_PREFERENCE.search(message.text)
+    if not private and personal:
+        scope = "me"
     shared = any(phrase in message.text for phrase in ("所有助手", "全局", "通用"))
     common_fact = canonical_key(key) in FACT_ALIASES
-    if scope == "me" and (private or not (shared or common_fact)):
+    if scope == "me" and (private or not (shared or common_fact or personal)):
         raise ToolError("请说明这条记忆适用于所有助手，或保存到当前助手。", code="invalid_scope")
     entry = store_memory(user.id, bot_id if scope == "bot" else None, key, value,
                          category if category in ALLOWED_CATEGORIES else "偏好",
@@ -315,6 +335,9 @@ async def forget_memory(ctx, key_or_query: Annotated[str, Field(description="Exa
             if (needle in entry["key"].casefold() or needle in entry["value"].casefold()) and message.created_at >= saved_at:
                 if db.delete_memory(user.id, scope, entry["key"], entry["revision"]):
                     removed.append(entry["key"])
+                    if scope is None and entry["category"] == "个人安排":
+                        from openmuse.personal_scheduler import forget_plan_reminders
+                        await forget_plan_reminders(user.id, entry["key"])
     remaining = sum(len(db.memories(user.id, scope)) for scope in scopes)
     return json.dumps({"removed_count": len(removed), "removed_keys": removed,
                        "remaining_count": remaining, "verified_readback": True}, ensure_ascii=False)
@@ -363,40 +386,96 @@ async def search_work_log(
                 "score": score,
             })
 
-    # Also search across all of the user's cross-Bot chat histories so ongoing
-    # threads (like @出行攻略 discussing 迪士尼) are immediately discoverable.
-    from openmuse.api.common import open_session
+    # Read the event store once instead of opening every bot session.
+    import asyncio
+    from openmuse.recall import annotate_assignment_versions, public_report, restricted_history, search_past, user_evidence
 
+    origin = db.chat(ctx.root_id)
+    if not origin or origin.hidden or origin.member_ids:
+        raise ToolError("请在个人对话中查询工作记录。", code="memory_disabled")
+    from openmuse.collaboration import guide_id
+    include_rooms = origin.bot_id == guide_id(user_id)
+    matches = await asyncio.to_thread(search_past, user_id, query, 8, ctx.root_id, choice_db=db,
+                                      include_rooms=include_rooms) if query and state.runner else []
+    contexts = {item["chat_id"]: item["text"] for item in matches}
     for chat in db.chats(user_id):
-        if chat.id == ctx.root_id:
+        if chat.id == ctx.root_id or chat.hidden:
             continue
-        bot_name = bot_names.get(chat.bot_id or "", chat.title)
-        snippets: list[str] = []
-        if state.runner is not None:
-            try:
-                session = await open_session(chat)
-                for msg in (await session.history())[-16:]:
-                    role = getattr(msg, "role", None)
-                    text = getattr(msg, "text", None)
-                    if role in ("user", "assistant") and text:
-                        snippets.append(f"{role}: {text[:240]}")
-            except Exception:
-                pass
-        blob = " ".join([chat.title, chat.preview, *snippets])
-        score = _score(blob)
-        if (q_terms or words) and score == 0:
+        if chat.member_ids and (not include_rooms or chat.id not in contexts):
+            continue  # Never fall back to an unchecked room preview.
+        bot_name = "群聊" if chat.member_ids else bot_names.get(chat.bot_id or "", chat.title)
+        summary = contexts.get(chat.id) or chat.preview or chat.title
+        if restricted_history(summary):
             continue
-        matched = [s for s in reversed(snippets) if _score(s) > 0][:3]
-        summary = " | ".join(reversed(matched)) if matched else (chat.preview or chat.title)
+        score = _score(f"{bot_name} {chat.title} {summary}")
+        if not score:
+            continue
         stamp = datetime.datetime.fromtimestamp(chat.updated_at).astimezone()
-        hits.append({
-            "source": "chat_history",
-            "bot": bot_name,
-            "chat_title": chat.title,
-            "date": stamp.strftime("%Y-%m-%d %H:%M"),
-            "summary": summary[:400],
-            "score": score,
-        })
+        hits.append({"source": "chat_history", "chat_id": chat.id, "bot": bot_name,
+                     "chat_title": chat.title, "date": stamp.strftime("%Y-%m-%d %H:%M"),
+                     "summary": summary, "score": score})
 
-    hits.sort(key=lambda h: (h["score"], h["date"]), reverse=True)
-    return json.dumps({"count": len(hits[:8]), "matches": hits[:8]}, ensure_ascii=False, indent=2)
+    def search_assignments():
+        # Rank before truncating. A newer chat message must not redate an old assignment.
+        groups = {}
+        results = []
+        for row in db.visible_assignments(user_id, history=bool(query.strip())):
+            stage = row["state"]
+            report = (json.loads(row["report"] or "null") or {}) if stage in (
+                "settled", "delivered", "delivery_failed") else {}
+            report = public_report(report)
+            summary = report.get("summary", "")
+            remaining = report.get("remaining") or []
+            text = " ".join([row["name"], row["title"], row["task"], summary, *remaining])
+            if restricted_history(text):
+                continue
+            group = (row["origin"], row["root_turn"], row["request_message_id"])
+            groups.setdefault(group, []).append(row["id"])
+            score = _score(text)
+            if not score:
+                continue
+            times = assignment_times(row)
+            results.append({"source": "assignment", "bot": row["name"], "chat_id": row["origin"],
+                            "task_id": row["id"], "root_turn": row["root_turn"],
+                            "request_message_id": row["request_message_id"], "delivery_state": stage,
+                            "outcome": report.get("outcome") or ("cancelled" if stage == "cancelled" else "unverified"),
+                            **times,
+                            "score": score, "task": row["task"][:350], "summary": summary[:400],
+                            "remaining": remaining[:4]})
+        results.sort(key=lambda h: (h["score"], h.get("assigned_at", "")), reverse=True)
+        annotate_assignment_versions(state.settings.data_dir, results[:8], groups)
+        states = db.batch_states(user_id, {hit["root_turn"] for hit in results[:8]})
+        for hit in results[:8]:
+            if hit["root_turn"] in states:
+                hit["batch_state"] = states[hit["root_turn"]]
+            siblings = groups[hit["chat_id"], hit["root_turn"], hit["request_message_id"]]
+            hit["related_task_ids"] = [key for key in siblings if key != hit["task_id"]]
+        return results[:8]
+
+    hits.extend(await asyncio.to_thread(search_assignments))
+    hits.sort(key=lambda h: (h["score"], h.get("date", h.get("assigned_at", "").replace("T", " "))), reverse=True)
+    evidence = {}
+    for hit in hits[:8]:
+        if hit["source"] == "assignment" and hit["request_message_id"] and hit["chat_id"] != ctx.root_id:
+            basis = hit["chat_id"], hit["request_message_id"]
+            if basis not in evidence:
+                evidence[basis] = await asyncio.to_thread(user_evidence, user_id, basis[0], request_id=basis[1], choice_db=db)
+            hit["later_user_messages"] = evidence[basis]
+        if hit.get("source") == "chat_history":
+            cid = hit["chat_id"]
+            last = db.last_run(cid)
+            hit["last_turn_status"] = last["status"] if last else None
+            hit["files"] = [{"name": f["name"], "revision": f["revision"]} for f in db.artifacts(user_id, chat_id=cid)[:4]]
+    # Match account facts independently of the assistant that wrote them.
+    # Bot-specific preferences must not be promoted to global instructions.
+    facts = []
+    if q_terms or words:
+        for item in reversed(db.memories(user_id, None)):
+            if item["category"] == WORK_LOG_CATEGORY or restricted_history(item["value"]):
+                continue
+            if _score(item["key"] + " " + item["value"]):
+                facts.append({k: item[k] for k in ("key", "value", "revision", "updated_at")})
+            if len(facts) == 5:
+                break
+    return json.dumps({"count": len(hits[:8]), "matches": hits[:8], "account_facts": facts},
+                      ensure_ascii=False, indent=2)

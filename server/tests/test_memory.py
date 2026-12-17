@@ -64,13 +64,57 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
 
     async def model_input(self, chat_id, message, *, source="user"):
         chat = self.db.chat(chat_id)
-        turn = SimpleNamespace(source=source)
+        turn = SimpleNamespace(source=source, metadata={})
         ctx = SimpleNamespace(root_id=chat.id, session_id=chat.id, turn=turn, turn_id=message.turn_id,
-                              session=SimpleNamespace(trace=AsyncMock(return_value=[])))
+                              session=SimpleNamespace(trace=AsyncMock(return_value=[]), info=AsyncMock(return_value=SimpleNamespace(metadata={}))))
         await self.hooks.before_turn(ctx, message)
         req = SimpleNamespace(model="offline", messages=[message], tools=[], system="")
         await self.hooks.before_model(ctx, req)
         return req.system
+
+    async def test_preferences_survive_unrelated_schedule_backlog(self):
+        self.db.add_chat("route", self.user.id, "周末", bot_id=self.planner)
+        self.db.write_memory(self.user.id, None, "备选项呈现", "表格首列列出风险", "偏好")
+        for n in range(9):
+            self.db.write_memory(self.user.id, None, f"排练{n}", f"2030-03-{n+1:02} 08:00", "个人安排")
+        with patch("openmuse.agent.reconcile", AsyncMock(return_value=[])):
+            prompt = await self.model_input("route", UserMessage(text="骑车和地铁怎么选？", turn_id="compare"))
+        self.assertIn("表格首列列出风险", prompt)
+        self.assertLessEqual(prompt.count("排练"), 5)
+
+    async def test_memory_refresh_keeps_semantic_selection_but_reads_new_values(self):
+        uid = self.user.id
+        self.db.add_chat("shop", uid, "购物", bot_id=self.docs)
+        key = "维护习惯"
+        self.db.write_memory(uid, None, key, "先看易清洗程度", "偏好")
+        for n in range(8):
+            self.db.write_memory(uid, None, f"阅读顺序{n}", "先看目录", "偏好")
+        msg = UserMessage(text="这两个水壶哪个合适？", turn_id="purchase")
+        with patch("openmuse.agent.reconcile", AsyncMock(return_value=[key])) as link:
+            self.assertIn("先看易清洗程度", await self.model_input("shop", msg))
+            self.db.write_memory(uid, None, key, "优先可替换配件", "偏好")
+            for n in range(8):
+                self.db.write_memory(uid, None, f"通勤{n}", "优先直达", "偏好")
+            refreshed = await self.model_input("shop", msg)
+            self.assertIn("优先可替换配件", refreshed)
+            self.assertNotIn("先看易清洗程度", refreshed)
+            link.assert_awaited_once()
+
+    async def test_changed_plan_overlap_in_model_context(self):
+        self.db.add_chat("inbox", self.user.id, "日常", bot_id=self.planner)
+        msg = UserMessage(text="周六下午三点半去修车", turn_id="new")
+        def save(uid, title, time, **kwargs):
+            self.db.write_memory(uid, None, title, "2026-12-19 " + time, "个人安排", **kwargs)
+        save(self.user.id, "社团活动", "15:00-16:00")
+        save(self.other.id, "其他账户会议", "15:00-16:00")
+        save(self.user.id, "修车", "15:30", source="auto", message_id=msg.id)
+        with patch("openmuse.agent.reconcile", AsyncMock(return_value=[])):
+            prompt = await self.model_input("inbox", msg)
+            self.assertIn("刚记录的安排与已有事项时间重叠", prompt)
+            self.assertIn('["社团活动", "修车"]', prompt)
+            self.assertNotIn("其他账户会议", prompt)
+            save(self.user.id, "社团活动", "12:00-13:00")
+            self.assertNotIn("刚记录的安排与已有事项时间重叠", await self.model_input("inbox", msg))
 
     async def test_cross_turn_and_account_isolation(self):
         model = OfflineModel()
@@ -206,7 +250,7 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
     async def test_turn_end_logs_substantial_work_once(self):
         self.db.add_chat("chat", self.user.id, "文档", bot_id=self.docs)
         history = [SimpleNamespace(role="tool", tool_name="browser_read_page", turn_id="turn")]
-        ctx = SimpleNamespace(root_id="chat", session_id="chat", turn=SimpleNamespace(source="user"),
+        ctx = SimpleNamespace(root_id="chat", session_id="chat", turn=SimpleNamespace(source="user", metadata={}),
                               turn_id="turn", session=SimpleNamespace(history=AsyncMock(return_value=history)))
         message = SimpleNamespace(id="answer", text="已核对官网票价并整理三天路线，关键时间如下。")
         await self.hooks.before_turn_end(ctx, message)
@@ -239,3 +283,378 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(res_amd["count"], 1)
         self.assertEqual(res_amd["matches"][0]["source"], "work_log")
         self.assertIn("AMD", res_amd["matches"][0]["summary"])
+
+    def test_cross_bot_search_returns_corrections_from_owner_only(self):
+        import sqlite3
+        from contextlib import closing
+        from openmuse.recall import search_past
+
+        self.db.add_chat("source", self.user.id, "核对", bot_id=self.docs)
+        self.db.add_chat("private", self.user.id, "隐藏", hidden=True)
+        self.db.add_chat("other", self.other.id, "其他账户")
+        self.db.add_chat("question", self.user.id, "本轮", bot_id=self.planner)
+        store = self.directory / "events.db"
+        with closing(sqlite3.connect(store)) as con, con:
+            con.execute("CREATE TABLE events(session_id, seq, ts, type, data)")
+            for cid in ("source", "private", "other", "question"):
+                for seq, text in enumerate(("青屿核对", "先保留两件", "改成三件", "随后撤销")):
+                    data = json.dumps({"message": {"role": "user", "content": text}}, ensure_ascii=False)
+                    con.execute("INSERT INTO events VALUES (?,?,?,'message_completed',?)", (cid, seq, seq, data))
+        with patch("openmuse.recall._paths", return_value=(str(store), str(self.directory / "openmuse.db"))):
+            hit, = search_past(self.user.id, "青屿", exclude_chat="question")
+        self.assertEqual(hit["chat_id"], "source")
+        self.assertIn("文档助手", hit["chat"])
+        self.assertIn("改成三件", hit["text"])
+        self.assertTrue(hit["text"].endswith("随后撤销"))
+
+    async def test_cross_partner_history_tracks_correction_and_forgetting(self):
+        import sqlite3
+        from contextlib import closing
+        from openmuse.agent import recall_past
+        from openmuse.recall import user_evidence, record_memory
+        from openmuse.memory_tools import relevant_memories
+        self.db.add_chat("old", self.user.id, "行程", bot_id=self.planner)
+        self.db.add_chat("now", self.user.id, "总管", bot_id=self.docs)
+        store = self.directory / "events.db"
+        with closing(sqlite3.connect(store)) as con, con:
+            con.execute("CREATE TABLE events(session_id, seq, ts, type, data)")
+            for seq, text in enumerate(("订票记录", "长途我优先坐夜班车"), 1):
+                data = json.dumps({"message":{"role":"user", "id":str(seq), "content":text}}, ensure_ascii=False)
+                con.execute("INSERT INTO events VALUES ('old',?,?,'message_completed',?)", (seq, seq, data))
+        self.db.write_memory(self.user.id, None, "长途出行", "夜班车", "偏好", source="auto", message_id="2")
+        self.db.write_memory(self.other.id, None, "长途出行", "其他人的偏好", "偏好")
+        latest = "以后优先白天出发，先看能否直达，再比较换乘次数。若当天没有合适班次，先问我是否接受第二天早上出发，不要为了便宜默认夜里出行。"
+        self.assertEqual(self.client.patch("/api/memory/entities/长途出行", json={"observations":[latest]}).status_code, 200)
+        for bot in (self.docs, self.planner):
+            self.assertIn(latest, [r["value"] for r in relevant_memories(self.user.id, bot, "长途出行怎么选")])
+        ctx = SimpleNamespace(root_id="now")
+        with patch("openmuse.recall._paths", return_value=(str(store), str(self.directory / "openmuse.db"))):
+            record_memory("old", "", "以前助手总结夜班车优先")
+            reply = await recall_past.function(ctx, "夜班车")
+            self.assertIn("不作为当前偏好依据", reply)
+            self.assertIn(latest, reply)
+            self.assertNotIn("以前助手总结", reply)
+            self.assertNotIn("其他人的偏好", reply)
+            page = user_evidence(self.user.id, "old", request_id="1", choice_db=self.db)
+            self.assertIn(latest, page["messages"][0]["preference_note"])
+            self.assertEqual(self.client.delete("/api/memory/entities/长途出行").status_code, 200)
+            reply = await recall_past.function(ctx, "夜班车")
+            self.assertIn("不作为当前偏好依据", reply)
+            self.assertNotIn(latest, reply)
+
+    async def test_new_chat_distinguishes_stopped_batch_from_completed_reports(self):
+        from openmuse.memory_tools import search_work_log
+        from openmuse.collaboration import delegation_status
+        db, uid = self.db, self.user.id
+        db.add_chat("desk", uid, "外出计划", bot_id=self.docs)
+        db.add_chat("guide", uid, "总管")
+        db.start_run("batch", "desk", uid, "user")
+        db.end_run("batch", "completed", "等汇总", None)
+        for key, bot in (("rail", self.planner), ("hotel", self.docs)):
+            job = db.reserve_delegation(dict(id=key, user_id=uid, origin="desk",
+                root_turn="batch", destination="desk", target_bot=bot, task="比较交通住宿",
+                inputs="[]", notify=True, deadline=100))
+            db.settle_delegation(job, dict(outcome="completed", summary="已比价", files=[]))
+            db.finish_delegation(key)
+        ctx = SimpleNamespace(root_id="guide")
+        async def lookup():
+            result = json.loads(await search_work_log.function(ctx, "交通住宿"))
+            return [x for x in result["matches"] if x["source"] == "assignment"]
+        self.assertEqual([r.get("batch_state") for r in await lookup()], ["summarizing"]*2)
+        db.cancel_delegations(uid, "desk")
+        db.start_run("later", "desk", uid, "user")
+        db.end_run("later", "completed", "其他事项", None)
+        self.assertEqual([(r["batch_state"], r["outcome"]) for r in await lookup()],
+                         [("stopped", "completed")]*2)
+        for root in ("desk", "guide"):
+            job = json.loads(await delegation_status.function(SimpleNamespace(root_id=root), "rail"))
+            self.assertEqual((job["batch_state"], job["state"]), ("stopped", "delivered"))
+
+    async def test_assignment_delivery_is_not_success(self):
+        from openmuse.memory_tools import search_work_log
+        self.db.add_chat("desk", self.user.id, "资料核验", bot_id=self.docs)
+        self.db.add_chat("guide", self.user.id, "总管", bot_id=self.planner)
+        for key, notify in (("public", True), ("silent", False)):
+            job = self.db.reserve_delegation(dict(id=key, user_id=self.user.id, origin="desk",
+                root_turn="turn", destination="desk", target_bot=self.planner, task="核对出库凭证",
+                inputs="[]", notify=notify, deadline=100))
+            self.db.settle_delegation(job, dict(outcome="partial", summary="已核对一页",
+                files=[], remaining=["第二页缺失"]))
+            self.db.finish_delegation(key)
+        self.assertFalse(self.db.visible_assignments(self.other.id))
+        result = json.loads(await search_work_log.function(SimpleNamespace(root_id="guide"), "出库凭证"))
+        item, = [i for i in result["matches"] if i["source"] == "assignment"]
+        self.assertEqual((item["task_id"], item["delivery_state"], item["outcome"]), ("public", "delivered", "partial"))
+        self.assertEqual(item["remaining"], ["第二页缺失"])
+        from openmuse.collaboration import delegation_status
+        from work_agent_sdk import ToolError
+        ctx = SimpleNamespace(root_id="guide")
+        report = json.loads(await delegation_status.function(ctx, "public"))["report"]
+        self.assertEqual(report, {"outcome": "partial", "summary": "已核对一页", "remaining": ["第二页缺失"]})
+        with self.assertRaises(ToolError):
+            await delegation_status.function(ctx, "silent")
+        self.db.add_chat("foreign", self.other.id, "无权查阅")
+        with self.assertRaises(ToolError):
+            await delegation_status.function(SimpleNamespace(root_id="foreign"), "public")
+
+    async def test_steering_scopes_assignments_without_resetting_account_limit(self):
+        from openmuse.memory_tools import search_work_log
+
+        self.db.add_chat("source", self.user.id, "调研", bot_id=self.docs)
+        self.db.add_chat("guide", self.user.id, "总管", bot_id=self.planner)
+
+        def reserve(index, request_id):
+            return self.db.reserve_delegation(dict(id=f"job{index}", user_id=self.user.id, origin="source",
+                root_turn="turn", request_message_id=request_id, destination="source", target_bot=self.planner,
+                task=f"查阅期刊{index}", inputs="[]", notify=True, deadline=100))
+
+        with patch.dict("os.environ", OPENMUSE_DELEGATE_PER_TURN="2", OPENMUSE_DELEGATE_IN_FLIGHT="3"):
+            first = reserve(1, "original")
+            self.assertIsNotNone(reserve(2, "original"))
+            self.assertIsNone(reserve(3, "original"))
+            self.assertIsNotNone(reserve(3, "correction"))
+            self.assertIsNone(reserve(4, "correction"))
+            self.db.settle_delegation(first, {"outcome": "completed", "summary": "已核对", "files": []})
+            self.assertIsNotNone(reserve(4, "correction"))
+        import sqlite3
+        from contextlib import closing
+        runner = self.directory / "runner"
+        runner.mkdir(exist_ok=True)
+        with closing(sqlite3.connect(runner / "work-agent.db")) as con:
+            con.execute("CREATE TABLE events(session_id,turn_id,seq,type,data)")
+            for seq, mid in enumerate(("original", "correction"), 1):
+                con.execute("INSERT INTO events VALUES ('source','turn',?,'message_completed',?)",
+                            (seq, json.dumps({"message": {"role": "user", "id": mid}})))
+            con.commit()
+        result = json.loads(await search_work_log.function(SimpleNamespace(root_id="guide"), "期刊"))
+        jobs = {h["task_id"]: h for h in result["matches"] if h["source"] == "assignment"}
+        self.assertEqual((jobs["job1"]["revision"], jobs["job3"]["revision_count"]), (1, 2))
+        self.assertCountEqual(jobs["job1"]["latest_request_task_ids"], ["job3", "job4"])
+        self.assertNotIn("latest_request_task_ids", jobs["job4"])
+        self.assertEqual(jobs["job1"]["related_task_ids"], ["job2"])
+        self.assertEqual(jobs["job3"]["related_task_ids"], ["job4"])
+        self.assertEqual(jobs["job4"]["request_message_id"], "correction")
+
+    async def test_old_assignment_and_unfinished_sibling_survive_later_chats(self):
+        from openmuse.memory_tools import search_work_log
+        self.db.add_chat("source", self.user.id, "资料", bot_id=self.docs)
+        self.db.add_chat("guide", self.user.id, "总管", bot_id=self.planner)
+        for n in range(106):
+            turn = "batch" if n < 4 else f"other{n}"
+            task = ["勘察朱鹮栖息地", "核对设备", "保密附件", "仅限本对话 预算"][n] if n < 4 else "临时事项"
+            job = self.db.reserve_delegation(dict(id=f"job{n}", user_id=self.user.id, origin="source",
+                root_turn=turn, destination="source", target_bot=self.planner, task=task, inputs="[]",
+                notify=n != 2, deadline=100))
+            self.db.settle_delegation(job, dict(outcome="partial" if n==1 else "completed",
+                summary="已检查", files=[], remaining=["缺少望远镜"] if n==1 else []))
+            self.db.finish_delegation(job["id"])
+        ctx = SimpleNamespace(root_id="guide")
+        import datetime
+        from openmuse.collaboration import delegation_status
+        before = json.loads(await delegation_status.function(ctx, "job0"))
+        self.assertNotIn("delivered_at", before)
+        self.db.record_inbox("source", "report_job0", 1, 1800000000, "已检查")
+        self.db.record_inbox("source", "other", 2, 1800009999, "后来聊天")
+        result = json.loads(await search_work_log.function(ctx, "朱鹮"))
+        match, = [h for h in result["matches"] if h["source"]=="assignment"]
+        self.assertNotIn("date", match)
+        self.assertEqual(datetime.datetime.fromisoformat(match["delivered_at"]).timestamp(), 1800000000)
+        for chat in ("guide", "source"):
+            status = json.loads(await delegation_status.function(SimpleNamespace(root_id=chat), "job0"))
+            for key in ("assigned_at", "settled_at", "delivered_at"):
+                self.assertEqual(status[key], match[key])
+        self.assertEqual(match["task_id"], "job0")
+        self.assertEqual(match["related_task_ids"], ["job1"])
+        remaining = json.loads(await search_work_log.function(ctx, "望远镜"))
+        self.assertEqual(remaining["matches"][0]["task_id"], "job1")
+        self.assertEqual(remaining["matches"][0]["remaining"], ["缺少望远镜"])
+
+    async def test_promote_preference_checks_both_scopes(self):
+        from openmuse.memory_tools import relevant_memories
+        db, uid, key = self.db, self.user.id, "行程偏好"
+        local = db.write_memory(uid, self.docs, key, "尽量直达", "偏好")
+        db.write_memory(uid, self.planner, key, "优先骑行", "偏好")
+        payload = dict(bot_id=self.docs, key=key, revision=local["revision"], personal_revision=0)
+        path = "/api/memory/promote"
+        self.assertEqual(self.other_client.post(path, json=payload).status_code, 404)
+        personal = db.write_memory(uid, None, key, "优先地铁", "偏好")
+        self.assertEqual(self.client.post(path, json=payload).status_code, 409)
+        self.assertEqual(db.memories(uid, self.docs)[0]["value"], "尽量直达")
+        payload["personal_revision"] = personal["revision"]
+        self.assertEqual(self.client.post(path, json=payload).status_code, 200)
+        self.assertFalse(db.memories(uid, self.docs))
+        db.write_memory(uid, None, key, "优先步行", "偏好")
+        for bot in (None, self.docs, self.planner):
+            fact = relevant_memories(uid, bot, key)[0]
+            self.assertEqual(fact["value"], "优先骑行" if bot == self.planner else "优先步行")
+
+    async def test_owner_habits_and_local_exceptions(self):
+        from openmuse.memory_tools import relevant_memories, save_memory
+        from openmuse.continuity import _asserted
+        from openmuse.recall import restricted_history
+        self.db.add_chat("owner", self.user.id, "资料", bot_id=self.docs)
+        for text, value, scope in [("记住我的长期偏好，先看摘要", "先看摘要", "me"),
+                                   ("记住只对这个助手，我喜欢先看原文", "先看原文", "bot")]:
+            with patch("openmuse.memory_tools._current_user_message", AsyncMock(return_value=UserMessage(text=text))):
+                saved = await save_memory.function(SimpleNamespace(root_id="owner"), "阅读顺序", value,
+                                                  scope="bot", explicit=True)
+                self.assertEqual(json.loads(saved)["scope"], scope)
+        self.assertTrue(restricted_history(text))
+        self.assertEqual(relevant_memories(self.user.id, self.planner, "阅读顺序")[0]["value"], "先看摘要")
+        self.assertEqual(relevant_memories(self.user.id, self.docs, "阅读顺序")[0]["value"], "先看原文")
+        self.assertFalse(relevant_memories(self.other.id, None, "阅读顺序"))
+        self.assertFalse(_asserted("我平时读什么？简单说。", "我平时读"))
+        self.assertTrue(_asserted("我习惯先读摘要。你建议呢？", "先读摘要"))
+
+    def test_move_keeps_duration_without_guessing_overnight(self):
+        from openmuse.continuity import _keep_duration
+        before = "周六14:30–16:00南楼"
+        result = _keep_duration(before, "周日15:15开始在南楼，时长不变", "改到周日下午三点一刻，时长不变")
+        self.assertEqual(result, "周日15:15-16:45在南楼")
+        self.assertEqual(_keep_duration(before, "23:30", "时长不变"), "23:30")
+        self.assertEqual(_keep_duration(before, "15:15", "改短一点"), "15:15")
+
+    def test_copied_task_is_not_an_independent_choice(self):
+        from openmuse.continuity import _prior_choices
+        a = "滨江公园的露营活动，请分成采购和路线两组准备，核算费用后整理成表格，最后只给我一个总价和出发时间。"
+        b = a.replace("滨江", "西湖")
+        original = dict(id="first", text=a, chat="other")
+        self.assertFalse(_prior_choices([original], "here", b))
+        self.assertEqual(_prior_choices([original], "here", "下次短途也优先把出发时间和总价发我"), [original])
+
+    def test_corrected_choices_cannot_be_relearned_under_a_new_name(self):
+        from openmuse.api.memory import _choice_text
+        uid = self.user.id
+        original = self.db.write_memory(uid, None, "通勤", "优先直达", "偏好",
+            source="auto", message_id="recent", earlier_message_id="first")
+        query = {"name":"通勤", "revision": original["revision"]}
+        self.assertEqual(self.other_client.get("/api/memory/evidence", params=query).status_code, 409)
+        self.assertFalse(self.db.delete_memory(uid, None, "通勤", original["revision"] + 1))
+        self.assertFalse(self.db.retired_choice(uid, "first"))
+        result = self.client.patch("/api/memory/entities/通勤",
+            json={"observations":["优先步行少"], "revision":original["revision"]})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(self.client.get("/api/memory/evidence", params=query).status_code, 409)
+        for mid in ("recent", "first"):
+            self.assertTrue(self.db.retired_choice(uid, mid))
+            self.assertFalse(self.db.retired_choice(self.other.id, mid))
+            self.assertIsNone(self.db.write_memory(uid, None, "出行习惯", "优先直达", "偏好",
+                source="auto", message_id="another", earlier_message_id=mid))
+        self.assertIsNotNone(self.db.write_memory(uid, None, "出行习惯", "喜欢骑车", "偏好",
+            source="auto", message_id="newer", earlier_message_id="another"))
+        self.assertEqual(_choice_text({"id":"a", "content":"仅此对话我选直达"}), "")
+        self.assertEqual(_choice_text({"id":"b", "content":"这次出行坐车\u2063[openmuse] 隐藏注释"}), "这次出行坐车")
+
+    async def test_image_schedule_uses_owner_request_and_ignores_embedded_preferences(self):
+        from openmuse.continuity import reconcile
+        from openmuse.state import app_state
+        from work_agent_sdk.core.messages import MediaPart, TextPart
+        app_state().settings.model_api = "codex-cli"
+        chat = self.db.add_chat("poster", self.user.id, "社团", bot_id=self.docs)
+        image = MediaPart(kind="image", mime="image/png", data="YWJj")
+        for text, expected in [("只看安排，不要改", []), ("帮我更新日程", ["合唱"])]:
+            message = UserMessage(content=[TextPart(text=text), image])
+            data = {"changes": [
+                dict(key="合唱", category="个人安排", value="2030-01-01 10:00 合唱", quote=text, evidence="合唱 10:00"),
+                dict(key="偏好", category="偏好", value="更新日程", quote=text, evidence="要日程"),
+            ]}
+            model = SimpleNamespace(input_types={"image"}, generate=AsyncMock(return_value=json.dumps(data)))
+            with patch("openmuse.agent.make_model", return_value=model), patch("openmuse.api.memory._choices", return_value=[]):
+                self.assertEqual(await reconcile(self.user, chat, message), expected)
+            self.assertEqual(model.generate.await_args.args[0][0].content[-1], image)
+
+    def test_questions_with_new_facts_keep_memory_pass(self):
+        from openmuse.continuity import _read_only_question
+        for text in ("原来的课挪到周四，会冲突吗？", "明天开始我想换个习惯，怎么做？",
+                     "明天要去医院怎么办？", "工作室搬家了，之前的地址还能用吗？"):
+            self.assertFalse(_read_only_question(text))
+        self.assertTrue(_read_only_question("按我的偏好，哪种方式合适？"))
+
+    def test_model_errors_only_use_provider_error_events(self):
+        from openmuse.codex_model import _failure
+        agent = json.dumps({"type": "item.completed", "message": "usage limit"})
+        error = json.dumps({"type": "turn.failed", "error": {"message": "stream disconnected PRIVATE"}})
+        self.assertNotIn("额度", _failure(agent.encode()))
+        message = _failure((error + "\n" + agent).encode())
+        self.assertIn("连接", message)
+        self.assertNotIn("PRIVATE", message)
+
+    async def test_read_only_question_skips_only_redundant_memory_inference(self):
+        from openmuse.state import app_state
+        app_state().settings.model_api = "codex-cli"
+        self.db.add_chat("ask", self.user.id, "比较", bot_id=self.docs)
+        self.db.write_memory(self.user.id, None, "采购", "优先方便维修", "偏好")
+        self.db.write_memory(self.user.id, self.docs, "答复", "先说主要区别", "偏好")
+        model = SimpleNamespace(generate=AsyncMock(return_value="{}"))
+        with patch("openmuse.agent.make_model", return_value=model), patch("openmuse.api.memory._choices", return_value=[]):
+            prompt = await self.model_input("ask", UserMessage(text="这两个方案怎么选？", turn_id="ask1"))
+            self.assertIn("优先方便维修", prompt)
+            self.assertIn("先说主要区别", prompt)
+            model.generate.assert_not_awaited()
+            await self.model_input("ask", UserMessage(text="会议改到周六，和原计划冲突吗？", turn_id="ask2"))
+            model.generate.assert_awaited_once()
+            for n in range(24):
+                self.db.write_memory(self.user.id, None, f"项目{n}", "重要决定" * 8, "项目决定")
+            await self.model_input("ask", UserMessage(text="哪个方案合适？", turn_id="ask3"))
+            self.assertEqual(model.generate.await_count, 2)
+
+    async def test_large_calendar_keeps_habits_and_relevant_older_commitments(self):
+        from openmuse.continuity import reconcile
+        from openmuse.state import app_state
+        app_state().settings.model_api = "codex-cli"
+        chat = self.db.add_chat("next", self.user.id, "新话题", bot_id=self.docs)
+        self.db.write_memory(self.user.id, None, "比较方式", "优先列出风险", "偏好")
+        self.db.write_memory(self.user.id, None, "舞台布置", "保留两条通道", "项目决定")
+        for n in range(65):
+            self.db.write_memory(self.user.id, None, f"排练{n}", "2030-07-01 16:00", "个人安排")
+        model = SimpleNamespace(generate=AsyncMock(return_value="{}"))
+        with patch("openmuse.agent.make_model", return_value=model), patch("openmuse.api.memory._choices", return_value=[]):
+            await reconcile(self.user, chat, UserMessage(text="看看舞台布置还能怎么改"))
+        facts = json.loads(model.generate.await_args.args[0])["facts"]
+        self.assertEqual(len(facts), 60)
+        self.assertIn("比较方式", facts)
+        self.assertIn("舞台布置", facts)
+
+    async def test_repeated_choice_requires_shared_evidence(self):
+        from openmuse.continuity import reconcile
+        from openmuse.state import app_state
+        app_state().settings.model_api = "compatible"
+        self.db.add_chat("next", self.user.id, "新话题", bot_id=self.docs)
+        chat = self.db.chat("next")
+        current = UserMessage(text="我选案例多的那本，贵一点也行。")
+        for origin, earlier, accept in [
+            ("next", "我选案例多的书", False),
+            ("previous", "酒店远一点也行", False),
+            ("previous", "只这次我选案例多的书", False),
+            ("previous", "我选案例多的书", True),
+        ]:
+            source = dict(chat=origin, text=earlier, id="previous-turn")
+            answer = dict(patterns=[dict(key="选书", value="优先案例多的", quote=current.text, earlier=earlier)])
+            model = SimpleNamespace(generate=AsyncMock(return_value=json.dumps(answer)))
+            with patch("openmuse.agent.make_model", return_value=model), patch("openmuse.api.memory._choices", return_value=[source]):
+                keys = await reconcile(self.user, chat, current)
+            self.assertEqual("选书" in keys, accept)
+        entry = self.db.memories(self.user.id, None)[0]
+        self.assertTrue(entry["repeated_choice"])
+        self.assertFalse(self.db.memories(self.other.id, None))
+        self.assertTrue(self.db.delete_memory(self.user.id, None, "选书", entry["revision"]))
+        self.assertFalse(self.db.memories(self.user.id, None))
+        self.assertTrue(self.db.retired_choice(self.user.id, "previous-turn"))
+        self.assertIsNone(self.db.write_memory(self.user.id, None, "书籍偏好", "多案例", "偏好",
+            source="auto", message_id="new", earlier_message_id=current.id))
+
+    def test_choice_with_separate_reason(self):
+        from openmuse.continuity import _asserted
+        choice = "我选纸质版。写批注方便。"
+        self.assertTrue(_asserted(choice, choice))
+        self.assertTrue(_asserted(choice + "在哪买？", choice))
+        self.assertFalse(_asserted("我选纸质版。写批注方便吗？", "我选纸质版。写批注方便"))
+        self.assertFalse(_asserted("我选纸质版。仅这次例外。", "我选纸质版。仅这次例外。"))
+
+    def test_reschedule_and_options(self):
+        from openmuse.calendar_tools import current_plan
+        from openmuse.continuity import _asserted
+        self.assertEqual(current_plan("已取消2026-12-19 14:00-16:00；改为2026-12-20 15:00开始，时长2小时，即15:00-17:00"),
+                         "2026-12-20 15:00-17:00")
+        self.assertFalse(_asserted("A要换乘，B直达。推荐哪张？", "B直达"))
+        self.assertTrue(_asserted("我选直达的。到站还要走多久？", "我选直达的"))

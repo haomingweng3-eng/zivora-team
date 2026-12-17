@@ -93,6 +93,9 @@ class MessageUpdated(Event):
 class MessageCompleted(Event):
     type: ClassVar[str] = "message_completed"
     message: Message
+    # When a queued correction joins a running turn, claim it in the same
+    # transaction as this message. The submission key is not client content.
+    submission_id: str | None = Field(default=None, exclude=True)
 
 
 class RequestOpened(Event):

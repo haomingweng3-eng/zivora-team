@@ -78,6 +78,10 @@ class EmailDraftTest(unittest.TestCase):
         asyncio.run(email_tools.revise_email.function(self.ctx, first.id, body="烦请确认，谢谢。"))
         second = self.ctx.messages[-1]
         self.assertNotEqual(first.id, second.id)
+        with self.assertRaisesRegex(email_tools.ToolError, "最新一版"):
+            asyncio.run(email_tools.send_draft_async(self.user, first.id))
+        with self.assertRaisesRegex(email_tools.ToolError, "最新一版"):
+            asyncio.run(email_tools.revise_email.function(self.ctx, first.id, body="过期编辑"))
         self.assertEqual(first.data["groupId"], second.data["groupId"])
         self.assertEqual(self.db.draft(first.id)["draft"]["body"], "请确认。")
         self.assertEqual(self.db.draft(second.id)["draft"],

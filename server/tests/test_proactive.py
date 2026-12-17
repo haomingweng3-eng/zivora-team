@@ -165,6 +165,203 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
         watcher.start()
         self.addCleanup(watcher.stop)
 
+    async def test_task_list_tracks_late_partner_reports_until_summary(self):
+        from openmuse.api.activity import activity
+        db, uid = self.state.db, self.user.id
+        db.add_chat("origin", uid, "活动安排")
+        db.start_run("round", "origin", uid, "user")
+        db.end_run("round", "completed", "等反馈", None)
+        self.state.runner = SimpleNamespace(session=AsyncMock(return_value=SimpleNamespace(pending=AsyncMock(return_value=[]))),
+                                            service=lambda _: SimpleNamespace(list=AsyncMock(return_value=[])))
+        self.state.relay = SimpleNamespace(running={})
+        jobs = []
+        for i, name in enumerate(("路线", "场地", "内部")):
+            bot = db.add_bot(uid, name, "orb", "#44aa88")
+            jobs.append(db.reserve_delegation(dict(id=f"part{i}", user_id=uid, origin="origin",
+                destination="origin", root_turn="round", target_bot=bot["id"], task="检查",
+                notify=i!=2, inputs="[]", deadline=time.time()+60)))
+        outsider = db.create_user("second@example.test", "另一个账号", "unused")
+        self.assertFalse((await activity(outsider))["running"])
+        db.settle_delegation(jobs[0], dict(summary="收到", outcome="completed", files=[]))
+        data = await activity(self.user)
+        self.assertEqual([p["state"] for p in data["running"][0]["partners"]], ["settled", "queued"])
+        self.assertFalse(data["recent"])
+        db.finish_delegation("part0")
+        db.settle_delegation(jobs[1], dict(summary="还缺确认", outcome="partial", files=[]))
+        db.finish_delegation("part1")
+        data = await activity(self.user)
+        self.assertTrue(data["running"][0]["summarizing"])
+        self.assertEqual([p["outcome"] for p in data["running"][0]["partners"]], ["completed", "partial"])
+        self.assertFalse(data["recent"])
+        db.acknowledge_reports("origin", "round")
+        data = await activity(self.user)
+        self.assertFalse(data["running"])
+        self.assertEqual([r["turn_id"] for r in data["recent"]], ["round"])
+        self.assertEqual([p["name"] for p in data["recent"][0]["partners"]], ["路线", "场地"])
+
+    async def test_stop_during_summary_is_final_without_losing_reports(self):
+        from openmuse.collaboration import stop_conversation
+        from unittest.mock import Mock
+        db, uid = self.state.db, self.user.id
+        chat = db.add_chat("origin", uid, "活动安排")
+        self.state.relay = Mock()
+        session = SimpleNamespace(stop=AsyncMock())
+        for turn in ("closed", "pending"):
+            db.start_run(turn, chat.id, uid, "user")
+            db.end_run(turn, "completed", "稍后汇总", None)
+            for i in range(2):
+                bot = db.add_bot(uid, turn+str(i), "orb", "#44aa88")
+                args = dict(id=turn+str(i), user_id=uid, origin=chat.id, destination=chat.id,
+                            root_turn=turn, target_bot=bot["id"], task="核对", notify=True,
+                            inputs="[]", deadline=time.time()+60)
+                job = db.reserve_delegation(args)
+                db.settle_delegation(job, dict(summary="收到", outcome="completed", files=[]))
+                db.finish_delegation(job["id"])
+            if turn == "closed":
+                db.acknowledge_reports(chat.id, turn)
+        self.assertEqual(len(db.pending_summaries(chat.id)), 1)
+        await stop_conversation(self.state, chat, session)
+        await stop_conversation(self.state, chat, session)
+        db.park_run("pending")
+        db.start_run("pending", chat.id, uid, "user")
+        db.end_run("pending", "completed", "晚到的成功事件", None)
+        self.assertIsNone(db.reserve_delegation(dict(args, id="late")))
+        self.assertFalse(db.pending_summaries(chat.id))
+        self.assertEqual([r["state"] for r in db.summary_reports(chat.id,"pending")], ["delivered"]*2)
+        self.assertEqual({r["turn_id"]:r["status"] for r in db.runs(uid)}, {"closed":"completed","pending":"stopped"})
+        self.assertFalse(db.unfinished_turns(uid,chat.id))
+        notices = [event for _, event in db.account_events_after(uid,0) if event["type"]=="task-stopped"]
+        self.assertEqual(notices,[{"type":"task-stopped","chat_id":chat.id}])
+
+    async def test_reminder_moves_across_personal_chats_only(self):
+        from openmuse.personal_scheduler import PersonalScheduler
+        from work_agent_sdk import ToolError
+        from work_agent_sdk.schedules.store import SqliteScheduleStore
+        db = self.state.db
+        other = db.create_user("other@example.test", "其他人", "unused")
+        db.add_chat("source", self.user.id, "原对话")
+        db.add_chat("new", self.user.id, "总管", bot_id=db.ensure_guide_bot(self.user.id)["id"])
+        db.add_chat("hidden", self.user.id, "内部", hidden=True)
+        db.add_chat("group", self.user.id, "群聊", member_ids=["a","b"])
+        db.add_chat("other", other.id, "另一个账户")
+        service = ScheduleService(store=SqliteScheduleStore(self.root / "jobs.db"))
+        self.addAsyncCleanup(service.jobs.close)
+        scheduler = PersonalScheduler(timezone="Asia/Shanghai")
+        ctx = SimpleNamespace(session_id="new", root_id="new", turn=SimpleNamespace(source="user"),
+                              service=lambda _: service)
+        due = time.time() + 600
+        original = await service.create("source", "取件", at=due)
+        private = [await service.create(c, "不可见", at=due) for c in ("hidden", "group", "other")]
+        listed = await scheduler._list_scheduled_tasks(ctx)
+        self.assertEqual([item["id"] for item in listed["tasks"]], [original.id])
+        for task in private:
+            with self.assertRaises(ToolError):
+                await scheduler._change(ctx, task.id, due + 60)
+            with self.assertRaises(ToolError):
+                await scheduler._cancel_scheduled_task(ctx, task.id)
+        ctx.turn.source = "schedule"
+        self.assertFalse((await scheduler._list_scheduled_tasks(ctx))["tasks"])
+        ctx.turn.source = "user"
+        await scheduler._change(ctx, original.id, due + 60)
+        linked = await service.create("source", "取件", at=due, notification_only=True,
+                                      plan_key="取件", lead_seconds=900)
+        with self.assertRaises(ToolError):
+            await scheduler._change(ctx, linked.id, due + 60)
+        self.assertEqual(await service.get(linked.id), linked)
+        await scheduler._change(ctx, linked.id, due + 60, reminder_only=True)
+        self.assertIsNone((await service.get(linked.id)).plan_key)
+        await scheduler._cancel_scheduled_task(ctx, linked.id)
+        moved = await service.get(original.id)
+        self.assertEqual((moved.session_id, moved.next_run, moved.at), ("source", due + 60, due + 60))
+        with self.assertRaises(ValueError):
+            await service.change_once(original, due + 120)
+        await scheduler._cancel_scheduled_task(ctx, original.id)
+        with self.assertRaises(LookupError):
+            await service.change_once(moved, due + 120)
+        self.assertEqual(await service.list("source"), [])
+
+    async def test_week_reminder_follows_revision_and_forget(self):
+        from fastapi import HTTPException
+        from unittest.mock import Mock
+        from openmuse.api.activity import PlanReminder, remind_plan
+        from openmuse.api.memory import forget_memory, correct_memory, MemoryCorrection
+        from work_agent_sdk.schedules.store import SqliteScheduleStore
+        db = self.state.db
+        db.add_chat("one", self.user.id, "个人")
+        db.add_chat("two", self.user.id, "另一个伙伴")
+        service = ScheduleService(store=SqliteScheduleStore(self.root / "week.db"))
+        self.addAsyncCleanup(service.jobs.close)
+        self.state.runner = SimpleNamespace(service=lambda _: service)
+        self.state.relay = Mock()
+        start = dt.datetime.now(ZoneInfo("Asia/Shanghai")) + dt.timedelta(days=3)
+        key = "快递上门"
+        fact = db.write_memory(self.user.id, None, key, start.strftime("%Y-%m-%d %H:%M"), "个人安排")
+        def add(chat):
+            body = PlanReminder(chat_id=chat, key=key, revision=fact["revision"], lead=900)
+            return remind_plan(body, None, self.user)
+        first, second = await asyncio.gather(add("one"), add("two"))
+        self.assertEqual(first, second)
+        self.assertEqual(len(await service.list()), 1)
+        new = (start + dt.timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
+        await correct_memory(key, MemoryCorrection(observations=[new], revision=fact["revision"]), None, self.user)
+        self.assertEqual((await service.list())[0].at, first["at"] + 3600)
+        with self.assertRaises(HTTPException) as err:
+            await add("one")
+        self.assertEqual(err.exception.status_code, 409)
+        fixed = await service.create("one", "独立事项", at=first["at"], notification_only=True)
+        await forget_memory(key, user=self.user)
+        self.assertEqual(await service.list(), [fixed])
+
+    async def test_plan_moves_only_linked_reminder_and_rewrites_venue(self):
+        from openmuse.personal_scheduler import sync_plan_reminders
+        from work_agent_sdk.schedules.store import SqliteScheduleStore
+        db = self.state.db
+        db.add_chat("original", self.user.id, "原对话")
+        db.add_chat("other-chat", self.user.id, "新对话")
+        service = ScheduleService(store=SqliteScheduleStore(self.root / "plans.db"))
+        self.addAsyncCleanup(service.jobs.close)
+        ctx = SimpleNamespace(session_id="other-chat", root_id="other-chat", turn=SimpleNamespace(source="user"),
+                              service=lambda _: service)
+        self.state.runner = ctx
+        zone = "Asia/Shanghai"
+        when = dt.datetime.now(ZoneInfo(zone)).replace(second=0, microsecond=0) + dt.timedelta(days=3)
+        start = when.timestamp()
+        linked = await service.create("original", "旧地址", at=start, notification_only=True,
+                                      plan_key="甲楼培训", lead_seconds=900)
+        fixed = await service.create("original", "准备培训资料", at=start, notification_only=True)
+        db.write_memory(self.user.id, None, "甲楼培训", when.strftime("%Y-%m-%d %H:%M 在乙楼"), "个人安排",
+                        plan_title="培训")
+        await sync_plan_reminders(ctx, self.user.id, ["甲楼培训"], zone)
+        moved = await service.get(linked.id)
+        self.assertEqual((moved.at, moved.session_id), (start - 900, "original"))
+        self.assertIn("乙楼", moved.prompt)
+        self.assertNotIn("甲楼", moved.prompt)
+        self.assertEqual(await service.get(fixed.id), fixed)
+        from openmuse.calendar_tools import calendar_range
+        async def update(text):
+            db.write_memory(self.user.id, None, "甲楼培训", text, "个人安排", plan_title="培训")
+            await sync_plan_reminders(ctx, self.user.id, ["甲楼培训"], zone)
+            return await service.get(linked.id)
+        waiting = await update(when.strftime("%Y-%m-%d %H:%M 培训延期，具体时间另行通知"))
+        self.assertIsNone(waiting.next_run)
+        from openmuse.api.memory import week
+        self.assertEqual([item["title"] for item in (await week(self.user))["waiting_plans"]], ["培训"])
+        unclear = await update(when.strftime("%Y-%m-%d 改到下午，乙楼"))
+        self.assertIsNone(unclear.next_run)
+        self.assertFalse(unclear.at)
+        await update("时间待定")
+        self.assertFalse(calendar_range(self.user.id, "", "")["personal_plans"])
+        self.assertEqual(await service.get(fixed.id), fixed)
+        new_time = when + dt.timedelta(days=1)
+        resumed = await update(new_time.strftime("%Y-%m-%d %H:%M 地点待定"))
+        self.assertEqual(resumed.next_run, new_time.timestamp() - 900)
+        self.assertIn("地点待定", resumed.prompt)
+        self.assertFalse((await week(self.user))["waiting_plans"])
+        self.assertEqual(resumed.session_id, "original")
+        db.write_memory(self.user.id, None, "甲楼培训", "已取消", "个人安排")
+        await sync_plan_reminders(ctx, self.user.id, ["甲楼培训"], zone)
+        self.assertEqual(await service.list("original"), [fixed])
+
     async def await_turn_count(self, session, expected):
         async with asyncio.timeout(3):
             while True:
@@ -226,6 +423,164 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(self.state.db.goal_evidence(self.user.id, session.id)), 2)
                 self.assertEqual(model.calls, 0)
             await self.state.relay.stop()
+
+    async def test_postponement_delivers_only_revised_notice_in_original_chat(self):
+        from openmuse.personal_scheduler import sync_plan_reminders
+        model = OfflineModel()
+        service = ScheduleService()
+        async with Runner(agents=[Agent("openmuse", model=model, hooks=[Safety()])],
+                          services=[service], data_dir=self.root / "sdk") as runner:
+            self.state.runner = runner
+            original, correction = await runner.new_session(), await runner.new_session()
+            db = self.state.db
+            for session in (original, correction):
+                db.add_chat(session.id, self.user.id, "日常")
+            ctx = SimpleNamespace(session_id=correction.id, root_id=correction.id,
+                                  turn=SimpleNamespace(source="user"), service=lambda _: service)
+            key = "乐队排练"
+            zone = "Asia/Shanghai"
+            start = dt.datetime.now(ZoneInfo(zone)).replace(second=0, microsecond=0) + dt.timedelta(hours=1)
+            due = int(time.time()) + 2
+            await service.create(original.id, "旧排练室", at=time.time() + .4, notification_only=True,
+                                 plan_key=key, lead_seconds=int(start.timestamp()) - due)
+            async def change(detail):
+                db.write_memory(self.user.id, None, key, detail, "个人安排")
+                await sync_plan_reminders(ctx, self.user.id, [key], zone)
+            await change("时间待定")
+            await asyncio.sleep(.5)
+            self.assertFalse(await original.history())
+            await change(start.strftime("%Y-%m-%d %H:%M 在新排练室"))
+            notice = await self.await_turn_count(original, 1)
+            self.assertIn("新排练室", notice.text)
+            self.assertNotIn("旧排练室", notice.text)
+            self.assertGreaterEqual(time.time(), due)
+            self.assertFalse(await service.list(original.id))
+            self.assertFalse(await correction.history())
+            self.assertEqual(model.calls, 0)
+
+    async def test_memory_editor_moves_linked_reminder_without_chat_turn(self):
+        from openmuse.api.memory import correct_memory, MemoryCorrection
+        from work_agent_sdk.schedules.store import SqliteScheduleStore
+
+        service = ScheduleService(store=SqliteScheduleStore(self.root / "edited.db"))
+        self.addAsyncCleanup(service.jobs.close)
+        self.state.runner = SimpleNamespace(service=lambda _: service)
+        db = self.state.db
+        db.add_chat("home", self.user.id, "日常")
+        key = "舞蹈课"
+        start = dt.datetime.now(ZoneInfo("Asia/Shanghai")).replace(second=0, microsecond=0) + dt.timedelta(days=2)
+        saved = db.write_memory(self.user.id, None, key, "时间待定", "个人安排", plan_title="排练")
+        linked = await service.create("home", "老教室", at=time.time()+500, notification_only=True,
+                                      plan_key=key, lead_seconds=1200)
+        correction = MemoryCorrection(observations=[start.strftime("%Y-%m-%d %H:%M 新教室")],
+                                      revision=saved["revision"])
+        result = await correct_memory(key, correction, user=self.user)
+        job = await service.get(linked.id)
+        self.assertTrue(result["reminder_updates"])
+        self.assertEqual(job.next_run, start.timestamp() - 1200)
+        self.assertIn("排练", job.prompt)
+        self.assertIn("新教室", job.prompt)
+
+        # A last-minute move misses both leads. Send one update and keep the on-time reminder.
+        for lead in (3600, 0):
+            await service.create("home", "新教室", at=start.timestamp()-lead, notification_only=True,
+                                 plan_key=key, lead_seconds=lead)
+        imminent = dt.datetime.now(start.tzinfo).replace(second=0, microsecond=0) + dt.timedelta(minutes=10)
+        revision = next(f["revision"] for f in db.memories(self.user.id, None) if f["key"] == key)
+        correction = MemoryCorrection(observations=[imminent.strftime("%Y-%m-%d %H:%M 小剧场")],
+                                      revision=revision)
+        await correct_memory(key, correction, user=self.user)
+        jobs = sorted(await service.list("home"), key=lambda j: j.next_run)
+        self.assertEqual(len(jobs), 2)
+        self.assertLess(jobs[0].next_run, time.time()+5)
+        self.assertIn("小剧场", jobs[0].prompt)
+        self.assertEqual(jobs[1].next_run, imminent.timestamp())
+
+    async def test_handset_reminders_require_delivery_and_own_device(self):
+        import hashlib
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+        from openmuse.api.activity import router
+        from openmuse.auth import issue_token
+
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        class DelayedReceipt(Safety):
+            async def before_turn(self, ctx, message):
+                if ctx.turn.source == "schedule":
+                    started.set()
+                    await finish.wait()
+                return await super().before_turn(ctx, message)
+
+        service = ScheduleService()
+        model = OfflineModel()
+        app = FastAPI()
+        app.include_router(router)
+        db = self.state.db
+        other = db.create_user("other@example.test", "乙", "unused")
+        device = "a" * 32
+        async with Runner(agents=[Agent("openmuse", model=model, hooks=[DelayedReceipt()])],
+                          services=[service], data_dir=self.root / "sdk") as runner:
+            self.state.runner = runner
+            self.state.relay = Relay(self.state)
+            session = await runner.new_session()
+            db.add_chat(session.id, self.user.id, "日常", phone_device=hashlib.sha256(device.encode()).hexdigest())
+            self.state.relay.start()
+            self.addAsyncCleanup(self.state.relay.stop)
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                    headers={"Authorization": "Bearer " + issue_token(self.user)}) as client:
+                url = "/api/handset/reminders"
+                self.assertEqual((await client.get(url)).status_code, 403)
+                client.headers["X-Zivora-Phone"] = device
+                async def get(**headers):
+                    response = await client.get(url, headers=headers)
+                    self.assertEqual(response.status_code, 200)
+                    return response.json()
+                job = await service.create(session.id, "取快递", at=time.time()+600, notification_only=True)
+                pending = await get()
+                self.assertEqual(pending["items"], [])
+                self.assertGreater(pending["wake_in"], 590)
+                await service.change_once(job, None)
+                self.assertIsNone((await get())["wake_in"])
+                await service.create(session.id, "取修好的眼镜", at=time.time()+.25, notification_only=True)
+                try:
+                    await asyncio.wait_for(started.wait(), 3)
+                    self.assertFalse(await service.list())
+                    waiting = await get()
+                    self.assertEqual(waiting["items"], [])
+                    self.assertLessEqual(waiting["wake_in"], 10)
+                    self.assertIsNone((await get(**{"X-Zivora-Phone": "b"*32}))["wake_in"])
+                finally:
+                    finish.set()
+                await self.await_turn_count(session, 1)
+                async with asyncio.timeout(3):
+                    while not (items := (await get())["items"]):
+                        await asyncio.sleep(.03)
+                self.assertEqual([row["body"] for row in items], ["取修好的眼镜"])
+                self.assertEqual(items, (await get())["items"])
+                self.assertIsNone((await get())["wake_in"])
+                self.assertFalse((await get(**{"X-Zivora-Phone": "b"*32}))["items"])
+                self.assertFalse((await get(Authorization="Bearer " + issue_token(other)))["items"])
+                self.assertEqual(model.calls, 0)
+
+    async def test_plain_reminder_delivers_saved_text_without_reinterpreting_history(self):
+        model = OfflineModel()
+        schedule = ScheduleService()
+        async with Runner(agents=[Agent("openmuse", model=model, hooks=[Safety()])],
+                          services=[schedule], data_dir=self.root / "sdk") as runner:
+            self.state.runner = runner
+            session = await runner.new_session()
+            self.state.db.add_chat(session.id, self.user.id, "日常")
+            note = "带上借书证。"
+            job = await schedule.create(session.id, note, at=time.time() + 300, notification_only=True)
+            # Let the background loop go to sleep with the original deadline.
+            await asyncio.sleep(0.05)
+            due = time.time() + 0.25
+            await schedule.change_once(job, due)
+            self.assertEqual((await self.await_turn_count(session, 1)).text, note)
+            self.assertGreaterEqual(time.time(), due)
+            self.assertFalse(await schedule.list(session.id))
+            self.assertEqual(model.calls, 0)
 
     async def test_conditional_schedule_respects_its_instruction_without_calling_model(self):
         model = OfflineModel()
@@ -361,7 +716,9 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
                     response = await client.get("/api/uploads/" + saved_ids[0])
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.content, CSV)
-                self.assertIn("已附上做好的1份文件", Converter().message(report)["text"])
+                self.assertEqual(report.data["outcome"], "partial")
+                self.assertIn("内容可能不完整", Converter().message(report)["text"])
+                self.assertIn("时间上限", Converter().message(report)["text"])
                 self.assertEqual(model.calls, 1)
             finally:
                 await state.relay.stop()
@@ -451,17 +808,21 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.error.code, "step_budget")
             self.assertEqual(model.calls, 8)
 
-    async def test_parent_and_child_consume_the_same_root_budget(self):
+    async def test_child_consumes_worker_pool_and_preserves_parent_final_step(self):
         from work_agent_sdk.models.base import TextDelta
 
         state = self.state
+        from openmuse import policy
         reservations = []
+        root = []
+        reserve = policy.ROOT_MODEL_STEPS - 2
 
         @tool(description="Run one worker within the parent budget.")
         async def run_worker(ctx, index: int) -> str:
+            root[:] = [ctx.root_id, ctx.turn_id]
             child = await ctx.tasks.spawn("offline_worker")
             await ctx.step("fixture.reserve", lambda: reservations.extend(
-                state.db.reserve_model_step(ctx.root_id, ctx.turn_id, 18) for _ in range(16)
+                state.db.reserve_model_step(*root, policy.ROOT_MODEL_STEPS) for _ in range(reserve)
             ))
             result = await ctx.tasks.wait(child, "整理已授权资料")
             self.assertEqual(result.status, "completed")
@@ -477,7 +838,17 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
                 yield TextDelta(text="资料已整理。")
                 yield Finish()
 
-        planner_model, worker_model = OfflineModel("run_worker"), WorkerModel()
+        class PlannerModel(OfflineModel):
+            async def stream(self, request):
+                if self.calls == 0:
+                    async for event in super().stream(request):
+                        yield event
+                else:
+                    self.calls += 1
+                    yield TextDelta(text="汇总完成。")
+                    yield Finish()
+
+        planner_model, worker_model = PlannerModel("run_worker"), WorkerModel()
         planner = Agent("openmuse", model=planner_model, hooks=[Safety()], tools=[run_worker])
         worker = Agent("offline_worker", model=worker_model, hooks=[Safety()])
         async with Runner(agents=[planner, worker], data_dir=self.root / "sdk") as runner:
@@ -485,9 +856,11 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
             state.db.add_chat(session.id, self.user.id, "协作")
             async with asyncio.timeout(3):
                 result = await session.send("整理资料")
-            self.assertEqual(reservations, [True] * 16)
-            self.assertEqual(result.error.code, "step_budget")
-            self.assertEqual((planner_model.calls, worker_model.calls), (1, 1))
+            self.assertEqual(reservations, [True] * reserve)
+            self.assertEqual(result.status, "completed")
+            self.assertEqual((planner_model.calls, worker_model.calls), (2, 1))
+            self.assertEqual(state.db.model_steps_used(root[0], root[1] + "/workers"), 1)
+            self.assertFalse(state.db.reserve_model_step(*root, policy.ROOT_MODEL_STEPS))
 
     async def test_browser_batch_preserves_normal_clicks_and_stops_at_form(self):
         from work_agent_sdk import ToolError

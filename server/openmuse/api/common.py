@@ -31,7 +31,7 @@ async def open_session(chat: Chat) -> Session:
         raise HTTPException(404, "Chat not found") from None
 
 
-async def create_chat(user: User, title: str, *, hidden: bool = False, bot_id: str | None = None, metadata: dict | None = None, member_ids: list[str] | None = None) -> Chat:
+async def create_chat(user: User, title: str, *, hidden: bool = False, bot_id: str | None = None, metadata: dict | None = None, member_ids: list[str] | None = None, phone_device: str | None = None) -> Chat:
     state = app_state()
     assert state.runner is not None and state.relay is not None
     if metadata and metadata.get("delegation_job"):
@@ -47,7 +47,8 @@ async def create_chat(user: User, title: str, *, hidden: bool = False, bot_id: s
         resources=resources,
         metadata={"user_id": user.id, "node": state.settings.node, **(metadata or {})},
     )
-    chat = state.db.add_chat(session.id, user.id, title, hidden=hidden, bot_id=bot_id, member_ids=member_ids or [])
+    chat = state.db.add_chat(session.id, user.id, title, hidden=hidden, bot_id=bot_id, member_ids=member_ids or [],
+                             phone_task_id=(metadata or {}).get("phone_task_id"), phone_device=phone_device)
     state.relay.track_chat(chat.id, user.id)
     return chat
 

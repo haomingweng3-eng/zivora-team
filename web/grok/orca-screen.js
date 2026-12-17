@@ -12,6 +12,8 @@
   }
 
   function stop(view, returned = false) {
+    clearTimeout(view.retryTimer);
+    view.retryTimer = null;
     view.resume.hidden = true;
     view.address.hidden = true;
     view.switcher.hidden = true;
@@ -29,10 +31,28 @@
     }
   }
 
+  function retryWatch(view, serial, allowed) {
+    if (serial !== view.serial || !view.visible || !view.node.isConnected) return;
+    const delay = [400, 1200, 3000, 6000][view.failures || 0];
+    if (!allowed || view.mode !== 'watch' || delay == null) {
+      dispatch(view, 'rfb_disconnect', false);
+      return;
+    }
+    view.failures = (view.failures || 0) + 1;
+    if (view.placeholder && !view.stamp) {
+      view.placeholder.hidden = false;
+      view.placeholder.lastElementChild.textContent = '正在恢复画面…';
+    }
+    view.retryTimer = setTimeout(() => {
+      if (serial === view.serial && !view.socket && view.visible && view.node.isConnected) void connect(view, true);
+    }, delay);
+  }
+
   async function connect(view, force = false) {
     const mode = view.interactive && view.acceptsInput ? 'control' : 'watch';
     const target = view.agentId + '/' + mode;
-    if (!force && view.target === target && (view.socket || view.connecting === target)) return;
+    if (!force && view.target === target && (view.socket || view.retryTimer || view.connecting === target)) return;
+    if (view.target !== target || !force) view.failures = 0;
     stop(view, mode === 'watch');
     if (!view.visible || !view.node.isConnected) return;
     view.mode = mode;
@@ -41,23 +61,37 @@
     const serial = ++view.serial;
     let socket;
     try { socket = await window.orcaRenderer.openComputer(view.agentId, mode); }
-    catch { dispatch(view, 'rfb_disconnect', false); return; }
+    catch { retryWatch(view, serial, true); return; }
     finally { if (serial === view.serial) view.connecting = null; }
-    if (!socket) return;
+    if (!socket) { retryWatch(view, serial, false); return; }
     if (serial !== view.serial || !view.node.isConnected || !view.visible) { socket.close(); return; }
     view.socket = socket;
     view.connected = false;
     view.meta = null;
     socket.binaryType = 'blob';
-    if (mode === 'control') {
-      view.ping = setInterval(() => {
-        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'ping' }));
-      }, 10000);
-    }
+    // Keep quiet watch sockets alive too. Never replay input or re-acquire control.
+    let terminal = false;
+    let missed = 0;
+    view.ping = setInterval(() => {
+      if (view.socket !== socket) return;
+      // Count foreground probes, not elapsed time while Android suspends timers.
+      if (document.hidden) missed = 0;
+      if (missed >= 3) {
+        stop(view);
+        retryWatch(view, serial, !terminal && mode === 'watch');
+        return;
+      }
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({type:'ping'}));
+        missed++;
+      } else if (socket.readyState === WebSocket.CONNECTING) missed++;
+    }, 10000);
     socket.onmessage = async event => {
       if (view.socket !== socket) return;
+      missed = 0;
       if (typeof event.data === 'string') {
         const packet = JSON.parse(event.data);
+        if (packet.type === 'pong') return;
         if (packet.type === 'handed_back') {
           // Only a queued answer may end the handoff. Stop and dismissal leave it pending.
           const exit = document.querySelector('[aria-label="退出全屏"]');
@@ -72,13 +106,17 @@
               ? '正在唤醒工作电脑浏览器…'
               : packet.phase === 'waiting_for_frame'
                 ? '正在加载工作电脑画面…'
-                : '待命';
+                : packet.phase === 'reconnecting_browser' ? '正在恢复画面…' : '待命';
             view.placeholder.hidden = false;
             view.canvas.style.opacity = '0';
           }
           return;
         }
         if (packet.type === 'closed' || packet.type === 'error') {
+          if (packet.type === 'closed') {
+            terminal = packet.retryable !== true;
+            if (!terminal && mode === 'watch' && view.stamp) return;
+          }
           if (packet.type === 'error' && mode === 'control') {
             const note = /private networks|could not be resolved/.test(packet.message)
               ? '无法解析此网址，或网络访问受限' : '操作未成功，请重试';
@@ -129,7 +167,7 @@
         }
         if (!view.connected) {
           view.connected = true;
-          view.retry = false;
+          view.failures = 0;
           view.resume.disabled = false;
           view.resume.hidden = !socket.handoffId;
           view.switcher.hidden = mode !== 'control' || view.blank;
@@ -140,22 +178,10 @@
       }
       bitmap.close();
     };
-    socket.onclose = () => {
+    socket.onclose = event => {
       if (view.socket !== socket) return;
-      view.resume.hidden = view.switcher.hidden = view.address.hidden = true;
-      const retry = view.connected && !view.retry && view.visible && view.node.isConnected;
-      view.connected = false;
-      delete view.node.dataset.orcaScreenMode;
-      view.socket = null;
-      clearInterval(view.ping);
-      if (retry && mode === 'watch') {
-        view.retry = true;
-        setTimeout(() => {
-          if (serial === view.serial && !view.socket && view.visible) void connect(view, true);
-        }, 500);
-      } else {
-        dispatch(view, 'rfb_disconnect', false);
-      }
+      stop(view);
+      retryWatch(view, serial, !terminal && event.code < 4000 && event.code !== 1008);
     };
   }
 
@@ -258,7 +284,7 @@
       if (!view.visible) { ++view.serial; view.connecting = null; stop(view, true); return; }
       await connect(view);
     };
-    node.reload = () => connect(view, true);
+    node.reload = () => { view.failures = 0; return connect(view, true); };
     node.isCrashed = () => false;
     node.insertCSS = async () => '';
     node.executeJavaScript = async source => {
@@ -296,6 +322,15 @@
         event.key.length === 1 && input(view, 'type', { text: event.key });
       if (sent) event.preventDefault();
     });
+    if (node.closest('.z-room-computer')) {
+      const pane = document.createElement('div');
+      pane.className = 'z-frame-pan';
+      canvas.replaceWith(pane);
+      pane.append(canvas);
+      pane.addEventListener('pointermove', event => {
+        if (event.pointerType === 'touch' && pane.classList.contains('zoomed')) event.stopPropagation();
+      });
+    }
     node.dispatchEvent(new Event('dom-ready'));
     node.dispatchEvent(new Event('did-finish-load'));
     void connect(view);
@@ -324,5 +359,11 @@
   new MutationObserver(update).observe(document.documentElement, {
     subtree: true, childList: true, attributes: true, attributeFilter: ['src'],
   });
-  addEventListener('pagehide', () => { for (const view of views.values()) stop(view); });
+  addEventListener('pagehide', () => {
+    for (const view of views.values()) { ++view.serial; view.connecting = null; stop(view); }
+  });
+  addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    for (const view of views.values()) if (view.visible && view.mode === 'watch') void connect(view);
+  });
 })();

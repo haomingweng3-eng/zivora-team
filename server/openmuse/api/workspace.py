@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any, Literal
@@ -13,6 +14,7 @@ from openmuse.api.common import own_chat
 from openmuse.auth import CurrentUser
 from openmuse.calendar_tools import _load_events
 from openmuse.db import User
+from openmuse.files import identify_reshared_files
 from openmuse.state import app_state
 
 router = APIRouter(prefix="/api")
@@ -285,7 +287,7 @@ async def _index_history(chats) -> dict[str, set[str]]:
 
 def _artifact_out(row: dict) -> dict[str, Any]:
     return {
-        key: row[key] for key in ("id", "name", "mime", "size", "created_at", "chat_id", "chat_title", "source_path", "revision", "series_id", "bot_id")
+        key: row[key] for key in ("id", "name", "mime", "size", "created_at", "chat_id", "chat_title", "source_path", "revision", "series_id", "parent_id", "bot_id")
     } | {"path": row["source_path"], "url": f"/api/uploads/{row['id']}"}
 
 
@@ -300,6 +302,8 @@ async def library(chat_id: str | None = None, bot_id: str | None = None, user: U
         {**_artifact_out(row), "pinned": row["id"] in pinned}
         for row in app_state().db.artifacts(user.id, chat_id=chat_id, bot_id=bot_id)
     ]
+    if chat_id and any(f.get("parent_id") for f in artifacts):
+        await asyncio.to_thread(identify_reshared_files, user.id, artifacts)
     titles = {c.id: c.title for c in chats}
     for page in list_user_pages(user.id, bot_id=bot_id):
         if page["chat_id"] in titles:

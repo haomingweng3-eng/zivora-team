@@ -6,7 +6,9 @@ LibrarySnapshots / LibraryPins / LibrarySections / LibraryEmpty / LibrarySearcha
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
+
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
@@ -14,6 +16,7 @@ from pydantic import BaseModel
 from openmuse import canvas_store
 from openmuse.auth import CurrentUser
 from openmuse.db import User
+from openmuse.files import revision_index
 from openmuse.pages_store import list_user_pages
 from openmuse.state import app_state
 
@@ -55,28 +58,36 @@ async def set_pin(body: PinIn, user: User = CurrentUser):
     return {"ok": True, "pins": settings["library_pins"]}
 
 
+async def _matching_files(user: User, needle: str):
+    files = app_state().db.library_files(user.id)
+    latest, copies = await asyncio.to_thread(revision_index, user.id, files)
+    pins = set(_pins(user))
+    matches = {f["id"] for f in files if not needle or needle in f["name"].lower()
+               or needle in (f.get("chat_title") or "").lower()}
+    matches.update({latest[key]["id"] for key in matches})
+    for f in files:
+        if f["id"] in matches and (f["id"] not in copies or f["id"] in pins):
+            f["newer"] = latest[f["id"]]["id"] != f["id"]
+            yield f
+
+
 @router.get("/library/browse")
 async def library(
     q: str = Query("", description="搜索关键词，匹配文件名/标题"),
     kind: str = Query("", description="page/file/image/doc，空表示全部"),
     user: User = CurrentUser,
 ):
-    state = app_state()
     needle = (q or "").strip().lower()
     items: list[dict[str, Any]] = []
 
     # 1) 用户上传与交付的文件
-    for row in state.db._all(
-        "SELECT u.id, u.name, u.mime, u.size, u.chat_id, u.created_at FROM uploads u "
-        "LEFT JOIN chats c ON c.id=u.chat_id WHERE u.user_id=? AND COALESCE(c.hidden,0)=0 ORDER BY u.created_at DESC LIMIT 300",
-        user.id,
-    ):
+    async for row in _matching_files(user, needle):
         item_kind = _kind_of(row["name"], row["mime"])
         items.append({
             "id": row["id"], "kind": item_kind, "title": row["name"],
             "mime": row["mime"], "size": row["size"], "chat_id": row["chat_id"],
             "created_at": row["created_at"], "pinned": False,
-            "source": "upload",
+            "source": "upload", "newer": row["newer"], "rev": row["revision"], "series_id": row["series_id"],
         })
 
     for page in list_user_pages(user.id):
@@ -114,7 +125,7 @@ async def library(
     if kind:
         items = [item for item in items if item["kind"] == kind]
     if needle:
-        items = [item for item in items if needle in str(item["title"]).lower()]
+        items = [item for item in items if item["source"] == "upload" or needle in str(item["title"]).lower()]
     pins = set(_pins(user))
     for item in items:
         item["pinned"] = item["id"] in pins
@@ -158,17 +169,12 @@ async def global_search(q: str = Query("", description="关键词"), user: User 
                 "href": f"/grok/?chat={row['id']}",
             })
 
-    for row in state.db._all(
-        "SELECT u.id, u.name, u.mime, u.size, u.chat_id, u.created_at FROM uploads u "
-        "LEFT JOIN chats c ON c.id=u.chat_id WHERE u.user_id=? AND COALESCE(c.hidden,0)=0 ORDER BY u.created_at DESC LIMIT 300",
-        user.id,
-    ):
-        if needle in str(row["name"]).lower():
-            hits.append({
-                "kind": "file", "id": row["id"], "title": row["name"],
-                "snippet": f"{row['mime']} · {row['size']} B", "created_at": row["created_at"],
-                "href": f"/api/uploads/{row['id']}",
-            })
+    async for row in _matching_files(user, needle):
+        hits.append({
+            "kind": "file", "id": row["id"], "title": row["name"],
+            "snippet": f"{row['mime']} · {row['size']} B", "created_at": row["created_at"],
+            "href": f"/api/uploads/{row['id']}", "chat_id": row["chat_id"], "rev": row["revision"],
+        })
 
     for page in list_user_pages(user.id):
         if needle in " ".join([page["title"], page["subtitle"], *page["section_names"]]).lower():

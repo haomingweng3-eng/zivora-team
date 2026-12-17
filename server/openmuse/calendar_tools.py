@@ -61,26 +61,6 @@ def _event_fingerprint(title: str, start_iso: str, end_iso: str, location: str) 
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
 
-def _find_conflicts(
-    events: list[dict[str, Any]],
-    start_dt: datetime.datetime,
-    end_dt: datetime.datetime,
-    ignore_id: str | None = None,
-) -> list[dict[str, Any]]:
-    conflicts: list[dict[str, Any]] = []
-    for item in events:
-        if ignore_id and item.get("id") == ignore_id:
-            continue
-        try:
-            ev_start = datetime.datetime.fromisoformat(item["start"])
-            ev_end = datetime.datetime.fromisoformat(item["end"])
-        except Exception:
-            continue
-        if ev_start < end_dt and start_dt < ev_end:
-            conflicts.append(item)
-    return conflicts
-
-
 def _ics_escape(value: str) -> str:
     return value.replace("\r\n", "\n").replace("\r", "\n").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
@@ -130,7 +110,7 @@ async def _resolve_user_id(ctx: Any) -> int:
 
 @tool(
     description=(
-        "List saved calendar events for the current user, optionally filtered by start_date/end_date (YYYY-MM-DD). "
+        "List personal plans from account memory (personal_plans, not calendar writes) and saved calendar events for the current user, optionally filtered by start_date/end_date (YYYY-MM-DD). "
         "Use this before scheduling new events to check conflicts, or after creation to verify saved records."
     ),
     annotations={"read_only": True},
@@ -141,17 +121,129 @@ async def list_calendar_events(
     end_date: Annotated[str, Field(description="Optional inclusive end date YYYY-MM-DD")] = "",
 ) -> str:
     user_id = await _resolve_user_id(ctx)
+    return json.dumps(calendar_range(user_id, start_date, end_date), ensure_ascii=False, indent=2)
+
+
+def current_plan(detail: str) -> str:
+    """Project a single rescheduled plan onto its active date, including legacy notes."""
+    detail = re.sub(r"^截至\d{4}-\d{2}-\d{2}记录：", "", detail)
+    parts = re.split(r"(?:改为|改到|改至|调整为|调整至|挪到|推迟到|提前到)\s*(?=20\d\d-\d\d-\d\d)", detail)
+    if len(parts) > 1 and re.search(r"20\d\d-\d\d-\d\d", parts[0]):
+        detail = parts[-1]
+        detail = re.sub(r"(\d{1,2}:\d\d)开始[，,]时长[^，,]+[，,]即(?=\1[-–—])", "", detail)
+    return detail
+
+
+def cancelled_plan(detail: str) -> bool:
+    return bool(re.search(r"^(?:已)?取消(?!提醒)|已取消[。！]?$", detail))
+
+
+def pending_plan_time(detail: str) -> bool:
+    # A pending venue, speaker or roster does not invalidate a confirmed time.
+    return bool(re.search(
+        r"(?:时间|日期|时段|何时)(?:还|尚|暂)?(?:待定|未定|未确定|另行通知|另通知|待通知)"
+        r"|(?:延期|推迟|暂缓|延后)(?:了|举行)?(?:$|[，,。；;！])"
+        r"|^(?:待定|另行通知|待通知)$", detail.strip()))
+
+
+def _plan_interval(fact, zone):
+    from openmuse.personal_scheduler import plan_details
+
+    plan = plan_details(fact, zone)
+    if not plan:
+        return None
+    start = datetime.datetime.fromtimestamp(plan[0], ZoneInfo(zone))
+    # A single timestamp occupies only that instant. Never infer a default meeting length.
+    detail = current_plan(fact["value"])
+    clock = re.search(r"(?<!\d)\d{1,2}:\d{2}(?!\d)", detail.split(str(start.date()), 1)[-1])
+    end = start
+    if clock:
+        match = re.match(r"\s*(?:[-–—~～至到])\s*([01]?\d|2[0-3]):([0-5]\d)(?!\d)", clock.string[clock.end():])
+        if match:
+            end = max(start, start.replace(hour=int(match[1]), minute=int(match[2])))
+    return start, end
+
+
+def _overlaps(slots, changed=None):
+    # Calendar and memory can describe the same occurrence. Retain the longest known range.
+    unique = {}
+    for title, start, end, key in slots:
+        entry = unique.setdefault((title, start), [start, set()])
+        entry[0] = max(end, entry[0])
+        if key:
+            entry[1].add(key)
+    active = []
+    for (title, start), (end, keys) in sorted(unique.items(), key=lambda row: row[0][1]):
+        active = [row for row in active if row[1] == start or row[2] > start]
+        for other, since, _, other_keys in active:
+            if changed is None or changed & (keys | other_keys):
+                yield {"at": start.isoformat(), "titles": [other, title], "other_start": since.isoformat()}
+        active.append((title, start, end, keys))
+
+
+def _snapshot(user_id, start_date, end_date, with_binding=False, ignore_id=None):
     events = _load_events(user_id)
+    slots = []
+    zone = app_state().settings.timezone or "Asia/Shanghai"
     filtered: list[dict[str, Any]] = []
     for item in events:
-        day = str(item.get("start", ""))[:10]
-        if start_date and day < start_date.strip():
+        if ignore_id and item.get("id") == ignore_id:
             continue
-        if end_date and day > end_date.strip():
+        try:
+            start, end = _parse_dt(item["start"], zone), _parse_dt(item["end"], zone)
+            if start_date and end.isoformat()[:16] <= start_date.strip() + "T00:00":
+                continue
+            if end_date and str(start.date()) > end_date.strip():
+                continue
+            slots.append((item["title"], start, end, None))
+            filtered.append(dict(item, start=start.isoformat(), end=end.isoformat()) if with_binding else item)
+        except (KeyError, ToolError, AttributeError):
             continue
-        filtered.append(item)
     filtered.sort(key=lambda item: item.get("start", ""))
-    return json.dumps({"count": len(filtered), "events": filtered}, ensure_ascii=False, indent=2)
+    plans = []
+    db = app_state().db
+    user = db.user(user_id)
+    for fact in db.memories(user_id, None) if user and user.settings.get("memory", True) else []:
+        if fact["category"] != "个人安排":
+            continue
+        detail = current_plan(fact["value"])
+        if cancelled_plan(detail) or pending_plan_time(detail):
+            continue
+        dates = re.findall(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", detail)
+        if any((not start_date or day >= start_date.strip()) and
+               (not end_date or day <= end_date.strip()) for day in dates):
+            row = {"title": fact.get("plan_title") or fact["key"], "detail": detail}
+            if with_binding:
+                row.update(key=fact["key"], revision=fact["revision"])
+            span = _plan_interval(fact, zone)
+            if span:
+                slots.append((row["title"], *span, fact["key"]))
+                if with_binding:
+                    row["start_at"] = span[0].timestamp()
+            plans.append(row)
+    return filtered, plans, slots
+
+
+def _find_conflicts(user_id, title, start, end, ignore_id):
+    zone = ZoneInfo(app_state().settings.timezone or "Asia/Shanghai")
+    start, end = start.astimezone(zone), end.astimezone(zone)
+    _, _, slots = _snapshot(user_id, str(start.date()), str(end.date()), ignore_id=ignore_id)
+    proposal = object()
+    slots.append((title.strip(), start, end, proposal))
+    conflicts = []
+    for pair in _overlaps(slots, {proposal}):
+        i = 1 if (pair["titles"][0], pair["other_start"]) == (title.strip(), start.isoformat()) else 0
+        conflicts.append({"title": pair["titles"][i], "start": pair["at" if i else "other_start"]})
+    return conflicts
+
+
+def calendar_range(user_id: int, start_date: str, end_date: str, *, with_binding=False,
+                   changed=None) -> dict:
+    filtered, plans, slots = _snapshot(user_id, start_date, end_date, with_binding)
+    return {"count": len(filtered), "events": filtered, "personal_plans": plans,
+            "overlaps": list(_overlaps(slots, changed)),
+                       "source_note": "events 是已写入的 Zivora 日历。personal_plans 仅来自聊天记忆。"
+                       + ("日历为空，不得称为日历记录。" if not filtered else "")}
 
 
 @tool(
@@ -181,8 +273,7 @@ async def create_calendar_event(
     start_iso = start_dt.isoformat()
     end_iso = end_dt.isoformat()
     event_id = _event_fingerprint(title, start_iso, end_iso, location)
-    existing = _load_events(user_id)
-    conflicts = _find_conflicts(existing, start_dt, end_dt, ignore_id=event_id)
+    conflicts = _find_conflicts(user_id, title, start_dt, end_dt, event_id)
 
     detail: dict[str, Any] = {
         "日程标题": title.strip(),
@@ -292,7 +383,7 @@ async def export_calendar_file(
         sequence = int(version[1]) + 1 if version else 1
     event = dict(id=uid, sequence=sequence, title=title.strip(), start=begin.isoformat(), end=finish.isoformat(),
                  location=location, notes=notes)
-    conflicts = _find_conflicts(_load_events(user_id), begin, finish, ignore_id=uid)
+    conflicts = _find_conflicts(user_id, title, begin, finish, uid)
     name = _slug(title, uid).replace(".ics", f"-v{sequence+1}.ics")
     saved = await ctx.step("export_ics", lambda: save_upload(
         user_id, name, _build_ics(event).encode(), chat_id=ctx.root_id,
@@ -301,7 +392,7 @@ async def export_calendar_file(
     if location:
         caption += f" · {location}"
     if conflicts:
-        caption += " · 与 Orca 日历冲突：" + "、".join(c["title"] for c in conflicts[:3])
+        caption += " · 与已有安排时间重叠：" + "、".join(c["title"] for c in conflicts[:3])
     preview = cards.file_preview(artifact_id=saved["id"], name=name, mime=saved["mime"],
                                  size=saved["size"], url=f"/api/uploads/{saved['id']}", caption=caption)
     result = f"{caption}。已提供 {name} 下载，未写入日历，未邀请任何人。"

@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>资料库</title>
 <style>
   html,body{margin:0;height:100%;background:#1c1c1c;color:#f5f5f5;font:14px/1.6 system-ui}
@@ -25,9 +26,21 @@
   .meta{font-size:11px;color:rgba(255,255,255,.42);margin-top:2px}
   .pin{background:transparent;border:0;color:rgba(255,255,255,.28);font-size:15px;cursor:pointer;padding:0 4px}
   .pin[aria-pressed=true]{color:#f5c451}
+  .z-library .origin{display:inline-flex;align-items:center;justify-content:center;color:#8bc5fa;
+    min-height:44px;min-width:48px;font-size:13px;text-decoration:none;flex-shrink:0}
+  .z-library .pin{min-width:44px;min-height:44px;font-size:20px}
+  .z-library .body{overflow:hidden;min-height:48px}
+  .z-library .item .meta{color:#aaa;line-height:1.5}
+  @media(max-width:640px){
+    .z-library .item{gap:7px}
+    .z-library .item .ico{width:32px;height:32px}
+    .z-library .item .title{white-space:normal;overflow-wrap:anywhere;line-height:1.38}
+    .z-library main{padding-inline:12px}
+    .z-library .tab,.z-library #q{min-height:44px}
+  }
   .empty{padding:56px 0;text-align:center;color:rgba(255,255,255,.42)}
 </style>
-<link rel="stylesheet" href="./zivora.css?v=14"></head>
+<link rel="stylesheet" href="./zivora.css?v=20"></head>
 <body class="z-panel z-library">
 <header>
   <h1><a class="z-back" href="./index.html" aria-label="返回对话" title="返回对话"></a>资料库</h1>
@@ -65,12 +78,16 @@
     } catch { return false; }
   }
 
+  let requestId=0;
   async function load() {
+    const current=++requestId;
     if (!(await ensureToken())) { list.innerHTML = '<div class="empty">需要登录</div>'; return; }
     const url = '/api/library/browse?kind=' + encodeURIComponent(kind) + '&q=' + encodeURIComponent(q.value.trim());
     const res = await fetch(url, { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+    if(current!==requestId)return;
     if (!res.ok) { list.innerHTML = '<div class="empty">读取失败 ' + res.status + '</div>'; return; }
     const data = await res.json();
+    if(current!==requestId)return;
     renderTabs(data);
     renderList(data);
   }
@@ -110,6 +127,9 @@
       body.title=item.kind==='page'?'打开页面':'下载文件';
       body.onclick=async()=>{
         if(item.kind==='page'){location.href=item.url||'./canvas-share.html?store='+encodeURIComponent(item.id);return}
+        if(sessionStorage.getItem('zivora.handset')&&item.id.startsWith('up_')){
+          location.href='zivora-phone://save/'+item.id+'?name='+encodeURIComponent(item.title);return
+        }
         try {
           const response=await fetch('/api/uploads/'+encodeURIComponent(item.id),{headers:{Authorization:'Bearer '+token}});
           if(!response.ok)throw Error();
@@ -124,7 +144,7 @@
       title.textContent = item.title;
       const meta = document.createElement('span');
       meta.className = 'meta';
-      meta.textContent = [LABEL[item.kind] || item.kind, item.kind === 'page' && item.rev ? '版本 ' + item.rev : fmtSize(item.size || 0), fmtTime(item.created_at)].filter(Boolean).join(' · ');
+      meta.textContent = [item.rev && item.kind!=='page' ? '' : LABEL[item.kind] || item.kind, item.rev ? (item.newer?'旧版 ':'版本 ') + item.rev : '', item.kind==='page' ? '' : fmtSize(item.size || 0), fmtTime(item.created_at)].filter(Boolean).join(' · ');
       body.append(title, meta);
       const pin = document.createElement('button');
       pin.className = 'pin';
@@ -141,13 +161,23 @@
         });
         load();
       };
-      row.append(ico, body, pin);
+      row.append(ico, body);
+      if(item.chat_id && item.kind!=='page'){
+        const origin=document.createElement('a');
+        origin.className='origin';
+        origin.textContent='回对话';
+        origin.setAttribute('aria-label','回到「'+item.title+'」的对话');
+        origin.href='./?appearance='+encodeURIComponent(item.chat_id);
+        row.appendChild(origin);
+      }
+      row.appendChild(pin);
       list.appendChild(row);
     }
   }
 
   let timer;
   q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 180); });
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
   load();
 </script>
 </body>

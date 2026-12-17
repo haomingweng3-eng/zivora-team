@@ -150,6 +150,46 @@ class ApprovalTest(unittest.IsolatedAsyncioTestCase):
                 await send_test_email.function(ctx, subject="周报", body="正文")
         self.assertEqual(FakeSMTP.sent, [])
 
+    async def test_calendar_distinguishes_chat_plans_from_writes(self):
+        self.db.add_chat("chat", self.user.id, "日程")
+        ctx = ApprovalContext(approved=True)
+        def plan(key, detail, **kw):
+            return self.db.write_memory(self.user.id, None, key, detail, "个人安排", **kw)
+        old = plan("排练", "2026-12-19 09:00")
+        plan("排练", "2026-12-20 10:00", revision=old["revision"])
+        plan("待定", "截至2026-12-17记录：下次有空再说")
+        plan("复诊", "2026-12-22 10:00")
+        result = json.loads(await list_calendar_events.function(ctx, "2026-12-14", "2026-12-20"))
+        self.assertEqual(result["events"], [])
+        self.assertEqual(result["personal_plans"], [{"title":"排练","detail":"2026-12-20 10:00"}])
+
+    async def test_cross_chat_time_overlap_and_change(self):
+        from openmuse.calendar_tools import calendar_range
+        self.db.add_chat("chat", self.user.id, "另一位伙伴")
+        uid = self.user.id
+        def save(key, detail):
+            self.db.write_memory(uid, None, key, "2026-12-18 " + detail, "个人安排")
+        save("排练", "14:00–15:00")
+        save("取件", "14:45")
+        save("碰面", "15:00")
+        save("待通知", "14:30 时间待定")
+        def read(*keys):
+            return calendar_range(uid, "", "", changed=set(keys))["overlaps"]
+        self.assertEqual([x["titles"] for x in read("取件")], [["排练", "取件"]])
+        self.assertFalse(read("碰面"))
+        ctx = ApprovalContext(approved=True)
+        ctx.call = SimpleNamespace(id="cal", name="create_calendar_event", args={})
+        result = json.loads(await create_calendar_event.function(
+            ctx, title="取件", start="2026-12-18T14:45", end="2026-12-18T15:00"))
+        self.assertEqual(result["conflicts"], ["排练"])
+        self.assertEqual(len(read("排练")), 1)
+        save("排练", "16:00-17:00")
+        self.assertFalse(read("排练"))
+        save("碰面", "16:00")
+        self.assertEqual(len(read("碰面")), 1)
+        self.db.write_memory(uid, None, "碰面", "已取消", "个人安排")
+        self.assertFalse(read("排练"))
+
     async def test_calendar_write_requires_approval_and_reads_back(self):
         self.db.add_chat("chat", self.user.id, "日程")
         workspace = SimpleNamespace(files=SimpleNamespace(write=AsyncMock()))

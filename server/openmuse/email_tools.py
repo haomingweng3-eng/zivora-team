@@ -46,6 +46,15 @@ def _normalise(values: list[str] | str | None) -> list[str]:
     return result
 
 
+def _require_current(db, row):
+    if row["group_id"] and db._one(
+        "SELECT 1 FROM drafts WHERE user_id=? AND chat_id=? AND group_id=? "
+        "AND rowid > (SELECT rowid FROM drafts WHERE id=?) LIMIT 1",
+        row["user_id"], row["chat_id"], row["group_id"], row["id"],
+    ):
+        raise ToolError("草稿已更新，请打开最新一版。", code="draft_superseded")
+
+
 async def _sender(ctx) -> tuple[int, str, str]:
     from openmuse.agent import user_of
     user = await user_of(ctx)
@@ -84,6 +93,7 @@ async def revise_email(
     previous = app_state().db.draft(draft_id, user_id)
     if not previous or previous["chat_id"] != ctx.root_id or previous["status"] != "editable":
         raise ToolError("找不到可修改的草稿，请确认要改哪一封。", code="draft_unavailable")
+    _require_current(app_state().db, previous)
     old = previous["draft"]
     new_body = old["body"] if body is None else body
     new_subject = old["subject"] if subject is None else subject.strip()
@@ -129,7 +139,7 @@ async def _create_card(ctx, to, subject, body, cc, bcc, group_id=None):
         for_model=f"Email draft card {draft_id} created for {', '.join(recipients)}; it has not been sent.",
     ))
     return (f"邮件草稿卡已生成：发件人 {sender}，收件人 {', '.join(recipients)}，"
-            f"主题「{subject.strip()}」。内部草稿 ID {draft_id}。未发送。务必说明卡片仅能投递到本机测试邮箱，无法外发。")
+            f"主题「{subject.strip()}」。内部草稿 ID {draft_id}。未发送。测试投递范围已在卡片标注，回复简短说明草稿状态。")
 
 
 async def _append_ack(chat_id: str, text: str) -> None:
@@ -173,6 +183,7 @@ async def send_draft_async(user: User, draft_id: str, patch: dict | None = None)
         return {"draft": row, "result": row.get("result") or {}}
     if row["status"] == "discarded":
         raise ToolError("这封草稿已经被丢弃，不能再发送", code="draft_discarded")
+    _require_current(state.db, row)
     draft = row["draft"]
     if patch:
         merged = {**draft}
@@ -206,6 +217,7 @@ async def send_draft_async(user: User, draft_id: str, patch: dict | None = None)
             smtp.send_message(message)
         return _readback(message["Message-ID"].strip("<>"), recipients[0])
 
+    _require_current(state.db, row)
     receipt = await asyncio.to_thread(deliver)
     result = {"message_id": message["Message-ID"].strip("<>"),
               "mailpit_id": receipt.get("ID") if receipt else None,

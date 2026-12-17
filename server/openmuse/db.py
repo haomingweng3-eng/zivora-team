@@ -18,6 +18,12 @@ from typing import Any
 DELEGATION_STATES = ("queued", "prepared", "dispatching", "accepted-awaiting-echo",
                      "dispatched", "retired", "parked", "failed")
 
+def assignment_times(row: sqlite3.Row) -> dict[str, str]:
+    """Only observed relay events. A report's delivery does not prove task completion."""
+    return {key: datetime.datetime.fromtimestamp(row[key]).astimezone().isoformat(timespec="seconds")
+            for key in ("assigned_at", "settled_at", "delivered_at") if row[key] is not None}
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,6 +112,12 @@ CREATE TABLE IF NOT EXISTS pairing_codes (
     user_id INTEGER NOT NULL,
     expires_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS handset_codes (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    digest TEXT NOT NULL UNIQUE,
+    issuer TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS memory_key_secret (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     secret BLOB NOT NULL
@@ -122,7 +134,15 @@ CREATE TABLE IF NOT EXISTS memory_facts (
     source_at REAL,
     updated_at REAL NOT NULL,
     revision INTEGER NOT NULL,
+    earlier_message_id TEXT,
+    plan_title TEXT,
     PRIMARY KEY (user_id, scope, key_digest)
+);
+CREATE TABLE IF NOT EXISTS retired_preference_sources (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    digest TEXT NOT NULL,
+    key_digest TEXT,
+    PRIMARY KEY (user_id, digest)
 );
 CREATE TABLE IF NOT EXISTS memory_imports (
     user_id INTEGER NOT NULL,
@@ -134,6 +154,8 @@ CREATE TABLE IF NOT EXISTS delegations (
     user_id INTEGER NOT NULL,
     origin TEXT NOT NULL,
     root_turn TEXT NOT NULL,
+    request_message_id TEXT NOT NULL DEFAULT '',
+    revision_of TEXT,
     destination TEXT NOT NULL,
     target_bot TEXT NOT NULL,
     child_chat TEXT UNIQUE,
@@ -163,6 +185,15 @@ CREATE TABLE IF NOT EXISTS account_events (
     payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS account_events_user ON account_events(user_id, seq);
+CREATE TABLE IF NOT EXISTS room_submissions (
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    nonce TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    recipients TEXT NOT NULL,
+    accepted INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (chat_id, nonce)
+);
 CREATE TABLE IF NOT EXISTS chat_inbox (
     chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     message_id TEXT NOT NULL,
@@ -304,6 +335,14 @@ class Chat:
     unread_since: float | None = None
     read_seq: int = 0
     member_ids: list[str] = field(default_factory=list)
+    phone_task_id: str | None = None
+    phone_device: str | None = None
+    phone_revision: str | None = None
+    phone_cloud: bool = False
+
+
+class StaleRevision(ValueError):
+    """The selected snapshot is no longer the tip of its series."""
 
 
 class Database:
@@ -319,9 +358,15 @@ class Database:
         self._memory_secret = self._db.execute("SELECT secret FROM memory_key_secret WHERE id = 1").fetchone()[0]
         # Additive migration: retain existing chats, uploads, and runner history.
         for table, columns in {
+            "room_submissions": {"stopped": "INTEGER NOT NULL DEFAULT 0"},
+            "runs": {"reminder": "INTEGER NOT NULL DEFAULT 0"},
             "bots": {"enabled": "INTEGER NOT NULL DEFAULT 1", "specialty": "TEXT NOT NULL DEFAULT ''"},
-            "delegations": {"deliverable": "TEXT NOT NULL DEFAULT 'report'", "attempt": "INTEGER NOT NULL DEFAULT 0"},
-            "chats": {"member_ids": "TEXT", "bot_id": "TEXT", "proactive_unread": "INTEGER NOT NULL DEFAULT 0", "unread_since": "REAL",
+            "retired_preference_sources": {"key_digest": "TEXT"},
+            "memory_facts": {"earlier_message_id": "TEXT", "plan_title": "TEXT"},
+            "delegations": {"revision_of": "TEXT", "request_message_id": "TEXT NOT NULL DEFAULT ''", "summary_due": "INTEGER NOT NULL DEFAULT 0", "assigned_at": "REAL", "settled_at": "REAL", "deliverable": "TEXT NOT NULL DEFAULT 'report'", "attempt": "INTEGER NOT NULL DEFAULT 0"},
+            "chats": {"member_ids": "TEXT", "bot_id": "TEXT", "phone_task_id": "TEXT", "phone_device": "TEXT",
+                      "phone_revision": "TEXT", "phone_cloud": "INTEGER NOT NULL DEFAULT 0",
+                      "proactive_unread": "INTEGER NOT NULL DEFAULT 0", "unread_since": "REAL",
                       "read_seq": "INTEGER NOT NULL DEFAULT 0"},
             "uploads": {"series_id": "TEXT", "parent_id": "TEXT", "from_agent": "INTEGER NOT NULL DEFAULT 0", "source_path": "TEXT", "revision": "INTEGER NOT NULL DEFAULT 0"},
             "briefings": {"fingerprint": "TEXT"},
@@ -331,7 +376,9 @@ class Database:
             for name, declaration in columns.items():
                 if name not in existing:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+        self._db.execute("CREATE INDEX IF NOT EXISTS pending_summary ON delegations(root_turn) WHERE summary_due=1")
         self._db.execute("CREATE INDEX IF NOT EXISTS uploads_library ON uploads(user_id, from_agent, created_at)")
+        self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS chats_phone ON chats(user_id, phone_task_id) WHERE phone_task_id IS NOT NULL")
         for user in self.users():
             self.ensure_default_bot(user.id)
             self._run(
@@ -424,7 +471,9 @@ class Database:
         return {
             "key": row["key"], "value": row["value"], "category": row["category"],
             "updated_at": datetime.datetime.fromtimestamp(row["updated_at"], datetime.timezone.utc).isoformat(),
-            "revision": row["revision"],
+            "revision": row["revision"], "source": row["source"],
+            "repeated_choice": bool(row["earlier_message_id"]),
+            **({"plan_title": row["plan_title"]} if row["plan_title"] else {}),
         }
 
     def memories(self, user_id: int, bot_id: str | None) -> list[dict]:
@@ -434,6 +483,11 @@ class Database:
             'SELECT * FROM memory_facts WHERE user_id = ? AND scope = ? AND value IS NOT NULL ORDER BY revision',
             user_id, bot_id or "",
         )]
+
+    def learned_this_message(self, user_id: int, message_id: str) -> list[str]:
+        return [row["key"] for row in self._all(
+            """SELECT key FROM memory_facts WHERE user_id=? AND scope='' AND source='auto'
+               AND message_id=? AND value IS NOT NULL""", user_id, message_id)]
 
     def memory_revision(self, user_id: int, bot_id: str | None) -> int:
         return self._one(
@@ -452,10 +506,41 @@ class Database:
             "SELECT COALESCE(MAX(revision), 0) + 1 FROM memory_facts WHERE user_id = ?", (user_id,),
         ).fetchone()[0]
 
+    def preference_sources(self, user_id, key, revision):
+        row = self._one("""SELECT earlier_message_id,message_id FROM memory_facts
+            WHERE user_id=? AND scope='' AND key_digest=? AND category='偏好'
+              AND revision=? AND value IS NOT NULL AND source='auto'""",
+            user_id, self._memory_digest(user_id, "", key), revision)
+        return [mid for mid in row if mid] if row else []
+
+    def _retire_preference(self, row):
+        if row["scope"] or row["category"] != "偏好" or row["source"] != "auto":
+            return
+        uid = row["user_id"]
+        for mid in (row["earlier_message_id"], row["message_id"]):
+            if mid:
+                self._db.execute("""INSERT OR IGNORE INTO retired_preference_sources
+                                    (user_id,digest,key_digest) VALUES (?,?,?)""",
+                                 (uid, self._memory_digest(uid, "choice-source", mid), row["key_digest"]))
+
+    def correction_for_choice(self, user_id, mid):
+        if not mid:
+            return None
+        # Never store a copy of the preference. A later edit or deletion must win immediately.
+        return self._one("""SELECT f.key, f.value FROM retired_preference_sources r
+            LEFT JOIN memory_facts f ON f.user_id=r.user_id AND f.scope='' AND f.key_digest=r.key_digest
+              AND f.category='偏好'
+            WHERE r.user_id=? AND r.digest=?""",
+            user_id, self._memory_digest(user_id, "choice-source", mid))
+
+    def retired_choice(self, user_id, mid):
+        return bool(mid and self._one("SELECT 1 FROM retired_preference_sources WHERE user_id=? AND digest=?",
+                                      user_id, self._memory_digest(user_id, "choice-source", mid)))
+
     def write_memory(
         self, user_id: int, bot_id: str | None, key: str, value: str, category: str,
         *, source: str = "manual", message_id: str | None = None, source_at: float | None = None,
-        revision: int | None = None,
+        revision: int | None = None, earlier_message_id: str | None = None, plan_title: str | None = None,
     ) -> dict | None:
         if bot_id is not None and self.bot(user_id, bot_id) is None:
             return None
@@ -479,6 +564,9 @@ class Database:
                 "SELECT * FROM memory_facts WHERE user_id = ? AND scope = ? AND key_digest = ?",
                 (user_id, scope, digest),
             ).fetchone()
+            if source == "auto" and category == "偏好" and any(
+                    self.retired_choice(user_id, mid) for mid in (message_id, earlier_message_id)):
+                return None
             if revision is not None and (previous is None or previous["revision"] != revision):
                 return None
             if previous is not None and previous["value"] is None:
@@ -491,7 +579,9 @@ class Database:
                     or (source != "manual" and source_at <= previous["source_at"])
                 ):
                     return None
-                if source == previous["source"] and self.memory_key(value) == self.memory_key(previous["value"]):
+                new_evidence = category == "偏好" and source == "auto" and (
+                    previous["message_id"], previous["earlier_message_id"]) != (message_id, earlier_message_id)
+                if not new_evidence and source == previous["source"] and self.memory_key(value) == self.memory_key(previous["value"]):
                     # A repeated value still moves the source watermark forward.
                     self._db.execute(
                         "UPDATE memory_facts SET source_at = MAX(source_at, ?), message_id = COALESCE(?, message_id) "
@@ -499,30 +589,68 @@ class Database:
                         (source_at, message_id, user_id, scope, digest),
                     )
                     return self._memory_entry(previous)
+            if previous and source in ("manual", "explicit"):
+                self._retire_preference(previous)
             next_revision = self._next_memory_revision(user_id)
             updated_at = source_at if source == "legacy" else now
             row = self._db.execute(
-                "INSERT INTO memory_facts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "INSERT INTO memory_facts(user_id,scope,key_digest,key,value,category,source,message_id,source_at,updated_at,revision,earlier_message_id,plan_title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(user_id, scope, key_digest) DO UPDATE SET key = excluded.key, value = excluded.value, "
                 "category = excluded.category, source = excluded.source, message_id = excluded.message_id, "
-                "source_at = excluded.source_at, updated_at = excluded.updated_at, revision = excluded.revision RETURNING *",
-                (user_id, scope, digest, key, value, category, source, message_id, source_at, updated_at, next_revision),
+                "earlier_message_id = excluded.earlier_message_id, plan_title = excluded.plan_title, source_at = excluded.source_at, updated_at = excluded.updated_at, revision = excluded.revision RETURNING *",
+                (user_id, scope, digest, key, value, category, source, message_id, source_at, updated_at, next_revision, earlier_message_id, plan_title),
             ).fetchone()
             return self._memory_entry(row)
 
     def delete_memory(self, user_id: int, bot_id: str | None, key: str, revision: int) -> bool:
         scope = bot_id or ""
-        with self._lock:
-            # The scalar subquery and erase share a single SQLite write transaction.
-            result = self._db.execute(
-                "UPDATE memory_facts SET key = NULL, value = NULL, category = NULL, source = NULL, message_id = NULL, "
-                "source_at = NULL, updated_at = ?, revision = "
-                "(SELECT COALESCE(MAX(revision), 0) + 1 FROM memory_facts WHERE user_id = ?) "
-                "WHERE user_id = ? AND scope = ? AND key_digest = ? AND revision = ? AND value IS NOT NULL "
-                "AND COALESCE(source, '') <> 'system'",
-                (time.time(), user_id, user_id, scope, self._memory_digest(user_id, scope, key), revision),
-            )
-            return result.rowcount == 1
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            previous = self._db.execute(
+                "SELECT * FROM memory_facts WHERE user_id=? AND scope=? AND key_digest=? AND revision=?",
+                (user_id, scope, self._memory_digest(user_id, scope, key), revision)).fetchone()
+            if previous:
+                self._retire_preference(previous)
+            return self._clear_memory(user_id, scope, key, revision)
+
+    def _clear_memory(self, user_id, scope, key, revision):
+        result = self._db.execute(
+            "UPDATE memory_facts SET key = NULL, value = NULL, category = NULL, source = NULL, message_id = NULL, "
+            "earlier_message_id = NULL, plan_title = NULL, source_at = NULL, updated_at = ?, revision = "
+            "(SELECT COALESCE(MAX(revision), 0) + 1 FROM memory_facts WHERE user_id = ?) "
+            "WHERE user_id = ? AND scope = ? AND key_digest = ? AND revision = ? AND value IS NOT NULL "
+            "AND COALESCE(source, '') <> 'system'",
+            (time.time(), user_id, user_id, scope, self._memory_digest(user_id, scope, key), revision),
+        )
+        return result.rowcount == 1
+
+    def promote_preference(self, user_id, bot_id, key, revision, personal_revision):
+        """Move one reviewed preference. Both scopes must still match the preview."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            if not bot_id or not self.bot(user_id, bot_id):
+                return False
+            def current(scope):
+                return self._db.execute(
+                    "SELECT * FROM memory_facts WHERE user_id=? AND scope=? AND key_digest=? AND value IS NOT NULL",
+                    (user_id, scope, self._memory_digest(user_id, scope, key))).fetchone()
+            local, personal = current(bot_id), current("")
+            if not local or local["revision"] != revision or (personal["revision"] if personal else 0) != personal_revision:
+                return False
+            if any(r and (r["category"] != "偏好" or r["source"] == "system") for r in (local, personal)):
+                return False
+            if not self._clear_memory(user_id, bot_id, key, revision):
+                return False
+            if personal:
+                self._retire_preference(personal)
+            now = time.time()
+            self._db.execute("""
+                INSERT OR REPLACE INTO memory_facts
+                (user_id,scope,key_digest,key,value,category,source,source_at,updated_at,revision)
+                VALUES (?, '', ?, ?, ?, '偏好', 'manual', ?, ?, ?)""",
+                (user_id, self._memory_digest(user_id, "", key), key, local["value"],
+                 now, now, self._next_memory_revision(user_id)))
+            return True
 
     def add_bot(self, user_id: int, name: str, shape: str, color: str, instructions: str = "",
                 specialty: str = "", enabled: bool = True) -> dict:
@@ -656,6 +784,25 @@ class Database:
         self._run("DELETE FROM pairing_codes WHERE digest = ?", digest)
         return int(rows[0]["user_id"]) if rows else None
 
+    def issue_handset_code(self, user_id: int, issuer: str) -> str:
+        # Separate from workspace enrollment. Reissuing invalidates only this account's previous code.
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            self._db.execute("DELETE FROM handset_codes WHERE user_id=? OR expires_at<?", (user_id, time.time()))
+            while True:
+                code = f"{secrets.randbelow(10**9):09d}"
+                digest = hmac.digest(self._memory_secret, ("handset:" + code).encode(), "sha256").hex()
+                if self._db.execute("INSERT OR IGNORE INTO handset_codes VALUES (?,?,?,?)",
+                                    (user_id, digest, issuer, time.time()+300)).rowcount:
+                    return code
+
+    def claim_handset_code(self, code: str) -> int | None:
+        digest = hmac.digest(self._memory_secret, ("handset:" + code).encode(), "sha256").hex()
+        row = self._one("""DELETE FROM handset_codes WHERE digest=? AND expires_at>?
+            AND EXISTS (SELECT 1 FROM tokens t WHERE t.digest=handset_codes.issuer AND t.user_id=handset_codes.user_id)
+            RETURNING user_id""", digest, time.time())
+        return row["user_id"] if row else None
+
     def set_utility_chat(self, user_id: int, chat_id: str) -> None:
         self._run("UPDATE users SET utility_chat = ? WHERE id = ?", chat_id, user_id)
 
@@ -695,15 +842,31 @@ class Database:
             unread_since=row["unread_since"],
             read_seq=row["read_seq"],
             member_ids=json.loads(row["member_ids"]) if row["member_ids"] else [],
+            phone_task_id=row["phone_task_id"],
+            phone_device=row["phone_device"],
+            phone_revision=row["phone_revision"],
+            phone_cloud=bool(row["phone_cloud"]),
         )
 
-    def add_chat(self, chat_id: str, user_id: int, title: str, *, hidden: bool = False, bot_id: str | None = None, member_ids: list[str] | None = None) -> Chat:
+    def phone_chat(self, user_id: int, task_id: str) -> Chat | None:
+        return self._chat(self._one("SELECT * FROM chats WHERE user_id=? AND phone_task_id=?", user_id, task_id))
+
+    def attach_phone(self, chat: Chat, device: str, task_id: str, cloud: bool) -> None:
+        self._run("""UPDATE chats SET phone_task_id=COALESCE(phone_task_id, ?), phone_device=?, phone_cloud=?
+                     WHERE id=? AND user_id=? AND hidden=0 AND (phone_device IS NULL OR phone_device=?)""",
+                  task_id, device, int(cloud), chat.id, chat.user_id, device)
+
+    def revise_phone_task(self, chat_id: str, message_id: str) -> None:
+        self._run("UPDATE chats SET phone_revision=? WHERE id=? AND phone_task_id IS NOT NULL", message_id, chat_id)
+
+    def add_chat(self, chat_id: str, user_id: int, title: str, *, hidden: bool = False, bot_id: str | None = None,
+                 member_ids: list[str] | None = None, phone_task_id: str | None = None, phone_device: str | None = None) -> Chat:
         bot_id = bot_id or self.ensure_default_bot(user_id)["id"]
         if self.bot(user_id, bot_id) is None:
             raise ValueError("Bot not found")
         now = time.time()
         self._run(
-            "INSERT INTO chats (id, user_id, title, created_at, updated_at, hidden, bot_id, member_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO chats (id, user_id, title, created_at, updated_at, hidden, bot_id, member_ids, phone_task_id, phone_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             chat_id,
             user_id,
             title,
@@ -712,6 +875,8 @@ class Database:
             int(hidden),
             bot_id,
             json.dumps(member_ids or [], ensure_ascii=False),
+            phone_task_id,
+            phone_device,
         )
         chat = self.chat(chat_id)
         assert chat is not None
@@ -1018,7 +1183,7 @@ class Database:
         )]
 
     def record_inbox(self, chat_id: str, message_id: str, seq: int, at: float, preview: str,
-                     *, job_id: str | None = None) -> None:
+                     *, job_id: str | None = None, preserve_preview: bool = False) -> None:
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             chat = self._db.execute("SELECT user_id FROM chats WHERE id=?", (chat_id,)).fetchone()
@@ -1026,8 +1191,9 @@ class Database:
                 "INSERT OR IGNORE INTO chat_inbox VALUES (?, ?, ?, ?)", (chat_id, message_id, seq, at),
             ).rowcount:
                 self._refresh_inbox(chat_id)
-                self._db.execute("UPDATE chats SET preview=?, updated_at=MAX(updated_at, ?) WHERE id=?",
-                                 (preview[:200], at, chat_id))
+                if not preserve_preview:
+                    self._db.execute("UPDATE chats SET preview=?, updated_at=MAX(updated_at, ?) WHERE id=?",
+                                     (preview[:200], at, chat_id))
                 self._account_event(chat["user_id"], {"type": "chats", "chat_id": chat_id, "message_id": message_id,
                                                       "chat_seq": seq})
             if job_id:
@@ -1055,16 +1221,48 @@ class Database:
             self._db.execute("UPDATE chats SET read_seq=MAX(read_seq, ?) WHERE id=?", (seq, chat_id))
             self._refresh_inbox(chat_id)
 
+    def room_submission(self, chat_id, nonce):
+        return self._one("SELECT * FROM room_submissions WHERE chat_id=? AND nonce=?", chat_id, str(nonce))
+
+    def reserve_room_submission(self, chat_id, nonce, message_id, digest, recipients):
+        self._run("INSERT OR IGNORE INTO room_submissions(chat_id, nonce, message_id, digest, recipients) VALUES (?,?,?,?,?)",
+                  chat_id, str(nonce), message_id, digest, recipients)
+        return self.room_submission(chat_id, nonce)
+
+    def accept_room_submission(self, chat_id, nonce):
+        self._run("UPDATE room_submissions SET accepted=1 WHERE chat_id=? AND nonce=?", chat_id, str(nonce))
+
+    def room_retry_candidate(self, user_id, chat_id, job_id):
+        # Only an acknowledged room submission and a failed model call before
+        # any tool execution can be retried directly.
+        return self._one("""
+            SELECT d.* FROM delegations d
+            JOIN room_submissions s ON s.chat_id=d.origin AND s.message_id=d.root_turn
+            JOIN runs r ON r.chat_id=d.child_chat AND r.user_id=d.user_id
+            WHERE d.id=? AND d.origin=? AND d.user_id=? AND d.destination=d.origin
+              AND s.accepted=1 AND s.stopped=0 AND d.state='delivered'
+              AND r.status='error' AND r.steps=0 AND d.notify=1
+              AND json_extract(d.report,'$.outcome')='blocked'
+              AND json_extract(d.report,'$.room_blocked_request')=d.root_turn
+              AND NOT EXISTS (SELECT 1 FROM uploads WHERE chat_id=d.child_chat AND from_agent=1)
+              AND NOT EXISTS (SELECT 1 FROM delegations WHERE origin=d.child_chat)
+            """, job_id, chat_id, user_id)
+
     def reserve_delegation(self, job: dict) -> sqlite3.Row | None:
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             existing = self._db.execute("SELECT * FROM delegations WHERE id=?", (job["id"],)).fetchone()
             if existing is not None:
                 return existing
-            # 每回合的上限从 2 提到可配置（原版协调器的在飞上限是 64，按会话收窄更合理）。
+            if self._db.execute("SELECT 1 FROM runs WHERE user_id=? AND chat_id=? AND turn_id=? AND status='stopped'",
+                                (job["user_id"], job["origin"], job["root_turn"])).fetchone():
+                return None
+            # Steering preserves the SDK turn. Only a new user message gets a fresh
+            # assignment budget. Legacy and room jobs retain their original scope.
+            request_id = job.get("request_message_id") or ""
             per_turn = int(os.environ.get("OPENMUSE_DELEGATE_PER_TURN", "4"))
-            count = self._db.execute("SELECT COUNT(*) FROM delegations WHERE origin=? AND root_turn=?",
-                                     (job["origin"], job["root_turn"])).fetchone()[0]
+            count = self._db.execute("SELECT COUNT(*) FROM delegations WHERE origin=? AND root_turn=? AND request_message_id=?",
+                                     (job["origin"], job["root_turn"], request_id)).fetchone()[0]
             if count >= per_turn:
                 return None
             # 全局在飞上限（原版协调器是 in_flight_cap=64，按单用户收窄到 8）：
@@ -1077,8 +1275,9 @@ class Database:
             if live >= cap:
                 return None
             self._db.execute(
-                "INSERT INTO delegations(id,user_id,origin,root_turn,destination,target_bot,task,inputs,notify,deadline,deliverable) "
-                "VALUES (:id,:user_id,:origin,:root_turn,:destination,:target_bot,:task,:inputs,:notify,:deadline,:deliverable)", {"deliverable": "report", **job},
+                "INSERT INTO delegations(id,user_id,origin,root_turn,request_message_id,destination,target_bot,task,inputs,notify,deadline,deliverable,assigned_at,summary_due,revision_of) "
+                "VALUES (:id,:user_id,:origin,:root_turn,:request_message_id,:destination,:target_bot,:task,:inputs,:notify,:deadline,:deliverable,:assigned_at,:notify,:revision_of)",
+                {"deliverable": "report", "revision_of": None, **job, "request_message_id": request_id, "assigned_at": time.time()},
             )
             return self._db.execute("SELECT * FROM delegations WHERE id=?", (job["id"],)).fetchone()
 
@@ -1104,11 +1303,124 @@ class Database:
     def fail_delivery(self, job_id: str) -> None:
         self._run("UPDATE delegations SET state='delivery_failed' WHERE id=? AND state='settled'", job_id)
 
+    def assignment_progress(self, user_id: int, turns: set[str]) -> dict:
+        """Group public handoffs by the originating request, even after its relay went idle."""
+        rows = self._all("""
+            SELECT d.origin, d.root_turn, d.id, d.request_message_id, d.state, d.assigned_at, b.name, r.started_at, r.source,
+                   CASE WHEN d.state='delivered' AND json_valid(d.report)
+                        THEN json_extract(d.report,'$.outcome') END AS outcome
+            FROM delegations d
+            JOIN runs r ON r.turn_id=d.root_turn AND r.chat_id=d.origin AND r.user_id=d.user_id
+            JOIN chats c ON c.id=d.origin AND c.user_id=d.user_id
+            LEFT JOIN bots b ON b.id=d.target_bot AND b.user_id=d.user_id
+            WHERE d.user_id=? AND d.notify=1 AND d.destination=d.origin AND c.hidden=0
+              AND COALESCE(c.member_ids,'[]')='[]'
+              AND (d.root_turn IN (SELECT value FROM json_each(?)) OR d.root_turn IN (
+                SELECT root_turn FROM delegations WHERE user_id=? AND notify=1 AND destination=origin
+                  AND state IN ('queued','running','settled')))
+            ORDER BY d.rowid
+        """, user_id, json.dumps(list(turns)), user_id)
+        groups = {}
+        for row in rows:
+            group = groups.setdefault(row["root_turn"], {
+                "chat_id": row["origin"], "started_at": row["started_at"], "source": row["source"],
+                "partners": [],
+            })
+            group["partners"].append({"id": row["id"], "request_id": row["request_message_id"],
+                                      "name": row["name"] or "伙伴",
+                                      "state": row["state"], "started_at": row["assigned_at"],
+                                      "outcome": row["outcome"]})
+        return groups
+
     def active_peers(self, chat_id: str) -> list[dict]:
         return [dict(row) for row in self._all(
             "SELECT d.id,b.name,d.state FROM delegations d JOIN bots b ON b.id=d.target_bot "
             "AND b.user_id=d.user_id WHERE d.origin=? AND d.notify=1 "
             "AND d.state IN ('queued','running','settled') ORDER BY d.rowid", chat_id)]
+
+    def cancel_delegation(self, job_id: str) -> None:
+        self._run("UPDATE delegations SET state='cancelled' WHERE id=? AND state IN ('queued','running')", job_id)
+
+    def cancel_delegations(self, user_id: int, origin: str) -> None:
+        # A coordinator can already have ended successfully while its peers are
+        # working. Stop only those outstanding batches, never a finished older turn.
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            self._db.execute("UPDATE room_submissions SET stopped=1, accepted=CASE WHEN accepted=0 THEN -1 ELSE accepted END WHERE chat_id=? "
+                             "AND EXISTS(SELECT 1 FROM chats WHERE id=? AND user_id=?)", (origin, origin, user_id))
+            pending = {row["root_turn"] for row in self.pending_summaries(origin) if row["user_id"] == user_id}
+            cancelled = self._db.execute("""
+                UPDATE delegations SET state='cancelled',summary_due=0
+                WHERE user_id=? AND origin=? AND state IN ('queued','running','settled')
+                RETURNING root_turn,notify,destination""", (user_id, origin)).fetchall()
+            pending.update(row["root_turn"] for row in cancelled if row["notify"] and row["destination"] == origin)
+            self._db.execute("UPDATE delegations SET summary_due=0 WHERE user_id=? AND origin=? AND summary_due=1",
+                             (user_id, origin))
+            if pending:
+                self._db.execute("""
+                    UPDATE runs SET status='stopped',summary='已停止后续处理。',error=NULL,ended_at=?
+                    WHERE user_id=? AND chat_id=? AND source='user'
+                      AND turn_id IN (SELECT value FROM json_each(?))""",
+                    (time.time(), user_id, origin, json.dumps(list(pending))))
+                self._account_event(user_id, {"type":"task-stopped", "chat_id":origin})
+
+    def pending_summaries(self, origin: str | None = None) -> list[sqlite3.Row]:
+        # Never replay pre-migration work, room posts, silent tasks or cancelled turns.
+        return self._all("""
+            SELECT d.origin, d.root_turn, d.user_id FROM delegations d
+            JOIN runs r ON r.turn_id=d.root_turn AND r.chat_id=d.origin AND r.user_id=d.user_id
+            JOIN chats c ON c.id=d.origin AND c.user_id=d.user_id
+            WHERE d.root_turn IN (SELECT root_turn FROM delegations WHERE summary_due=1)
+              AND (? IS NULL OR d.origin=?) AND d.notify=1 AND d.destination=d.origin AND r.source='user' AND r.status='completed'
+              AND c.hidden=0 AND COALESCE(c.member_ids,'[]')='[]'
+            GROUP BY d.origin,d.root_turn,d.user_id
+            HAVING COUNT(*)>1 AND MAX(d.summary_due)=1
+              AND MIN(d.state IN ('delivered','delivery_failed'))=1
+            ORDER BY MIN(d.rowid)
+        """, origin, origin)
+
+    def summary_reports(self, origin: str, turn: str) -> list[sqlite3.Row]:
+        return self._all("""SELECT d.id,d.task,d.report,d.state,d.request_message_id,b.name AS partner
+            FROM delegations d LEFT JOIN bots b ON b.id=d.target_bot AND b.user_id=d.user_id
+            WHERE d.origin=? AND d.root_turn=? AND d.destination=d.origin AND d.notify=1 ORDER BY d.rowid""", origin, turn)
+
+    def acknowledge_reports(self, origin: str, turn: str, job_id: str | None = None) -> None:
+        self._run("""UPDATE delegations SET summary_due=0
+                     WHERE origin=? AND root_turn=? AND (? IS NULL OR id=?)""", origin, turn, job_id, job_id)
+
+    def batch_states(self, user_id: int, turns: set[str]) -> dict[str, str]:
+        """Only known coordination states. A finished model turn need not finish the work."""
+        if not turns:
+            return {}
+        with self._lock:
+            rows = self._all("""
+                SELECT d.root_turn, r.status, MAX(d.state IN ('queued','running','settled')) AS active
+                FROM delegations d JOIN runs r ON r.turn_id=d.root_turn
+                    AND r.user_id=d.user_id AND r.chat_id=d.origin
+                WHERE d.user_id=? AND d.root_turn IN (SELECT value FROM json_each(?))
+                    AND d.notify=1 AND d.destination=d.origin AND r.source='user'
+                GROUP BY d.root_turn, r.status""", user_id, json.dumps(list(turns)))
+            states = {b["root_turn"]: "summarizing" for b in self.pending_summaries()
+                      if b["user_id"] == user_id and b["root_turn"] in turns}
+            for row in rows:
+                if row["status"] == "stopped":
+                    states[row["root_turn"]] = "stopped"
+                elif row["active"]:
+                    states[row["root_turn"]] = "working"
+            return states
+
+    def visible_assignments(self, user_id: int, job_id: str | None = None, *, history: bool = False) -> list[sqlite3.Row]:
+        # Read the public assignment and final report, never a specialist's private session.
+        return self._all("""
+            SELECT d.id, d.origin, d.target_bot, d.state, d.task, d.root_turn, d.request_message_id, d.report,
+                   c.title, d.assigned_at, d.settled_at, i.at AS delivered_at, b.name
+            FROM delegations d JOIN chats c ON c.id=d.origin AND c.user_id=d.user_id
+            JOIN bots b ON b.id=d.target_bot AND b.user_id=d.user_id
+            LEFT JOIN chat_inbox i ON i.chat_id=d.destination AND i.message_id='report_'||d.id
+            WHERE d.user_id=? AND c.hidden=0 AND COALESCE(c.member_ids,'[]')='[]' AND d.notify=1
+              AND (? IS NULL OR d.id=?)
+            ORDER BY d.state IN ('queued','running','settled') DESC, d.rowid DESC LIMIT ?
+        """, user_id, job_id, job_id, -1 if history else 100)
 
     def pending_delegations(self) -> list[sqlite3.Row]:
         return self._all("SELECT * FROM delegations WHERE state IN ('queued','running','settled') ORDER BY deadline")
@@ -1128,18 +1440,43 @@ class Database:
         self._run("UPDATE delegations SET report=? WHERE id=? AND state='running'", json.dumps(report, ensure_ascii=False), job_id)
 
     def finish_delegation(self, job_id: str) -> None:
-        self._run("UPDATE delegations SET state='delivered' WHERE id=?", job_id)
+        self._run("UPDATE delegations SET state='delivered' WHERE id=? AND state='settled'", job_id)
 
     def delegated_status(self, chat_id: str, job_id: str) -> sqlite3.Row | None:
-        return self._one("SELECT state, report FROM delegations WHERE id=? AND origin=?", job_id, chat_id)
+        return self._one("""
+            SELECT d.user_id, d.state, d.report, d.root_turn, d.inputs, d.request_message_id, d.assigned_at, d.settled_at, i.at AS delivered_at
+            FROM delegations d LEFT JOIN chat_inbox i ON i.chat_id=d.destination AND i.message_id='report_'||d.id
+            WHERE d.id=? AND d.origin=?
+        """, job_id, chat_id)
 
     def settle_delegation(self, job: sqlite3.Row, report: dict | None) -> None:
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             delivery = report is not None and job["notify"]
+            # Only an explicit revision assignment can join independent worker file histories.
+            if (delivery and job["revision_of"] and report.get("outcome") == "completed"
+                    and len(report.get("files", [])) == 1):
+                parent = self.artifact_for_chat(job["user_id"], job["origin"], job["revision_of"])
+                file = report["files"][0]
+                child = self.upload(file["id"])
+                if (parent and child and child["user_id"] == job["user_id"] and child["from_agent"]
+                        and child["chat_id"] == job["child_chat"] and child["revision"] == 1
+                        and child["series_id"] == child["id"] and child["mime"] == parent["mime"]
+                        and self._db.execute("SELECT state FROM delegations WHERE id=?", (job["id"],)).fetchone()[0] == "running"):
+                    series = parent["series_id"] or parent["id"]
+                    latest = self._db.execute("SELECT MAX(revision) FROM uploads WHERE user_id=? AND series_id=?",
+                                              (job["user_id"], series)).fetchone()[0]
+                    if latest == parent["revision"]:
+                        self._db.execute("UPDATE uploads SET series_id=?,parent_id=?,revision=? WHERE id=?",
+                                         (series, parent["id"], latest + 1, child["id"]))
+                        self._share_revision_back(job["user_id"], job["destination"], parent["id"], child["id"])
+                        file.update(revision=latest + 1, parent_id=parent["id"], series_id=series)
+                    else:
+                        report["outcome"] = "partial"
+                        report.setdefault("remaining", []).append("原文件已有更新，本次结果另存，尚未合并。")
             changed = self._db.execute(
-                "UPDATE delegations SET state=?,report=? WHERE id=? AND state IN ('queued','running')",
-                ("settled" if delivery else "delivered", json.dumps(report, ensure_ascii=False), job["id"]),
+                "UPDATE delegations SET state=?,report=?,settled_at=? WHERE id=? AND state IN ('queued','running')",
+                ("settled" if delivery else "delivered", json.dumps(report, ensure_ascii=False), time.time(), job["id"]),
             ).rowcount
             if changed and report is not None:
                 self._db.executemany("INSERT OR IGNORE INTO artifact_grants VALUES (?, ?)",
@@ -1154,15 +1491,59 @@ class Database:
             artifact_id, user_id,
         ) is not None
 
+    def _accessible_artifacts(self, user_id: int, chat_id: str, artifact_id: str | None = None):
+        # A worker's delivery belongs to its visible destination. Private sessions of
+        # that same partner can reopen it, but rooms and workers need an exact grant.
+        return self._all("""
+            WITH selected AS (
+                SELECT * FROM uploads WHERE user_id=? AND from_agent=1 AND (? IS NULL OR id=?)
+            ), refs AS (
+                SELECT id AS file_id,chat_id,0 AS shared FROM selected
+                UNION ALL SELECT g.artifact_id,g.chat_id,1 FROM selected u
+                JOIN artifact_grants g ON g.artifact_id=u.id
+            )
+            SELECT u.*,src.id AS ref_chat,src.title AS ref_title,refs.shared
+            FROM refs JOIN selected u ON u.id=refs.file_id
+            JOIN chats src ON src.id=refs.chat_id AND src.user_id=u.user_id
+            JOIN chats dst ON dst.id=? AND dst.user_id=u.user_id
+            WHERE src.id=dst.id OR (
+                src.hidden=0 AND dst.hidden=0 AND src.bot_id=dst.bot_id
+                AND COALESCE(src.member_ids,'[]')='[]' AND COALESCE(dst.member_ids,'[]')='[]')
+            ORDER BY u.created_at DESC, u.id DESC, refs.shared, src.id=dst.id DESC, src.id
+        """, user_id, artifact_id, artifact_id, chat_id)
+
     def artifact_for_chat(self, user_id: int, chat_id: str, artifact_id: str) -> sqlite3.Row | None:
+        rows = self._accessible_artifacts(user_id, chat_id, artifact_id)
+        return rows[0] if rows else None
+
+    def _share_revision_back(self, user_id: int, origin: str, parent: str, child: str) -> None:
+        # Only follow an explicit parent edge, never a filename or a private worker input.
+        self._db.execute("""
+            INSERT OR IGNORE INTO artifact_grants(artifact_id,chat_id)
+            SELECT ?,src.id FROM chats src JOIN chats dst ON dst.id=? AND dst.user_id=src.user_id
+            WHERE src.user_id=? AND src.id<>dst.id AND src.bot_id=dst.bot_id
+              AND src.hidden=0 AND dst.hidden=0
+              AND COALESCE(src.member_ids,'[]')='[]' AND COALESCE(dst.member_ids,'[]')='[]'
+              AND src.id IN (SELECT chat_id FROM uploads WHERE id=? AND user_id=? AND from_agent=1
+                             UNION SELECT chat_id FROM artifact_grants WHERE artifact_id=?)
+        """, (child, origin, user_id, parent, user_id, parent))
+
+    def input_for_chat(self, user_id: int, chat_id: str, upload_id: str) -> sqlite3.Row | None:
+        """Raw inputs stay in their original chat unless explicitly granted to a peer."""
         return self._one(
             "SELECT u.* FROM uploads u JOIN chats dst ON dst.id=? AND dst.user_id=u.user_id "
-            "LEFT JOIN chats src ON src.id=u.chat_id AND src.user_id=u.user_id "
-            "WHERE u.id=? AND u.user_id=? AND u.from_agent=1 AND "
-            "(u.chat_id=dst.id OR (src.hidden=0 AND src.bot_id=dst.bot_id AND dst.hidden=0) OR "
-            "EXISTS(SELECT 1 FROM artifact_grants g WHERE g.artifact_id=u.id AND g.chat_id=dst.id))",
-            chat_id, artifact_id, user_id,
+            "WHERE u.id=? AND u.user_id=? AND u.from_agent=0 AND "
+            "(u.chat_id=dst.id OR (dst.hidden=1 AND EXISTS "
+            "(SELECT 1 FROM artifact_grants g WHERE g.artifact_id=u.id AND g.chat_id=dst.id)))",
+            chat_id, upload_id, user_id,
         )
+
+    def finish_auto_title(self, chat_id: str, expected: str, title: str) -> bool:
+        """A user rename on either device wins over pending title generation."""
+        with self._lock:
+            return self._db.execute(
+                "UPDATE chats SET title=?, titled=1 WHERE id=? AND title=? AND titled=0",
+                (title, chat_id, expected)).rowcount == 1
 
     def rename_chat(self, chat_id: str, title: str, *, titled: bool = True) -> None:
         self._run("UPDATE chats SET title = ?, titled = ? WHERE id = ?", title, int(titled), chat_id)
@@ -1194,7 +1575,9 @@ class Database:
                 edit = self._db.execute(
                     "SELECT original FROM artifact_edits WHERE chat_id=? AND path=?", (chat_id, key)
                 ).fetchone()
-                if edit or revision_of:
+                if revision_of == "new":
+                    prior = None
+                elif edit or revision_of:
                     prior = self._db.execute("SELECT * FROM uploads WHERE id=? AND user_id=?",
                                              (revision_of or edit[0], user_id)).fetchone()
                 else:
@@ -1202,6 +1585,15 @@ class Database:
                         "SELECT * FROM uploads WHERE user_id=? AND chat_id=? AND from_agent=1 "
                         "AND COALESCE(source_path,name)=? ORDER BY created_at DESC LIMIT 1",
                         (user_id, chat_id, key)).fetchone()
+                if revision_of != "new" and (edit or revision_of) and (not prior or not prior["from_agent"]
+                        or not self.artifact_for_chat(user_id, chat_id, prior["id"])):
+                    raise StaleRevision("原文件现在不可用，请重新选择。")
+                # A worker snapshot is provisional. The shared series advances only on a
+                # verified single-file report, never on a stopped or failed assignment.
+                if prior and prior["chat_id"] != chat_id and self._db.execute(
+                    "SELECT 1 FROM delegations WHERE child_chat=? AND user_id=?", (chat_id, user_id),
+                ).fetchone():
+                    prior = None
                 series, revision = upload_id, 1
                 if prior:
                     parent = prior["id"]
@@ -1211,13 +1603,18 @@ class Database:
                             "UPDATE uploads SET series_id=? WHERE user_id=? AND chat_id=? AND from_agent=1 "
                             "AND series_id IS NULL AND COALESCE(source_path,name)=?",
                             (series, user_id, prior["chat_id"], prior["source_path"] or prior["name"]))
-                    revision = self._db.execute(
-                        "SELECT MAX(revision)+1 FROM uploads WHERE user_id=? AND series_id=?",
+                    latest = self._db.execute(
+                        "SELECT MAX(revision) FROM uploads WHERE user_id=? AND series_id=?",
                         (user_id, series)).fetchone()[0]
+                    if latest != prior["revision"]:
+                        raise StaleRevision("文件已有新版。请读取最新版本并合并修改，或用 revision_of='new' 单独另存。")
+                    revision = latest + 1
             self._db.execute(
                 "INSERT INTO uploads (id,user_id,chat_id,name,mime,size,created_at,from_agent,source_path,"
                 "revision,series_id,parent_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (upload_id,user_id,chat_id,name,mime,size,time.time(),int(from_agent),source_path,revision,series,parent))
+            if parent and chat_id:
+                self._share_revision_back(user_id, chat_id, parent, upload_id)
             if from_agent and edit:
                 self._db.execute("DELETE FROM artifact_edits WHERE chat_id=? AND path=?", (chat_id,key))
 
@@ -1271,17 +1668,24 @@ class Database:
         return list(artifacts.values())
 
     def artifacts_for_chat(self, user_id: int, chat_id: str) -> list[dict]:
-        return [dict(row) for row in self._all(
-            "SELECT u.id,u.name,u.revision,u.parent_id,u.created_at,c.id AS chat_id,c.title AS chat_title, "
-            "CASE WHEN u.chat_id=dst.id OR (c.hidden=0 AND c.bot_id=dst.bot_id AND dst.hidden=0) "
-            "THEN u.source_path END AS source_path "
-            "FROM uploads u JOIN chats dst ON dst.id=? AND dst.user_id=u.user_id "
-            "JOIN chats c ON c.id=u.chat_id AND c.user_id=u.user_id "
-            "WHERE u.user_id=? AND u.from_agent=1 AND "
-            "(u.chat_id=dst.id OR (c.hidden=0 AND c.bot_id=dst.bot_id AND dst.hidden=0) OR "
-            "EXISTS(SELECT 1 FROM artifact_grants g WHERE g.artifact_id=u.id AND g.chat_id=dst.id)) "
-            "ORDER BY u.created_at DESC", chat_id, user_id,
-        )]
+        files = {}
+        for row in self._accessible_artifacts(user_id, chat_id):
+            files.setdefault(row["id"], {
+                **{key: row[key] for key in ("id", "name", "mime", "size", "revision", "series_id", "parent_id", "created_at")},
+                "chat_id": row["ref_chat"], "chat_title": row["ref_title"],
+                "source_path": None if row["shared"] else row["source_path"],
+            })
+        return list(files.values())
+
+    def library_files(self, user_id: int) -> list[dict]:
+        # Match the workspace library for generated files. Raw uploads remain owner-only.
+        files = self.artifacts(user_id)
+        files.extend(dict(row) for row in self._all("""
+            SELECT u.id,u.name,u.mime,u.size,u.chat_id,u.created_at,u.revision,u.series_id
+            FROM uploads u LEFT JOIN chats c ON c.id=u.chat_id AND c.user_id=u.user_id
+            WHERE u.user_id=? AND (u.chat_id IS NULL OR (u.from_agent=0 AND c.hidden=0))
+        """, user_id))
+        return files
 
     def upload(self, upload_id: str) -> sqlite3.Row | None:
         return self._one("SELECT * FROM uploads WHERE id = ?", upload_id)
@@ -1295,33 +1699,68 @@ class Database:
     def delete_uploads_of_chat(self, chat_id: str) -> None:
         self._run("DELETE FROM uploads WHERE chat_id = ?", chat_id)
 
-    def start_run(self, turn_id: str, chat_id: str, user_id: int, source: str) -> None:
+    def recent_reminders(self, user_id: int, since: float) -> list[dict]:
+        return [dict(row) for row in self._all("""
+            SELECT turn_id AS id, chat_id, summary AS body, ended_at FROM runs
+            WHERE user_id=? AND source='schedule' AND reminder=1 AND status='completed'
+              AND ended_at>=? AND summary!='' ORDER BY ended_at DESC
+        """, user_id, since)]
+
+    def start_run(self, turn_id: str, chat_id: str, user_id: int, source: str, *, reminder: bool = False) -> None:
         self._run(
-            "INSERT INTO runs (turn_id, chat_id, user_id, source, status, started_at) VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT (turn_id) DO UPDATE SET status = 'running', ended_at = NULL",
+            "INSERT INTO runs (turn_id, chat_id, user_id, source, status, started_at, reminder) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (turn_id) DO UPDATE SET status = 'running', ended_at = NULL WHERE runs.status != 'stopped'",
             turn_id,
             chat_id,
             user_id,
             source,
             "running",
             time.time(),
+            int(reminder),
         )
 
     def count_step(self, turn_id: str) -> None:
         self._run("UPDATE runs SET steps = steps + 1 WHERE turn_id = ?", turn_id)
 
     def park_run(self, turn_id: str) -> None:
-        self._run("UPDATE runs SET status = 'waiting' WHERE turn_id = ?", turn_id)
+        self._run("UPDATE runs SET status = 'waiting' WHERE turn_id = ? AND status != 'stopped'", turn_id)
 
     def end_run(self, turn_id: str, status: str, summary: str, error: str | None) -> None:
         self._run(
-            "UPDATE runs SET status = ?, summary = ?, error = ?, ended_at = ? WHERE turn_id = ?",
+            "UPDATE runs SET status = ?, summary = ?, error = ?, ended_at = ? WHERE turn_id = ? AND status != 'stopped'",
             status,
             summary[:500],
             error,
             time.time(),
             turn_id,
         )
+
+    def user_turn_ids(self, chat_id: str) -> set[str]:
+        return {r["turn_id"] for r in self._all(
+            "SELECT turn_id FROM runs WHERE chat_id=? AND source='user'", chat_id)}
+
+    def unfinished_turns(self, user_id: int, chat_id: str | None = None) -> list[dict]:
+        """A later user turn supersedes a failed one. Unrelated timer posts do not."""
+        rows = self._all("""
+            SELECT r.chat_id,r.turn_id,r.status,r.error,c.title AS chat_title,r.ended_at
+            FROM runs r JOIN chats c ON c.id=r.chat_id AND c.user_id=r.user_id
+            WHERE r.user_id=? AND (? IS NULL OR r.chat_id=?) AND c.hidden=0
+              AND COALESCE(c.member_ids,'[]')='[]' AND r.source='user'
+              AND r.status IN ('error','interrupted') AND r.ended_at IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.chat_id=r.chat_id AND n.source='user'
+                AND (n.started_at>r.started_at OR (n.started_at=r.started_at AND n.rowid>r.rowid)))
+              AND NOT EXISTS (SELECT 1 FROM delegations d WHERE d.origin=r.chat_id
+                AND d.state IN ('queued','running','settled'))
+            ORDER BY r.ended_at DESC
+        """, user_id, chat_id, chat_id)
+        result = []
+        for row in rows:
+            item = dict(row)
+            error = (item.pop("error") or "").casefold()
+            quota = any(code in error for code in ("insufficient balance", "insufficient_quota", "额度不足", "余额不足"))
+            item["summary"] = "模型额度不足，最新要求已保存" if quota else "处理中断，可以核对进度后继续"
+            result.append(item)
+        return result
 
     def last_run(self, chat_id: str) -> sqlite3.Row | None:
         rows = self._all("SELECT * FROM runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1", chat_id)

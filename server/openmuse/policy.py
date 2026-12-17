@@ -415,6 +415,16 @@ APPROVAL_SECONDS = 30 * 60
 APPROVAL_STEP = "openmuse.approval.v1"
 
 
+def local_inference_seconds(settings) -> int:
+    """Optional CPU-only inference allowance, never applicable to hosted models."""
+    raw = os.environ.get("ZIVORA_LOCAL_INFERENCE_SECONDS", "")
+    if not raw or getattr(settings, "model_api", "") != "compatible":
+        return 0
+    if urlsplit(settings.compatible_base_url).hostname != "127.0.0.1":
+        return 0
+    return min(1800, int(raw)) if raw.isdecimal() else 0
+
+
 async def execution_budget(ctx) -> tuple[float, int, tuple[str, ...]]:
     from work_agent_sdk.schedules.service import ROUTINE_ACTIVE_SECONDS, ROUTINE_MODEL_STEPS, ROUTINE_WALL_SECONDS
 
@@ -431,7 +441,10 @@ async def execution_budget(ctx) -> tuple[float, int, tuple[str, ...]]:
         info = await ctx.session.info()
         root_turn = info.metadata.get("_sdk_root_turn_id") or ctx.turn_id
     job = app_state().db.delegation_for_chat(ctx.root_id)
-    remaining = (ROUTINE_ACTIVE_SECONDS if scheduled else MANUAL_ACTIVE_SECONDS) - used
+    ceiling = ROUTINE_ACTIVE_SECONDS if scheduled else MANUAL_ACTIVE_SECONDS
+    if not scheduled and not job and ctx.session_id == ctx.root_id:
+        ceiling = max(ceiling, local_inference_seconds(app_state().settings))
+    remaining = ceiling - used
     if job:
         root_id, root_turn = job["origin"], job["root_turn"]
         remaining = min(remaining, job["deadline"] - now)

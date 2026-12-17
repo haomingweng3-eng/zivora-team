@@ -2,11 +2,17 @@
 set -eu
 cd "$(dirname "$0")/.."
 export OPENMUSE_DATA_DIR="${OPENMUSE_DATA_DIR:-$HOME/.zivora/local}"
-export OPENMUSE_NODE=local OPENMUSE_FILES_ONLY=true
-export OPENMUSE_DEVICE_WORKSPACE="$OPENMUSE_DATA_DIR/work"
+if [[ "${ZIVORA_DEVICE_WORKSPACE:-0}" == 1 ]]; then
+  export OPENMUSE_NODE=device OPENMUSE_FILES_ONLY=false
+  export OPENMUSE_DEVICE_WORKSPACE="${ZIVORA_DEVICE_PATH:?Specify the paired device workspace path}"
+  mkdir -p "$OPENMUSE_DATA_DIR"
+else
+  export OPENMUSE_NODE=local OPENMUSE_FILES_ONLY=true
+  export OPENMUSE_DEVICE_WORKSPACE="$OPENMUSE_DATA_DIR/work"
+  mkdir -p "$OPENMUSE_DEVICE_WORKSPACE"
+fi
 export OPENMUSE_WEB_DIR="${OPENMUSE_WEB_DIR:-$PWD/web}" PYTHONPATH="$PWD:$PWD/server"
 export OPENMUSE_DEMO_OPEN=1 OPENMUSE_DEMO_EMAIL=local@example.test
-mkdir -p "$OPENMUSE_DEVICE_WORKSPACE"
 PY="${PYTHON_BIN:-$PWD/.venv/bin/python}"
 cd server
 "$PY" - <<'LOCAL'

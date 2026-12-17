@@ -5,7 +5,7 @@ import time
 from typing import Any
 from collections import defaultdict, deque
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from work_agent_sdk import Device
 
@@ -93,6 +93,61 @@ async def demo_login():
     if found is None:
         raise HTTPException(404, "Demo account is not configured")
     return {"token": issue_token(found[0]), **me(found[0])}
+
+
+class HandsetClaim(BaseModel):
+    code: str = Field(pattern=r"^[0-9]{9}$")
+
+
+def _handset_routes(port: int) -> dict[str, str]:
+    """Read addresses announced by gateways serving this desktop port only."""
+    import re
+    from pathlib import Path
+
+    if os.name != "posix":
+        return {}
+    import fcntl
+
+    routes = {}
+    for mode, suffix in (("lan", ".local"), ("private", ".ts.net")):
+        path = Path.home() / ".zivora" / "wireless" / f"route-{port}-{mode}"
+        try:
+            with path.open() as stream:
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    address = stream.read(300).strip()
+                    host, _, number = address.rpartition(":")
+                    if (re.fullmatch(r"[a-z0-9.-]+", host) and host.endswith(suffix)
+                            and re.fullmatch(r"[0-9]{1,5}", number) and 0 < int(number) <= 65535):
+                        routes[mode] = address
+        except (OSError, UnicodeError):
+            continue
+    return routes
+
+
+@router.post("/auth/handset-code")
+async def handset_code(request: Request, response: Response, user: User = CurrentUser):
+    response.headers["Cache-Control"] = "no-store"
+    token = request_token(request)
+    if not token or not request.headers.get("authorization"):
+        raise HTTPException(401, "请从当前电脑工作区连接手机")
+    server = request.scope.get("server")
+    routes = _handset_routes(server[1]) if server and server[1] else {}
+    return {"code": app_state().db.issue_handset_code(user.id, token_digest(token)),
+            "account": user.name, "routes": routes}
+
+
+@router.post("/auth/handset-claim")
+async def handset_claim(body: HandsetClaim, response: Response):
+    _throttle("handset-claim")
+    db = app_state().db
+    owner = db.claim_handset_code(body.code)
+    user = db.user(owner) if owner is not None else None
+    if user is None:
+        raise HTTPException(403, "请在电脑上重新生成配对码")
+    response.headers["Cache-Control"] = "no-store"
+    return {"token": issue_token(user), **me(user)}
 
 
 @router.post("/auth/logout")

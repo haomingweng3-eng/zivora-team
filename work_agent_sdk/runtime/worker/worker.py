@@ -541,6 +541,14 @@ class SessionWorker:
             if task is not None:
                 await asyncio.wait([task])
 
+            if everything:
+                # Keep the pump held until previously queued work is cancelled.
+                async with self.queue_lock:
+                    discarded = await self.core.store.clear_queue(self.session_id)
+                for item in discarded:
+                    self._deliver_result(f"item:{item.id}", TurnResult(status="cancelled"))
+                if discarded:
+                    await self.publish_queue()
             await self.end_parked("stopped")
             await self.lifecycle.notify("session_stopped", await self.session_ref(), everything)
 

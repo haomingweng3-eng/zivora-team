@@ -193,10 +193,11 @@ async def control(websocket: WebSocket):
             if on_computer or attempt or not online(user):
                 reason = str(error) if isinstance(error, LiveViewError) else "工作电脑连接中断，请重试。"
                 with contextlib.suppress(Exception):
-                    await websocket.send_json({"type": "closed", "reason": reason})
+                    await websocket.send_json({"type": "closed", "reason": reason, "retryable": watching and online(user)})
                     await websocket.close()
                 return
             await websocket.send_json({"type": "phase", "phase": "reconnecting_browser"})
+            await asyncio.sleep(0.4)
 
     async def open_tab() -> None:
         context = await resource.browser_context()
@@ -243,7 +244,10 @@ async def control(websocket: WebSocket):
         first = True
         while True:
             try:
-                frame = await asyncio.wait_for(frames.__anext__(), 30 if first else 120)
+                # CDP emits only when the page changes. After the first frame,
+                # browser.follow monitors the actual transport and tab lifecycle.
+                timeout = 30 if first else (120 if on_computer else None)
+                frame = await asyncio.wait_for(frames.__anext__(), timeout)
             except StopAsyncIteration:
                 return
             except TimeoutError:
@@ -306,6 +310,8 @@ async def control(websocket: WebSocket):
             if kind == "ping":
                 if on_computer and not watching:
                     await resource.keep_control()
+                # A static page may produce no new image for minutes.
+                await websocket.send_json({"type": "pong"})
                 continue
             if kind != "input":
                 continue

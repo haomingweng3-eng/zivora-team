@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from work_agent_sdk.core.messages import AssistantMessage, TextPart, ToolCall, ToolResultMessage, UserMessage
 from work_agent_sdk.models.call import ToolCall as CallModel
@@ -10,20 +11,18 @@ from work_agent_sdk.runtime.turn.view import model_view
 from work_agent_sdk.runtime.worker.state import SessionState
 
 
-class _FakeApi:
-    def __init__(self, root: str) -> None:
-        self.root = root
-
-    def files(self, name: str) -> Path:
-        return Path(self.root) / name
-
-
 class DynamicContextOffloadTest(unittest.IsolatedAsyncioTestCase):
     async def test_large_tool_text_offloads_to_file_with_head_and_tail(self):
         with tempfile.TemporaryDirectory() as tmp:
             step = object.__new__(ToolStep)
-            step.worker = SimpleNamespace(api=_FakeApi(tmp))
-            ctx = SimpleNamespace(api=_FakeApi(tmp))
+            async def write(path, data):
+                dest = Path(tmp) / "workspace" / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+
+            workspace = SimpleNamespace(files=SimpleNamespace(write=write))
+            ctx = SimpleNamespace(root_id="session", has_resource=lambda name: name == "workspace",
+                                  resource=AsyncMock(return_value=workspace))
             call = CallModel(id="call_1234567890", name="browser_get_page_text", args={})
             big_text = ("HEAD_LINE\n" * 600) + ("MIDDLE_SECRET_999\n" * 600) + ("TAIL_LINE\n" * 600)
 
@@ -33,7 +32,8 @@ class DynamicContextOffloadTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("HEAD_LINE", compacted)
             self.assertIn("TAIL_LINE", compacted)
             self.assertNotIn("MIDDLE_SECRET_999", compacted)
-            saved = Path(tmp) / "workspace" / ".tool-outputs" / "browser_get_page_text_call_1234567890.txt"
+            saved, = (Path(tmp) / "workspace" / ".tool-outputs" / "session").glob("*.txt")
+            self.assertIn(saved.name, compacted)
             self.assertTrue(saved.exists())
             self.assertEqual(saved.read_text(encoding="utf-8"), big_text)
 
@@ -62,7 +62,7 @@ class DynamicContextOffloadTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("compacted older tool output", by_call["c3"].content[0].text)
         self.assertEqual(len(tr1.content[0].text), 3000 + len("OLD_HEAD  OLD_TAIL"))
 
-    def test_discovery_prewarms_matching_chinese_intent_without_exposing_unrelated(self):
+    def test_discovery_loads_only_selected_tools_for_current_turn(self):
         from openmuse.discovery import Discovery
         fake_weather = SimpleNamespace(name="weather_report", requires=())
         fake_flight = SimpleNamespace(name="search_flights", requires=())
@@ -77,7 +77,16 @@ class DynamicContextOffloadTest(unittest.IsolatedAsyncioTestCase):
             tools=[{"name": "weather_report"}, {"name": "search_flights"}, {"name": "draft_email"}, {"name": "recall_past"}],
             system="",
         )
-        disc.select(req, user=SimpleNamespace(settings={}), turn_id="t1")
+        with patch.object(disc.connected, "groups", return_value=[]):
+            user = SimpleNamespace(id=1, settings={})
+            available = req.tools.copy()
+            disc.select(req, user=user, turn_id="t1")
+            self.assertEqual([t["name"] for t in req.tools], ["recall_past"])
+            for turn, tools in (("t0", ["draft_email"]), ("t1", ["weather_report", "search_flights"])):
+                req.messages.append(ToolResultMessage(turn_id=turn, tool_call_id=turn,
+                                    tool_name=disc.search.name, loaded_tools=tools))
+            req.tools = available
+            disc.select(req, user=user, turn_id="t1")
         names = {t["name"] for t in req.tools}
         self.assertEqual(names, {"weather_report", "search_flights", "recall_past"})
 

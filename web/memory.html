@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>记忆 · Grok Bot</title>
+<title>记忆 · Zivora</title>
 <style>
   :root{
     --bg:#0e0e0e; --pane:#161616; --card:#1f1f1f; --line:#2a2a2a;
@@ -37,7 +37,7 @@
 </head>
 <body>
 <header>
-  <a class="back" href="/grok/">←</a>
+  <a class="back" href="/">←</a>
   <h1>记忆</h1>
   <span class="sub">按 Bot 分日期</span>
   <a class="back" href="/skills.html">技能 →</a>
@@ -47,7 +47,7 @@
 <script>
 const tokenKey = 'orca.next.token';
 async function getToken(){
-  let token = sessionStorage.getItem(tokenKey);
+  let token = sessionStorage.getItem(tokenKey) || localStorage.getItem('orca.cached.token');
   if (token) return token;
   try {
     const r = await fetch('/api/auth/demo', {method:'POST'});
@@ -110,7 +110,7 @@ function section(title, items, extra){
 (async () => {
   const app = document.getElementById('app');
   const token = await getToken();
-  if (!token){ app.innerHTML = '<div class="empty">请先打开 /grok/ 完成登录</div>'; return; }
+  if (!token){ app.innerHTML = '<div class="empty">请先在 Zivora 连接你的工作区</div>'; return; }
   let bots = [], me;
   try {
     [me, {bots}] = await Promise.all([api('/api/me', token), api('/api/bots', token)]);

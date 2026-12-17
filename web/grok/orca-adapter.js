@@ -8,6 +8,12 @@
   const accepted = new Map();
   const noncesByMessage = new Map();
   const pendingSends = new Map();
+  const sendKey = (agentId, nonce) => JSON.stringify([account?.user?.id, agentId, nonce]);
+  function rememberEcho(id, nonce) {
+    if (!id || !nonce) return;
+    noncesByMessage.set(id, nonce);
+    if (noncesByMessage.size > 1024) noncesByMessage.delete(noncesByMessage.keys().next().value);
+  }
   const fileNames = new Map();
   const pendingRequests = new Map();
   const retiredTitles = /^(?:new chat|新对话|桥接验收|QQ邮箱接管验收|对话体验验收|只读画面真实工作会话|网页联调助手|卧推讨论|bench(?:\b|-)|park bench\b|steer[ -]test|quiet-test|blockme|m1-test|policy-test|pathlib\s*(?:复现|复制)|(?:Python 文档研究|一句话了解我(?:的能力|能帮你什么))$|12306\s*(?:实测|Rail-Inflight Test)|高德地图实测)/i;
@@ -30,14 +36,49 @@
     ['orb', 'blob'], ['diamond', 'square'], ['hexagon', 'hex'],
     ['drop', 'teardrop'], ['spark', 'sparkle'], ['circle', 'blob'],
   ]);
+  const handset = sessionStorage.getItem('zivora.handset');
+  const mobileView = () => !!handset || matchMedia('(max-width:640px)').matches;
+  // The paired phone supplies a per-tab identity. Restore it before the very first request.
   let token = sessionStorage.getItem(tokenKey);
+  if (!token) {
+    try {
+      token = localStorage.getItem('orca.cached.token');
+      if (token) sessionStorage.setItem(tokenKey, token);
+    } catch {}
+  }
   let account;
   let getSession;
   let watched, selectedAgentId;
   let selectedHandoff;
   let firstChat;
   let initialSelection = false;
-  let notifications;
+  let notifications, accountRetry, checkingAccount = false, accountDelay = 800;
+  function retryAccount() {
+    if (accountRetry || checkingAccount || document.hidden) return;
+    accountRetry = setTimeout(() => { accountRetry = null; restoreAccount(); }, accountDelay);
+    accountDelay = Math.min(30000, accountDelay * 2);
+  }
+  async function restoreAccount() {
+    if (!account || checkingAccount || document.hidden || notifications?.readyState !== EventSource.CLOSED) return;
+    clearTimeout(accountRetry);
+    accountRetry = null;
+    checkingAccount = true;
+    try {
+      // EventSource conceals the HTTP status. Never loop on an expired or replaced pairing.
+      const response = await request('/api/me');
+      if (response.status === 401 || response.status === 403) return;
+      if (!response.ok) throw new Error('Account unavailable');
+      if ((await response.json()).user?.id !== account.user.id) return;
+      notifications = null;
+      subscribeAccount();
+    } catch {
+      checkingAccount = false;
+      retryAccount();
+    } finally { checkingAccount = false; }
+  }
+  document.addEventListener('visibilitychange', restoreAccount);
+  window.addEventListener('online', restoreAccount);
+  window.addEventListener('pageshow', restoreAccount);
   function subscribeAccount() {
     if (notifications) return;
     const endpoint = url('/api/events');
@@ -45,10 +86,20 @@
     const cursorKey = 'orca.events.cursor.' + account.user.id;
     const cursor = sessionStorage.getItem(cursorKey);
     if (cursor) endpoint.searchParams.set('after', cursor);
-    notifications = new EventSource(endpoint);
-    notifications.onmessage = async event => {
-      const { type } = JSON.parse(event.data);
+    const source = notifications = new EventSource(endpoint);
+    source.onopen = () => { if (notifications === source) accountDelay = 800; };
+    source.onerror = () => {
+      // CONNECTING already has a native retry with Last-Event-ID.
+      if (notifications === source && source.readyState === EventSource.CLOSED) retryAccount();
+    };
+    source.onmessage = async event => {
+      if (notifications !== source) return;
+      const { type, chat_id } = JSON.parse(event.data);
       if (event.lastEventId) sessionStorage.setItem(cursorKey, event.lastEventId);
+      if (type === 'task-stopped' && watched?.chatId === chat_id) {
+        // A different turn may already be active when this notification is replayed.
+        await reconcileActivity(watched);
+      }
       if (type === 'chats' || type === 'hello') {
         try {
           acknowledgeVisible(watched);
@@ -75,15 +126,45 @@
   async function request(path, method = 'GET', body) {
     const headers = new Headers();
     if (token) headers.set('Authorization', 'Bearer ' + token);
+    // Device-bound operations include subroutes such as /schedules/plan.
+    if (handset && /^\/api\/(?:chats|handset|schedules)(?:[/?]|$)/.test(path)) {
+      headers.set('X-Zivora-Phone', handset);
+    }
     if (body != null && !(body instanceof FormData)) headers.set('Content-Type', 'application/json');
     return fetch(url(path), { method, headers, signal: AbortSignal.timeout(25000),
       body: body instanceof FormData ? body : JSON.stringify(body) });
   }
 
+  function showConnectionError(error) {
+    if (account || document.getElementById('z-connection')) return;
+    const panel = document.createElement('main');
+    panel.id = 'z-connection';
+    panel.style.cssText = 'position:fixed;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:Canvas;color:CanvasText;color-scheme:light dark;font:16px/1.6 system-ui;z-index:2147483647';
+    const heading = document.createElement('strong');
+    heading.textContent = '知意而行 · Zivora';
+    const message = document.createElement('p');
+    message.textContent = error?.name === 'NotAllowedError'
+      ? (handset ? '连接已过期，请返回手机设置页重新配对。' : '连接已过期，请重新打开你的工作区。')
+      : '暂时连不上工作区，稍后再试。';
+    const retry = document.createElement('button');
+    retry.textContent = '重新连接';
+    retry.style.cssText = 'background:#1572d4;color:white;font:inherit;min-height:48px;border-radius:24px;border:0;padding:0 24px;justify-self:center;cursor:pointer';
+    retry.onclick = () => location.reload();
+    panel.append(heading, message, retry);
+    document.body.append(panel);
+    for (const id of ['root', 'sand-boot-shell']) {
+      document.getElementById(id)?.style.setProperty('display', 'none', 'important');
+    }
+    retry.focus();
+  }
+
   function session() {
     return getSession ??= (async () => {
       let response = token && await request('/api/me');
-      if (!response || response.status === 401) {
+      if (response?.status === 401) {
+        throw new DOMException('连接已过期', 'NotAllowedError');
+      }
+      if (!response) {
         response = await request('/api/auth/demo', 'POST');
         if (!response.ok) throw new Error('Orca account is unavailable');
         const login = await response.json();
@@ -94,6 +175,13 @@
       }
       if (!response.ok) throw new Error('Orca account is unavailable');
       account = await response.json();
+      const panel = document.getElementById('z-connection');
+      if (panel) {
+        panel.remove();
+        for (const id of ['root', 'sand-boot-shell']) {
+          document.getElementById(id)?.style.removeProperty('display');
+        }
+      }
       subscribeAccount();
       return account;
     })().catch(error => { getSession = undefined; throw error; });
@@ -122,10 +210,20 @@
     await session();
     const call = async () => {
       const response = await request(path, method, body);
-      if (!response.ok) throw new Error(`Orca ${method ?? 'GET'} failed (${response.status})`);
+      if (!response.ok) {
+        const error = new Error(`Orca ${method ?? 'GET'} failed (${response.status})`);
+        error.status = response.status;
+        throw error;
+      }
       return response.json();
     };
     return NETWORK_RETRY(method) ? withRetry(call, 3, 400) : call();
+  }
+
+  // Same nonce after renderer reload => same submission in this session.
+  async function receiptId(nonce) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(nonce));
+    return Array.from(new Uint8Array(digest, 0, 16), v => v.toString(16).padStart(2, '0')).join('');
   }
 
   const chatPath = id => '/api/chats/' + encodeURIComponent(id);
@@ -179,13 +277,15 @@
   async function roster() {
     const [{ bots }, { chats }] = await Promise.all([json('/api/bots'), json('/api/chats')]);
     const included = new Set(chats.map(chat => chat.bot_id));
-    const named = chats.filter(chat => !retiredTitles.test(chat.title) &&
-      (chat.preview || bots.some(bot => bot.id === chat.bot_id && bot.name === chat.title)));
-    named.sort((a, b) =>
-      Number(b.bot_id?.startsWith('bot_guide_')) - Number(a.bot_id?.startsWith('bot_guide_')) ||
-      Number(b.proactive_unread) - Number(a.proactive_unread));
-    const visible = named;
-    firstChat = visible.find(chat=>chat.id===new URLSearchParams(location.search).get("appearance")) ?? visible.find(chat => chat.preview && !chat.bot_id?.startsWith('bot_guide_') && !chat.preview.startsWith('You: ')) ??
+    const named = chats.filter(chat => chat.title?.trim() && !retiredTitles.test(chat.title));
+    const resume = new URLSearchParams(location.search).get('appearance') ||
+      (handset && localStorage.getItem('zivora.active.'+account.user.id));
+    // Keep the restored chat and new reports reachable even when the sidebar is virtualized.
+    const visible = named.sort((a,b) =>
+      Number(b.id===resume && !initialSelection) - Number(a.id===resume && !initialSelection) ||
+      Number(b.proactive_unread) - Number(a.proactive_unread) ||
+      b.updated_at - a.updated_at);
+    firstChat = visible.find(chat=>chat.id===resume) ?? visible.find(chat => chat.preview && !chat.bot_id?.startsWith('bot_guide_') && !chat.preview.startsWith('You: ')) ??
       visible.find(chat => chat.preview) ?? visible[0];
     const rows = [
       ...visible.map(chat => toAgent(chat.id, chat.title, chat, bots.find(bot => bot.id === chat.bot_id))),
@@ -207,6 +307,7 @@
     }
     initialSelection = true;
     presentWorkspace.disconnect();
+    if (mobileView()) requestAnimationFrame(verifyVisibleTurn);
   });
   presentWorkspace.observe(document.documentElement, { childList: true, subtree: true });
 
@@ -338,21 +439,112 @@
 
   function workSteps(messages) {
     const turns=new Map();
+    let segment='';
     for(const m of messages) {
+      // A mid-task correction starts a new visible exchange, even within the same SDK turn.
+      if(m.role==='user' && !m.superseded) segment=m.id;
       if (!m.turn_id || m.superseded || m.role!=='assistant' || m.status!=='completed' || m.error || !m.text || m.proactive) continue;
       if(m.stop_reason==='tool_use' && m.tool_calls?.length) {
-        if(!turns.has(m.turn_id)) turns.set(m.turn_id,[]);
-        turns.get(m.turn_id).push(m);
+        const key=m.turn_id+'/'+segment;
+        if(!turns.has(key)) turns.set(key,[]);
+        turns.get(key).push(m);
       }
     }
     return turns;
   }
+  // Fold successful reports only after a final reply. Keep delivered files accessible.
+  // A steering message can share its SDK turn with several earlier assignments.
+  function reportGroups(messages) {
+    const byTurn = new Map(), requests = new Map(), groups = new Map(), folded = new Set();
+    const prompts = new Set();
+    let latestUser;
+    for (const m of messages) {
+      if (m.superseded) continue;
+      if (m.role === 'user') {
+        latestUser = m.id;
+        prompts.add(m.id);
+      }
+      const parent = m.room_request_id;
+      if (m.room_completed && prompts.has(parent) && parent !== latestUser &&
+          m.text && !m.error && !m.room_blocked_request && !m.files?.length) {
+        const key = 'room:' + parent;
+        if (!groups.has(key)) groups.set(key, {anchor:parent, reports:[[]], versions:[parent], room:true});
+        groups.get(key).reports[0].push(m);
+        folded.add(m.id);
+        continue;
+      }
+      if (m.role === 'user' && m.turn_id) {
+        byTurn.set(m.id, m.turn_id);
+        if(!requests.has(m.turn_id))requests.set(m.turn_id,[]);
+        requests.get(m.turn_id).push(m.id);
+      } else if (m.foldable_report && m.text && byTurn.has(m.request_message_id)) {
+        const turn = byTurn.get(m.request_message_id);
+        if (!groups.has(turn)) groups.set(turn, { batches: new Map() });
+        const batches = groups.get(turn).batches;
+        if (!batches.has(m.request_message_id)) batches.set(m.request_message_id, []);
+        batches.get(m.request_message_id).push(m);
+      } else if (m.role === 'assistant' && !m.proactive && m.text && !m.error &&
+                 m.status === 'completed' && ['stop','end_turn'].includes(m.stop_reason) && groups.has(m.turn_id)) {
+        const group = groups.get(m.turn_id);
+        group.anchor = m.id;
+        const order = requests.get(m.turn_id);
+        group.reports = order.filter(id=>group.batches.has(id)).map(id=>group.batches.get(id).slice());
+        group.versions = order.slice();
+        for (const batch of group.reports) for (const report of batch) folded.add(report.id);
+      }
+    }
+    return { folded, groups };
+  }
+
+  function roomBlockers(messages) {
+    const blockedRooms = new Map();
+    for (const m of messages) {
+      if (!m.room_blocked_request || !m.author || !m.text || m.superseded || m.files?.length) continue;
+      const key = JSON.stringify([m.room_blocked_request, m.text, m.request_message_id || null]);
+      if (!blockedRooms.has(key)) blockedRooms.set(key, []);
+      blockedRooms.get(key).push(m);
+    }
+    return blockedRooms;
+  }
+
   function transcript(snapshot, artifacts) {
     const grouped=workSteps(snapshot.messages ?? []);
-    const folded=new Set([...grouped.values()].flatMap(steps=>steps.slice(1).map(m=>m.id)));
+    const reports=reportGroups(snapshot.messages ?? []);
+    const latestDraft = new Map();
+    for (const m of snapshot.messages ?? []) {
+      if (m.kind === 'openmuse.email_draft' && m.data?.groupId) latestDraft.set(m.data.groupId, m.id);
+    }
+    // Only identical, result-free blockers for the same room request can share a line.
+    const blockedRooms = roomBlockers(snapshot.messages ?? []);
+    const sharedBlockers = new Map();
+    for (const batch of blockedRooms.values()) {
+      if (batch.length < 2) continue;
+      sharedBlockers.set(batch[0].id, batch.map(m => m.author).join('、'));
+      for (const extra of batch.slice(1)) reports.folded.add(extra.id);
+    }
+    const folded=new Set([...grouped.values()].flatMap(steps=>steps.slice(1,-1).map(m=>m.id)));
     const entries = [];
     const seen = new Set();
     const pageTurns = new Set();
+    const byFile = new Map(artifacts.map(f=>[f.id,f]));
+    const reportFiles = new Map();
+    for(const group of reports.groups.values()){
+      if(!group.anchor)continue;
+      const files=group.reports.flat().flatMap(m=>m.files??[]);
+      const replaced=new Set(files.map(f=>byFile.get(f.id)?.parent_id??f.parent_id).filter(Boolean));
+      // A coordinator may already have published a byte-identical revision of the same peer output.
+      for(const revision of artifacts){
+        if(!revision.digest || !files.some(f=>f.id===revision.parent_id))continue;
+        replaced.add(revision.parent_id);
+        for(const f of files){
+          const peer=byFile.get(f.id);
+          if(peer && peer.id!==revision.id && peer.name===byFile.get(revision.parent_id)?.name &&
+              peer.digest===revision.digest && peer.mime===revision.mime)replaced.add(f.id);
+        }
+      }
+      for(const f of files)if(replaced.has(f.id))seen.add(f.id);
+      reportFiles.set(group.anchor,files);
+    }
     const attach = (file, time, messageId) => {
       if (!file?.id || !file.name) return;
       const page = /^page_[a-f0-9]+$/.test(file.id);
@@ -362,7 +554,7 @@
       entries.push(fileEntry(file, time, page && messageId ? messageId : file.id));
     };
     for (const message of snapshot.messages ?? []) {
-      if (message.superseded) continue;
+      if (message.superseded || reports.folded.has(message.id)) continue;
       const timestampMs = (message.created_at ?? Date.now() / 1000) * 1000;
       if (message.kind === 'openmuse.choice' && message.data?.skipped) {
         entries.push({kind:'send-message', id:message.id, timestampMs, widgetDismissed:true,
@@ -393,6 +585,7 @@
       }
       if (message.kind === 'openmuse.email_draft' && message.data?.draft) {
         const data = message.data;
+        if (data.groupId && latestDraft.get(data.groupId) !== message.id && data.status === 'editable') continue;
         const status = data.status && data.status !== 'editable' ? data.status : undefined;
         entries.push({ kind: 'send-message', id: message.id, timestampMs,
           message: { type: 'email-draft', draft: data.draft, groupId: data.groupId },
@@ -419,8 +612,9 @@
       if (!folded.has(message.id) && message.text && ['user', 'assistant'].includes(message.role)) {
         if (message.role === 'assistant' && message.status === 'completed' && !message.error) {
           entries.push({ kind: 'send-message', id: message.id, timestampMs,
-            message: { type: 'text', content: message.text },
-            ...(message.proactive && message.author && { author: { kind: 'agent', id: 'peer:' + message.author, name: message.author } }) });
+            message: { type: 'text', content: sharedBlockers.has(message.id)
+              ? sharedBlockers.get(message.id) + '暂时无法继续。' + message.text : (message.earlier_request ? '按此前要求 · ' : '') + message.text },
+            ...(!sharedBlockers.has(message.id) && message.proactive && message.author && !message.id?.startsWith("summary_") && { author: { kind: 'agent', id: 'peer:' + message.author, name: message.author } }) });
         } else {
           const clientNonce = noncesByMessage.get(message.id);
           entries.push({ kind: 'message', id: message.id, role: message.role, content: message.text, timestampMs,
@@ -436,8 +630,15 @@
         }
         attach(message.data, timestampMs, message.id);
       }
-      for (const file of message.files ?? []) attach(file, timestampMs);
-      for (const image of message.images ?? []) attach({ id: image.id, name: '图片.' + (image.mime?.split('/')[1] ?? 'png') }, timestampMs);
+      // A user can explicitly refer to a previously delivered snapshot again.
+      const userAttachment = file => {
+        if (message.role === 'user' && file?.id && file.name && seen.has(file.id))
+          entries.push(fileEntry(file, timestampMs, message.id + '-' + file.id));
+        else attach(file, timestampMs);
+      };
+      for (const file of message.files ?? []) userAttachment(file);
+      for (const f of reportFiles.get(message.id) ?? []) attach(byFile.get(f.id)??f, timestampMs+1);
+      for (const image of message.images ?? []) userAttachment({ id: image.id, name: '图片.' + (image.mime?.split('/')[1] ?? 'png') });
     }
     for (const file of artifacts) attach(file, (file.created_at ?? Date.now() / 1000) * 1000);
     for (const request of snapshot.requests ?? []) {
@@ -458,7 +659,7 @@
 
   async function readTranscript(id, artifacts) {
     if (!id) return { entries: [], nextBeforeSeq: null };
-    if (watched?.chatId === id) return watched.initial;
+    if (watched?.chatId === id) return watched.ready ? currentTranscript(watched) : watched.initial;
     const source = await openStream(id);
     return new Promise((resolve, reject) => {
       source.onmessage = event => {
@@ -632,7 +833,12 @@
   }
 
   function publishTranscript(current) {
-    if (watched === current) syncTide();
+    if (current.pendingFrame) {
+      cancelAnimationFrame(current.pendingFrame);
+      current.pendingFrame = null;
+    }
+    if (watched !== current) return;
+    syncTide();
     const state = currentTranscript(current);
     publish('transcript', { type: 'snapshot', activeAgentId: current.agentId, entries: state.entries });
   }
@@ -876,11 +1082,30 @@
     try { current.source?.close(); } catch {}
     watched = null;
     syncTide();
-    setTimeout(() => { if (!watched) watch(agentId, chatId).catch(() => {}); }, 400);
+    const reconnect = async delay => {
+      if (watched || selectedAgentId !== agentId) return;
+      try {
+        await watch(agentId, chatId);
+        // No UI caller is waiting for this new initial transcript.
+        if (watched?.chatId === chatId && watched.ready) publishTranscript(watched);
+      } catch {
+        setTimeout(() => reconnect(Math.min(10000, delay * 2)), delay);
+      }
+    };
+    setTimeout(() => reconnect(800), 400);
   }
 
   function setActivity(current, phase, activity) {
     if (new URLSearchParams(location.search).has('debug')) console.info('[orca] setActivity', current.phase, '->', phase, (activity && activity.text) || '');
+    // Keep the task description readable through the immediate set_status tool return.
+    if (phase==='thinking' && current.phase==='working' && current.activity?._tool==='set_status'
+        && Date.now()-current.activityStartedAt < 6000) {
+      activity=current.activity;
+    }
+    if (watched === current) {
+      document.documentElement.toggleAttribute('data-orca-settled',
+        ['completed','error','rejected','cancelled','stopped','idle','interrupted'].includes(phase));
+    }
     const wasRunning = ['thinking', 'working', 'streaming'].includes(current.phase);
     if (wasRunning && phase === 'idle' && current.source?.readyState === EventSource.OPEN) {
       const count = current.eventCount;
@@ -959,11 +1184,24 @@
     } else {
       setActivity(current, data.state ?? 'idle');
     }
+    if (data.state==='interrupted' && data.turn_id) {
+      showFailure(current, 'error-'+data.turn_id, '上次处理中断了，已保存对话和进度。');
+      return;
+    }
     if (data.error || ['error', 'rejected'].includes(data.state)) {
       if (['step_budget','time_budget'].includes(data.error?.code) ||
           /处理步数已用完|这轮处理时间到了/.test(data.error?.message ?? '')) return; // Already reported in the brief.
       const exhausted = ['insufficient_balance', 'insufficient_quota'].includes(data.error?.code) ||
         /402 Payment Required|insufficient (balance|quota)|余额不足|额度不足/i.test(data.error?.message ?? '');
+      const messages=[...current.messages.values()];
+      const last=messages.findLast(m=>m.role==='user' && !m.superseded && m.turn_id===data.turn_id);
+      const priorWork=last && messages.some(m=>m.files?.length && m.request_message_id &&
+        m.request_message_id!==last.id && messages.some(u=>u.id===m.request_message_id && u.turn_id===data.turn_id));
+      if(exhausted && priorWork){
+        showFailure(current, 'error-' + data.turn_id,
+          '模型额度不足，最新要求已保存。前面的文件按旧要求生成，请先别用。恢复后可以在这里继续。');
+        return;
+      }
       showFailure(current, 'error-' + (data.turn_id ?? current.chatId), exhausted
         ? '模型额度不足，这条消息已保存。'
         : data.state === 'rejected' ? '这条请求被安全规则拦截。' : '这轮没能完成，你的消息已保存，可以重试。');
@@ -983,9 +1221,9 @@
       current.workers.clear();
       for (const worker of status.workers) {
         const peer = worker.name || '助手';
-        const progress = { queued: '正在联系' + peer, running: peer + '正在处理', settled: '正在接收' + peer + '的结果' };
+        const progress = { summarizing: '正在汇总伙伴的结果', queued: '正在联系' + peer, running: peer + '正在处理', settled: '正在接收' + peer + '的结果' };
         current.workers.set(worker.id, worker.agent === 'peer' ? progress[worker.activity]
-          : worker.agent === 'workspace_worker' ? '正在工作电脑上处理任务' : '正在等待助手返回结果');
+          : worker.agent === 'workspace_worker' ? (worker.progress || '正在工作电脑上处理任务') : '正在等待助手返回结果');
       }
     }
     if (Array.isArray(status.requests)) {
@@ -1063,8 +1301,18 @@
   function syncTide(mode = tideMode(watched)) {
     const dock = document.querySelector('main.sand-chat .sand-chat-input-dock');
     if (!dock) return;
+    const stopped = ['stopped','cancelled','interrupted'].includes(watched?.phase);
+    let notice = dock.querySelector('.z-stopped');
+    if (stopped && !notice) {
+      notice = document.createElement('div');
+      notice.className = 'z-stopped';
+      notice.setAttribute('role','status');
+      notice.textContent = '已停止';
+      dock.prepend(notice);
+    } else if (!stopped) notice?.remove();
     let line = dock.querySelector('.zivora-tide');
     if (!mode) {
+      document.documentElement.removeAttribute("data-phone-request");
       if (line && !line.hidden) line.hidden = true;
       return;
     }
@@ -1081,6 +1329,8 @@
       line.append(mark,status,document.createElement('span'));
       dock.prepend(line);
     }
+    if (handset) document.documentElement.toggleAttribute('data-phone-request',
+      [...watched.requests.values()].some(r => r.type === 'PhoneRequest'));
     const count = watched.requests.size || watched.workers.size;
     let label = mode === 'background' ? '后台处理中' : mode === 'thinking' ? '思考中' :
       mode === 'streaming' ? '正在回复' : watched.activity?.text || '正在执行';
@@ -1088,6 +1338,48 @@
       const type = watched.requests.size === 1 ? watched.requests.values().next().value.type : null;
       label = tideLabels.get(type) ?? '等你处理';
     }
+    const phone = handset && [...watched.requests.values()].find(r=>r.type==='PhoneRequest');
+    let stop = line.querySelector('.z-stop');
+    if (!stop) {
+      stop = document.createElement('button');
+      stop.type = 'button';
+      stop.className = 'z-stop';
+      stop.textContent = '停止';
+      stop.setAttribute('aria-label', '停止当前任务');
+      line.insertBefore(stop, line.lastChild);
+    }
+    const current = watched;
+    stop.disabled = !!current.stopping;
+    if (stop.textContent !== (current.stopping ? '停止中' : '停止'))
+      stop.textContent = current.stopping ? '停止中' : '停止';
+    stop.onclick = async () => {
+      if (watched !== current || current.stopping || !tideMode(current)) return;
+      current.stopping = true;
+      syncTide();
+      try {
+        await json(chatPath(current.chatId) + '/stop', 'POST');
+        if (watched === current) await reconcileActivity(current);
+      } catch {
+        if (watched === current) showFailure(current, 'stop-' + Date.now(), '还没确认任务已停止，请核对进度。');
+      } finally {
+        current.stopping = false;
+        if (watched === current) syncTide();
+      }
+    };
+    let action = line.querySelector('button:not(.z-stop)');
+    if (phone) {
+      label = phone.data?.source === 'mobile_use' ? '需要你确认手机操作' : '手机上有待处理的请求';
+      if (!action) {
+        action = document.createElement('button');
+        action.type = 'button';
+        action.textContent = '查看';
+        action.onclick = () => {
+          const chat = window.orcaRenderer.pendingPhoneChat();
+          if (chat) location.href = 'zivora-phone://permissions?chat=' + encodeURIComponent(chat);
+        };
+        line.insertBefore(action, stop);
+      }
+    } else action?.remove();
     const extra = count > 1 ? '· ' + count + ' 项' : '';
     if (line.dataset.mode !== mode) line.dataset.mode = mode;
     const status=line.querySelector('[role=status]');
@@ -1225,10 +1517,232 @@
     }
   }
 
+  function syncRoomRetries(current) {
+    if (!current?.messages || !agents.get(current.agentId)?.chat?.is_group) return;
+    const messages = [...current.messages.values()];
+    const latest = messages.findLast(m => m.role === 'user' && !m.superseded);
+    const retried = new Set(messages.filter(m => m.job_id?.startsWith('room_retry_')).map(m => m.request_message_id));
+    const batches = roomBlockers(messages);
+    const live = new Set();
+    for (const batch of batches.values()) {
+      if (batch[0].room_blocked_request !== latest?.id) continue;
+      const row = document.querySelector('[data-row-key^="'+CSS.escape(batch[0].id)+'@"] .sand-message-block');
+      if (!row) continue;
+      for (const m of batch) {
+        if (retried.has(m.job_id)) continue;
+        live.add(m.job_id);
+        if (row.querySelector('[data-room-retry="'+CSS.escape(m.job_id)+'"]')) continue;
+        const box=document.createElement('div');
+        box.className='z-resume';
+        box.dataset.roomRetry=m.job_id;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent='重试 · '+m.author;
+        button.onclick=async()=>{
+          if (watched!==current || button.disabled) return;
+          button.disabled=true;
+          try {
+            const result=await json(chatPath(current.chatId)+'/room-retry/'+encodeURIComponent(m.job_id),'POST',{});
+            button.textContent=result.replayed?'已交办，请查看进度':'已交给'+m.author;
+          } catch(error) {
+            if (error.status===409) button.textContent='分工有变化，请核对最新进度';
+            else {button.disabled=false;button.textContent='重新确认 · '+m.author;}
+          }
+        };
+        box.append(button);
+        row.append(box);
+      }
+    }
+    for (const box of document.querySelectorAll('[data-room-retry]')) {
+      if (!live.has(box.dataset.roomRetry)) box.remove();
+    }
+  }
+
+  function syncResume(current) {
+    const notice=current?.notice;
+    if(!notice?.id?.startsWith('error-'))return;
+    const row=document.querySelector('[data-row-key^="'+CSS.escape(notice.id)+'@"] .sand-message-block');
+    if(!row || row.querySelector('.z-resume'))return;
+    if(!notice.context){
+      notice.context=json(chatPath(current.chatId)+'/resume')
+        .then(({pending})=>{
+          if(watched!==current || current.notice!==notice || !pending ||
+             notice.id!=='error-'+pending.turn_id)return;
+          notice.pending=pending;
+          syncResume(current);
+        }).catch(()=>{notice.context=null});
+      return;
+    }
+    const task=notice.pending;
+    if(!task)return;
+    const box=document.createElement('div');
+    box.className='z-resume';
+    const review=document.createElement('details');
+    const summary=document.createElement('summary');
+    const older=task.reports.filter(r=>r.request_id!==(task.basis_request_id||task.request_id)).length;
+    summary.textContent=older?'查看最新要求和已有回报':'查看上次要求';
+    review.append(summary);
+    const detail=document.createElement('p');
+    detail.textContent=task.latest||'附件和要求保留在原对话中。';
+    review.append(detail);
+    if(task.reports.length){
+      const outcomes={completed:'已完成',partial:'部分完成',blocked:'遇到阻碍',cancelled:'已取消'};
+      for(const report of task.reports){
+        const evidence=document.createElement('p');
+        const earlier=report.request_id!==(task.basis_request_id||task.request_id);
+        const state=report.state==='delivery_failed'?'回报未送达':report.state==='cancelled'?'已取消':
+          outcomes[report.outcome]||'待核对';
+        const files=report.file_ids?.length;
+        evidence.textContent=[report.partner||'伙伴',earlier?'按先前要求':'',state,
+          files?files+' 个文件':''].filter(Boolean).join(' · ');
+        review.append(evidence);
+      }
+      if(older){
+        const note=document.createElement('p');
+        note.textContent='继续时会先核对哪些结果需要更新。';
+        review.append(note);
+      }
+    }
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent='继续处理';
+    button.onclick=async()=>{
+      if(watched!==current || current.notice!==notice || button.disabled)return;
+      button.disabled=true;
+      button.textContent='正在接续…';
+      try{
+        await json(chatPath(current.chatId)+'/resume','POST',{
+          turn_id:task.turn_id,request_id:task.request_id,client_surface:handset?'mobile':'desktop'
+        });
+        button.textContent='已提交';
+        if(watched===current)reconcileActivity(current);
+      }catch(error){
+        const stale=/\(409\)/.test(error.message);
+        button.textContent=stale?'进度有变化，请查看最新消息':'重新接续';
+        button.disabled=stale;
+        if(stale)reconcileActivity(current);
+      }
+    };
+    box.append(review,button);
+    row.append(box);
+  }
+
+  window.addEventListener('zivora-week-changed',()=>{if(watched) void refreshPlans(watched)});
+  async function refreshPlans(current) {
+    const chat = agents.get(current.agentId)?.chat;
+    if (!chat || chat.is_group || !current.messages.size) return;
+    const stamp = current.planRequest = Symbol();
+    try {
+      const week = await json('/api/memory/week');
+      if (watched !== current || stamp !== current.planRequest) return;
+      current.plans = week.personal_plans.filter(p => p.source_message_id && current.messages.has(p.source_message_id));
+      syncPlanCards();
+    } catch { /* The conversation remains usable while the calendar reconnects. */ }
+  }
+
+  function syncPlanCards() {
+    const messages = [...watched.messages.values()];
+    for (const draft of messages) {
+      if (draft.kind !== 'openmuse.email_draft' || draft.data?.route?.providerIdentifier !== 'local-mailpit') continue;
+      const row = document.querySelector('[data-row-key^="'+CSS.escape(draft.id)+'@"]');
+      for (const button of row?.querySelectorAll('button') ?? []) {
+        if (button.textContent.trim() !== '发送') continue;
+        const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) if (walker.currentNode.textContent.trim()==='发送') {
+          walker.currentNode.textContent='测试投递';
+          button.setAttribute('aria-label','投递到本机测试邮箱');
+          break;
+        }
+      }
+    }
+    const cards = new Map();
+    for (const plan of watched.plans ?? []) {
+      const start = messages.findIndex(m => m.id === plan.source_message_id);
+      if (start < 0) continue;
+      let anchor;
+      for (const m of messages.slice(start + 1)) {
+        if (m.role === 'user') break;
+        if (m.role === 'assistant' && m.text && !m.proactive && m.status === 'completed') anchor = m.id;
+      }
+      if (!anchor) continue;
+      const row = document.querySelector('[data-row-key^="'+CSS.escape(anchor)+'@"] .sand-message-block');
+      if (!row) continue;
+      if (!cards.has(row)) cards.set(row, []);
+      cards.get(row).push(plan);
+    }
+    for (const el of document.querySelectorAll('.z-chat-plans')) if (!cards.has(el.parentNode)) el.remove();
+    for (const [row,plans] of cards) {
+      const old = row.querySelector('.z-chat-plans');
+      const key = JSON.stringify(plans.map(p=>[p.key,p.revision,p.leads]));
+      if (old?.dataset.version === key) continue;
+      const card = document.createElement('button');
+      card.type='button';
+      card.className='z-chat-plans';
+      card.dataset.version=key;
+      const title=document.createElement('strong');
+      title.textContent='本周日程  ›';
+      card.append(title);
+      for (const plan of plans.sort((a,b)=>a.start_at-b.start_at)) {
+        const detail=document.createElement('span');
+        detail.textContent=plan.detail;
+        card.append(detail);
+        const alert=document.createElement('small');
+        alert.textContent=plan.leads?.length ? plan.leads.map(sec=>sec===0?'准时提醒':'提前 '+(sec%86400===0?sec/86400+' 天':sec%3600===0?sec/3600+' 小时':sec/60+' 分钟')+'提醒').join(' · ') : '设置提醒';
+        card.append(alert);
+      }
+      card.onclick=e=>{e.stopPropagation();window.dispatchEvent(new Event('zivora-open-week'))};
+      if (old) old.replaceWith(card); else row.append(card);
+    }
+  }
+
   function syncSteps() {
     if (!watched) return;
-    for (const steps of workSteps(watched.messages.values()).values()) {
-      const row = document.querySelector('[data-row-key^="'+CSS.escape(steps[0].id)+'@"] .sand-message-block');
+    for (const {anchor, reports, versions, room} of reportGroups(watched.messages.values()).groups.values()) {
+      if (!anchor) continue;
+      const nonce = noncesByMessage.get(anchor);
+      const row = document.querySelector('[data-row-key^="'+CSS.escape(anchor)+'@"] .sand-message-block') ||
+        (nonce && document.querySelector('[data-row-key="nonce:'+CSS.escape(nonce)+'"] .sand-message-block'));
+      if (!row) continue;
+      const old = row.querySelector('.z-reports');
+      const ids = reports.flat().map(r => r.id).join(' ');
+      if (old?.dataset.reports === ids) continue;
+      const fold = document.createElement('details');
+      fold.className = 'z-steps z-reports';
+      const title = document.createElement('summary');
+      fold.dataset.reports = ids;
+      fold.open = old?.open || false;
+      title.textContent = (room ? '查看此前提问的回复 · ' : '查看伙伴核对记录 · ') + reports.flat().length;
+      fold.append(title);
+      reports.forEach(batch => {
+        const list = document.createElement('ol');
+        if (versions.length > 1) {
+          const version = document.createElement('strong');
+          const index=versions.indexOf(batch[0].request_message_id);
+          version.textContent = index===versions.length-1?'按最后一次要求核对':'修改前 · 第 '+(index+1)+' 版';
+          fold.append(version);
+        }
+        for (const report of batch) {
+          const line = document.createElement('li');
+          line.textContent = report.author + ' · ' + report.text;
+          for(const file of report.files??[]){
+            const link=document.createElement('button');
+            link.type='button';
+            link.textContent='下载此版 · '+file.name;
+            link.style.cssText='display:block;min-height:44px;text-align:left;overflow-wrap:anywhere;color:inherit;background:transparent;border:0;padding:0;text-decoration:underline;text-underline-offset:4px;cursor:pointer';
+            link.onclick=()=>download(filePath(file),file.name);
+            line.append(link);
+          }
+          list.append(line);
+        }
+        fold.append(list);
+      });
+      if (old) old.replaceWith(fold);
+      else row.append(fold);
+    }
+    for (const group of workSteps(watched.messages.values()).values()) {
+      const steps=group.slice(1,-1);
+      if (!steps.length) continue;
+      const row = document.querySelector('[data-row-key^="'+CSS.escape(group[0].id)+'@"] .sand-message-block');
       if (!row) continue;
       let fold=row.querySelector('.z-steps');
       if (!fold) {
@@ -1238,7 +1752,7 @@
         row.append(fold);
       }
       if (fold.lastChild.childElementCount===steps.length && steps.every((m,i)=>fold.lastChild.children[i].textContent===m.text)) continue;
-      fold.firstChild.textContent='处理过程 · '+steps.length+' 步';
+      fold.firstChild.textContent='另有 '+steps.length+' 条进展';
       fold.lastChild.replaceChildren(...steps.map(m=>{
         const item=document.createElement('li');
         item.textContent=m.text;
@@ -1251,6 +1765,9 @@
     mountTools();
     if(preview && (!preview.button.isConnected || preview.agentId!==(watched?.agentId ?? selectedAgentId))) closePreview();
     syncSteps();
+    if (watched) syncPlanCards();
+    syncRoomRetries(watched);
+    syncResume(watched);
     syncRevisions();
     syncCollection();
     const selected = document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId
@@ -1267,6 +1784,13 @@
     }
     if(mark&&active) oceanMark(mark.querySelector('.sand-grok-bot-mark'),selected,face==='idle'?'active':face);
     syncTide(mode);
+    for (const mark of document.querySelectorAll('.sand-author-run__avatar')) {
+      const id = mark.closest('[data-row-key]')?.dataset.rowKey?.split('@')[0];
+      const message = watched?.messages.get(id);
+      if (!message?.proactive || !message.author) continue;
+      const peer = [...agents].find(([,v]) => v.bot?.name === message.author || v.chat?.title === message.author);
+      oceanMark(mark, peer?.[0] || 'peer:' + message.author, 'idle');
+    }
     for (const request of watched?.requests.values() ?? []) {
       if (request.type !== 'Takeover' || request.data?.target !== 'browser') continue;
       const row = document.querySelector('[data-row-key^="' + CSS.escape(request.id) + '@"]');
@@ -1344,7 +1868,7 @@
       const newest = [...current.messages.values()].reverse().find(message => {
         if (!message.proactive || current.acknowledged.has(message.id)) return false;
         const key = CSS.escape(message.id);
-        const entry = document.querySelector(`[data-entry-id="${key}"], [data-row-key^="${key}@"]`);
+        const entry = document.querySelector(`[data-entry-id="${key}"], [data-row-key^="${key}@"], .z-reports[data-reports~="${key}"]`);
         const bounds = entry?.checkVisibility() ? entry.getBoundingClientRect() : null;
         return bounds && bounds.bottom > Math.max(0, stage.top) &&
           bounds.top < Math.min(innerHeight, stage.bottom);
@@ -1359,18 +1883,57 @@
   document.addEventListener('scroll', () => acknowledgeVisible(watched), true);
   document.addEventListener('visibilitychange', () => acknowledgeVisible(watched));
 
+  // Compare the visible turn with the authoritative completion on the server.
+  // A second device can finish a turn while this chat still looks idle.
+  async function verifyVisibleTurn() {
+    if (!mobileView() || document.hidden) return;
+    // Restoring the selected row can read a one-off transcript without openAgentTail.
+    // Only attach to the actual visible row; never fall back to a different assistant.
+    const selected = document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId;
+    const chat = agents.get(selected)?.chat;
+    if (!watched && chat && document.querySelector('button[aria-label="查看对话详情"]')) {
+      try {
+        await watch(selected, chat.id);
+        if (watched?.chatId === chat.id && watched.ready) publishTranscript(watched);
+      } catch { /* Retry on visibility change or the next check. */ }
+      return;
+    }
+    const current = watched;
+    if (!current?.ready || current.checking || [...pendingSends.values()].some(item => item.chatId === current.chatId)) return;
+    const count = current.eventCount;
+    current.checking = true;
+    try {
+      const status = await json(chatPath(current.chatId) + '/status');
+      if (watched !== current || current.eventCount !== count) return;
+      // Refresh if *any* later event was missed, including peer reports and stops.
+      if (Number.isFinite(status.seq) && status.seq > (current.cursor ?? 0)) {
+        resyncStream(current);
+        return;
+      }
+      const previous = [...current.requests.keys()].join(',');
+      restoreWork(current, status);
+      if (previous !== [...current.requests.keys()].join(',')) publishTranscript(current);
+    } catch { /* Retain the visible conversation until the next account update. */ }
+    finally { current.checking = false; }
+  }
+  document.addEventListener('visibilitychange', verifyVisibleTurn);
+  if (mobileView()) setInterval(verifyVisibleTurn, 15000);
+
   let tailRequest = 0;
   async function watch(agentId, chatId) {
     if (new URLSearchParams(location.search).has('debug')) console.info('[orca] watch', agentId, chatId, 'cached:', watched?.chatId);
     if (watched?.agentId === agentId && watched.chatId === chatId) return watched.initial;
     watched?.cancelInitial?.();
     clearTimeout(watched?.statusTimer);
+    clearTimeout(watched?.connectionTimer);
     watched?.source?.close();
     const chat = agents.get(agentId)?.chat;
     const current = { agentId, chatId, eventCount: 0, workers: new Map(), messages: new Map(), requests: new Map(), artifacts: [], acknowledged: new Set(),
       viewBoundary: chat?.proactive_unread ? (chat.unread_since || chat.updated_at) * 1000 - 1 : null };
     selectedAgentId = agentId;
     watched = current;
+    document.documentElement.removeAttribute("data-orca-settled");
+    if(handset) localStorage.setItem('zivora.active.'+account.user.id,chatId);
     document.dispatchEvent(new Event('orca-bot-selected'));
     syncSidebarSleeping();
     refreshRoutineSummary(current);
@@ -1386,7 +1949,14 @@
           if (watched !== current) return;
           // EventSource resumes with Last-Event-ID. Only replace a permanently closed stream.
           if (source.readyState === EventSource.CONNECTING) {
-            if (current.ready) syncSidebarSleeping();
+            if (current.ready) {
+              syncSidebarSleeping();
+              if (!current.connectionTimer) current.connectionTimer = setTimeout(() => {
+                current.connectionTimer = null;
+                if (watched === current && source.readyState !== EventSource.OPEN && !current.notice)
+                  showFailure(current, 'connection-' + chatId, '正在恢复对话同步，已提交的消息无需重发。');
+              }, 3500);
+            }
             return;
           }
           if (!current.ready) {
@@ -1406,6 +1976,8 @@
         source.onerror = disconnected;
         source.onopen = () => {
           if (watched !== current || !current.ready) return;
+          clearTimeout(current.connectionTimer);
+          current.connectionTimer = null;
           if (current.notice?.id === 'connection-' + chatId) {
             current.notice = null;
             publishTranscript(current);
@@ -1417,6 +1989,8 @@
           if (watched !== current) return;
           current.eventCount++;
           const data = JSON.parse(event.data);
+          if (data.type === 'snapshot') current.cursor = data.seq ?? 0;
+          else if (event.lastEventId) current.cursor = Math.max(current.cursor ?? 0, Number(event.lastEventId));
           if (new URLSearchParams(location.search).has('debug')) console.info('[orca] sse2', data && data.type);
           if (new URLSearchParams(location.search).has('debug')) console.info('[orca] sse', data && data.type);
           const { id, type } = data;
@@ -1429,6 +2003,7 @@
               for (const item of data.messages) trackWorker(current, item);
               current.messages = new Map(data.messages.map(item => [item.id, item]));
               restoreWork(current, data);
+              void refreshPlans(current);
               break;
             case 'request':
               current.requests.set(data.request.id, data.request);
@@ -1480,12 +2055,13 @@
                 setActivity(current, data.message.text ? 'streaming' : 'thinking',
                   data.message.text ? undefined : mapActivity('thinking'));
               }
-              if (data.message.role === 'user') {
-                const pending = pendingSends.get(current.chatId);
-                if (pending?.text === data.message.text && !pending.messageId) {
-                  pending.messageId = data.message.id;
-                  noncesByMessage.set(data.message.id, pending.nonce);
-                  pendingSends.delete(current.chatId);
+              if (data.message.role === 'user' && data.message.client_message_id) {
+                for (const pending of pendingSends.values()) {
+                  if (pending.chatId === current.chatId && pending.receipt === data.message.client_message_id) {
+                    pending.messageId = data.message.id;
+                    rememberEcho(data.message.id, pending.nonce);
+                    break;
+                  }
                 }
               }
               break;
@@ -1494,6 +2070,15 @@
               if (message?.role === 'assistant') {
                 message.text = (message.text ?? '') + data.text;
                 setActivity(current, 'streaming');
+                // Preserve every delta but only rebuild once per WebView frame.
+                // Terminal messages and requests flush immediately, even in background.
+                if (mobileView() && current.ready) {
+                  current.pendingFrame ??= requestAnimationFrame(() => {
+                    current.pendingFrame = null;
+                    if (watched === current) publishTranscript(current);
+                  });
+                  return;
+                }
               }
               break;
             case 'thinking':
@@ -1509,6 +2094,7 @@
                 setActivity(current, 'thinking', mapActivity('thinking'));
               } else {
                 settleActivity(current, data);
+                void refreshPlans(current);
               }
               return;
             default:
@@ -1656,6 +2242,7 @@
       if (!chat) {
         watched?.cancelInitial?.();
         clearTimeout(watched?.statusTimer);
+    clearTimeout(watched?.connectionTimer);
         watched?.source?.close();
         selectedAgentId = agentId;
         watched = null;
@@ -1667,7 +2254,9 @@
     },
     async sendPrompt(args) {
       const { agentId, clientNonce, prompt } = args;
-      if (accepted.has(clientNonce)) return accepted.get(clientNonce);
+      const key = clientNonce && sendKey(agentId, clientNonce);
+      if (key && accepted.has(key)) return accepted.get(key);
+      const pending = { nonce: clientNonce };
       const crop = window.zivoraSelection?.get(agentId);
       // Reserve the nonce before watch() or chat creation can yield.
       const promise = Promise.resolve().then(async () => {
@@ -1676,38 +2265,93 @@
         if (!agent.chat) {
           agent.chat = await json('/api/chats', 'POST', { title: agent.bot.name, bot_id: agent.bot.id });
         }
+        if (handset && !agent.chat.phone_task_id && !agent.chat.is_group && !agent.chat.member_ids?.length) {
+          agent.chat = await json(chatPath(agent.chat.id) + '/phone', 'POST', {});
+        }
         await watch(agentId, agent.chat.id);
-        const pending = { nonce: clientNonce, text: prompt.trim() };
-        pendingSends.set(agent.chat.id, pending);
+        pending.chatId = agent.chat.id;
         const attachments = (args.attachmentPaths ?? []).map(uploadId).filter(Boolean);
         if (crop) {
           const form = new FormData();
           form.append('file', crop);
           attachments.push((await json('/api/uploads', 'POST', form)).id);
         }
-        return json(chatPath(agent.chat.id) + '/messages', 'POST', { text: prompt, attachments })
+        const payload = { text: prompt, attachments,
+          client_surface: handset || navigator.userAgentData?.mobile || /Android|iPhone|iPad/.test(navigator.userAgent)
+            ? 'mobile' : 'desktop' };
+        const linked = handset && agent.chat.phone_task_id && !agent.chat.is_group && !agent.chat.member_ids?.length;
+        if (linked) payload.phone_task_id = agent.chat.phone_task_id;
+        if (clientNonce && crypto.subtle && (linked || agent.chat.member_ids?.length || agent.chat.is_group || !attachments.length))
+          payload.client_message_id = pending.receipt = await receiptId(clientNonce);
+        const submit = async () => {
+          const path = chatPath(pending.chatId);
+          for (let attempt = 0; ; attempt++) {
+            try {
+              const result = await json(path + '/messages', 'POST', payload);
+              if (pending.receipt && !result?.message_id) throw new SyntaxError('Missing submission receipt');
+              return result;
+            } catch (error) {
+              // A gateway can lose the response after the server commits the send.
+              // Only replay an identical, keyed request after a confirmed miss.
+              const uncertain = error instanceof TypeError || error instanceof SyntaxError ||
+                error.name === 'TimeoutError' || [408, 500, 502, 503, 504].includes(error.status);
+              if (!pending.receipt || !uncertain) throw error;
+              if (pending.messageId) return { message_id: pending.messageId };
+              let receipt;
+              try {
+                receipt = await json(path + '/receipts/' + pending.receipt);
+              } catch {
+                if (pending.messageId) return { message_id: pending.messageId };
+                throw error;
+              }
+              if (receipt?.message_id) return receipt;
+              if (pending.messageId) return { message_id: pending.messageId };
+              if (attempt || receipt?.message_id !== null) throw error;
+            }
+          }
+        };
+        return submit()
           .then(result => {
             window.zivoraSelection?.sent(crop);
             const echoEntryId = result.message_id ?? pending.messageId;
-            if (echoEntryId) noncesByMessage.set(echoEntryId, clientNonce);
+            rememberEcho(echoEntryId, clientNonce);
             const current = watched;
             if (current?.agentId === agentId) publishTranscript(current);
-            if (pendingSends.get(agent.chat.id) === pending) pendingSends.delete(agent.chat.id);
             return { accepted: true, status: 'accepted', clientNonce, echoEntryId };
           });
       });
-      accepted.set(clientNonce, promise);
+      pendingSends.set(key || pending, pending);
+      if (key) accepted.set(key, promise);
       try { return await promise; }
       catch (error) {
-        accepted.delete(clientNonce);
-        const chatId = agents.get(agentId)?.chat?.id;
-        if (pendingSends.get(chatId)?.nonce === clientNonce) pendingSends.delete(chatId);
+        if (key) accepted.delete(key);
+        if (watched?.agentId === agentId && watched.ready)
+          showFailure(watched, 'send-' + clientNonce, '未能确认消息送达，请先核对最新对话，再决定是否重发。');
         throw error;
+      } finally {
+        pendingSends.delete(key || pending);
+        // Receipts survive reloads on the server. Keep only a bounded fast path here.
+        if (accepted.size > 512) {
+          for (const old of accepted.keys()) {
+            if (!pendingSends.has(old)) accepted.delete(old);
+            if (accepted.size <= 512) break;
+          }
+        }
       }
     },
-    async promptAcceptanceStatus({ clientNonce }) {
-      const found = accepted.get(clientNonce);
-      return found ? { outcome: 'found', record: await found } : { outcome: 'not-found' };
+    async promptAcceptanceStatus({ clientNonce, agentId }) {
+      const found = clientNonce && accepted.get(sendKey(agentId, clientNonce));
+      if (found) return { outcome: 'found', record: await found };
+      const chat = agents.get(agentId)?.chat;
+      if (!chat || !clientNonce || !crypto.subtle) return { outcome: 'unknown-durability' };
+      try {
+        const id = await receiptId(clientNonce);
+        const receipt = await json(chatPath(chat.id) + '/receipts/' + id);
+        if (!receipt.message_id) return { outcome: 'not-found' };
+        rememberEcho(receipt.message_id, clientNonce);
+        return { outcome: 'found', record: { accepted: true, status: 'accepted', clientNonce,
+          echoEntryId: receipt.message_id } };
+      } catch { return { outcome: 'unknown-durability' }; }
     },
     async deleteChats(ids, deleteBots = false) {
       const list = Array.isArray(ids) ? ids.filter(item => typeof item === 'string' && item) : [];
@@ -2096,6 +2740,10 @@
   }
 
   async function download(path, name) {
+    if (handset && uploadId(path)) {
+      location.href='zivora-phone://save/'+uploadId(path)+'?name='+encodeURIComponent(name ?? fileNames.get(path) ?? '文件');
+      return;
+    }
     const response = await file(path);
     if (!response) return;
     const link = document.createElement('a');
@@ -2185,6 +2833,10 @@
     const agent = agents.get(rowId);
     const botId = agent?.bot?.id;
     const chatId = agent?.chat?.id;
+    item('个人与伙伴记忆', () => {
+      closeOrcaMenu();
+      window.dispatchEvent(new CustomEvent('zivora-open-memory',{detail:{botId:botId||null}}));
+    });
     if (botId) {
       item('伙伴外观…', () => {
         closeOrcaMenu();
@@ -2450,6 +3102,58 @@
     sheet.showModal();
   }
 
+  function mountHandsetButton(target) {
+    if (handset || !target || document.getElementById('z-pair-phone')) return;
+    const button = document.createElement('button');
+    button.id = 'z-pair-phone';
+    button.title = '连接手机';
+    button.setAttribute('aria-label', button.title);
+    button.className = target.className;
+    button.innerHTML = '<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>';
+    button.onclick = async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        const {account, code, routes} = await json('/api/auth/handset-code','POST',{});
+        const panel = document.createElement('dialog');
+        panel.className = 'z-handset-code';
+        panel.setAttribute('aria-label','连接手机');
+        const title = document.createElement('strong');
+        title.textContent = '将手机连接到 ' + account;
+        const digits = document.createElement('output');
+        digits.textContent = code.match(/.{3}/g).join(' ');
+        const hint = document.createElement('p');
+        const wireless = routes?.lan || routes?.private;
+        hint.textContent = wireless
+          ? '手机打开「连接电脑或切换账号」，选「无线」，填写下方地址和配对码。'
+          : routes ? '这台电脑尚未开启无线连接。用数据线连接后，在手机「连接电脑或切换账号」选 USB，输入配对码。'
+                   : '在手机「连接电脑或切换账号」输入配对码。无线地址见电脑启动窗口。';
+        const addresses = document.createElement('div');
+        for (const [address,label] of [[routes?.lan,'同一局域网'],[routes?.private,'已加入同一私人网络']]) {
+          if (!address) continue;
+          const line = document.createElement('p');
+          const value = document.createElement('code');
+          value.style.cssText = 'display:block;user-select:text;overflow-wrap:anywhere;font-weight:600';
+          value.textContent = address;
+          line.append(label, value);
+          addresses.append(line);
+        }
+        const expiryHint = document.createElement('p');
+        expiryHint.textContent = '配对码 5 分钟内有效，仅可使用一次。';
+        const close = document.createElement('button');
+        close.textContent = '知道了';
+        close.onclick = () => panel.close();
+        panel.append(title, digits, hint, addresses, expiryHint, close);
+        document.body.append(panel);
+        const expiry = setTimeout(() => panel.close(), 300000);
+        panel.onclose = () => { clearTimeout(expiry); panel.remove(); };
+        panel.showModal();
+      } catch { toast('配对码生成失败，请检查电脑端连接后重试'); }
+      finally { button.disabled = false; }
+    };
+    target.insertAdjacentElement('beforebegin', button);
+  }
+
   function mountRoutineButton() {
     renderRoutineSummary();
     const accountButton=document.querySelector('[data-sidebar-account-pill]');
@@ -2459,6 +3163,7 @@
       accountButton.setAttribute('aria-label','账户菜单');
     }
     const target = document.querySelector('button[aria-label="连接应用"]');
+    mountHandsetButton(target);
     if (!target || document.getElementById('orca-routine-button')) return;
     const button = document.createElement('button');
     button.id = 'orca-routine-button';
@@ -2471,18 +3176,6 @@
     button.onclick = () => openRoutineSheet();
     target.insertAdjacentElement('afterend', button);
   }
-  // 官方渲染器首帧就做账户检查，异步登录来不及 —— 先把上次成功的 token 同步塞回去，
-  // 否则用户看到的是官方登录墙（"无法检查 Grok Build 账户"）。
-  (() => {
-    try {
-      const key = 'orca.next.token';
-      if (!sessionStorage.getItem(key)) {
-        const cached = localStorage.getItem('orca.cached.token');
-        if (cached) sessionStorage.setItem(key, cached);
-      }
-    } catch {}
-  })();
-
   // 首屏可靠性：对齐 dune-reliability 的 boot 状态机（pending → ready / stuck / failed）。
   // 原版 120s TTL + 幂等 settle；Web 端按 12s 收紧，超时就说明白，而不是让用户对着白屏。
   window.__orcaBoot = (() => {
@@ -2728,6 +3421,20 @@
 
 
   window.orcaRenderer = {
+    async openTaskChat(id) {
+      const find = () => document.querySelector('[data-agent-id="'+CSS.escape(id)+'"]');
+      if(!find()){
+        const rows=await roster();
+        if(!rows.some(row=>row.id===id))return false;
+        rows.sort((a,b)=>Number(b.id===id)-Number(a.id===id));
+        publish('agents',{agents:rows,activeAgentId:watched?.agentId??null});
+        for(let i=0;i<12 && !find();i++)await new Promise(r=>setTimeout(r,50));
+      }
+      const row=find();
+      row?.click();
+      return !!row;
+    },
+    insertDraft,
     async lastScreen(agentId) {
       const chat=agents.get(agentId)?.chat;
       if (!chat) return;
@@ -2735,6 +3442,8 @@
       if (!response.ok) return;
       return {file:await response.blob(), time:Number(response.headers.get('X-Captured-At'))*1000};
     },
+    pendingPhoneChat: () => [...watched?.requests.values()||[]].some(r=>r.type==='PhoneRequest') ? watched.chatId : '',
+    activeBot: () => agents.get(watched?.agentId)?.bot?.id,
     pointAgent: () => document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId ?? watched?.agentId ?? selectedAgentId ?? firstChat?.id,
     seaSpecies,
     rpc,
@@ -2756,7 +3465,10 @@
     getTheme: () => localStorage.getItem(themeKey) ?? 'dark',
     setTheme: preference => localStorage.setItem(themeKey, preference),
     async account() {
-      const { user } = await session();
+      const { user } = await session().catch(error => {
+        showConnectionError(error);
+        throw error;
+      });
       return { id: String(user.id), email: user.email, name: user.name };
     },
     async openComputer(agentId, mode) {

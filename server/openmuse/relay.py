@@ -6,6 +6,7 @@ import logging
 from collections import defaultdict
 from typing import Any
 
+from work_agent_sdk import ScheduleService
 from work_agent_sdk.events import (
     MessageCompleted,
     MessageStarted,
@@ -19,8 +20,9 @@ from work_agent_sdk.events import (
 )
 
 from openmuse import ui
-from openmuse.collaboration import REPORT, on_settled, recover_delegations
+from openmuse.collaboration import REPORT, on_settled, recover_delegations, summarize_delegations
 from openmuse.proactive import deliver_due, queue_result
+from openmuse.phone_work import CloudRelay
 from openmuse.state import AppState
 
 logger = logging.getLogger("openmuse")
@@ -40,6 +42,7 @@ class Relay:
         self._tasks: list[asyncio.Task] = []
         self._chat_users: dict[str, int] = {}
         self._delegations = asyncio.Event()
+        self.cloud = CloudRelay(state)
 
     def start(self) -> None:
         for chat in self.state.db.all_chats():
@@ -48,7 +51,9 @@ class Relay:
         self._tasks = [
             asyncio.create_task(self._consume(), name="openmuse:relay"),
             asyncio.create_task(self._save_loop(), name="openmuse:seqs"),
+            asyncio.create_task(self._summarize(), name="openmuse:summaries"),
             asyncio.create_task(self._recover_delegations(), name="openmuse:delegations"),
+            asyncio.create_task(self.cloud.recover(), name="openmuse:cloud-recover"),
         ]
 
     async def stop(self) -> None:
@@ -57,6 +62,7 @@ class Relay:
         for task in self._tasks:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
+        await self.cloud.close()
         for handle in self._flush_scheduled.values():
             handle.cancel()
         for user_id in list(self._pending_notes):
@@ -86,6 +92,16 @@ class Relay:
 
     def wake_delegations(self) -> None:
         self._delegations.set()
+
+    async def _summarize(self) -> None:
+        # Synthesis must not hold up report delivery, stopping or other assignments.
+        while True:
+            await asyncio.sleep(2)
+            for batch in self.state.db.pending_summaries():
+                try:
+                    await summarize_delegations(self.state, batch)
+                except Exception:
+                    logger.exception("Delayed summary delivery failed")
 
     async def _recover_delegations(self) -> None:
         while True:
@@ -189,6 +205,7 @@ class Relay:
                 "turn_id": event.turn_id,
                 "source": event.source,
                 "schedule_id": event.metadata.get("schedule_id"),
+                "notification_only": event.metadata.get("notification_only", False),
                 "routine_key": event.metadata.get("routine_key"),
                 "watch_evidence": event.metadata.get("watch_evidence", False),
                 "routine_prompt": event.metadata.get("routine_prompt", ""),
@@ -197,7 +214,8 @@ class Relay:
                 "step": None,
             }
             if event.turn_id:
-                db.start_run(event.turn_id, chat_id, user_id, event.source)
+                db.start_run(event.turn_id, chat_id, user_id, event.source,
+                             reminder=event.source == "schedule" and event.metadata.get("notification_only") is True)
             self.notify(user_id, "activity")
 
         elif isinstance(event, MessageStarted) and event.message.role == "tool":
@@ -271,6 +289,8 @@ class Relay:
                 else:
                     error = result.error.message if result.error is not None else None
                     db.end_run(event.turn_id, result.status, result.text, error)
+                    if current and current.get("notification_only") and current.get("schedule_id"):
+                        self.state.runner.service(ScheduleService).reminder_settled(current["schedule_id"])
             self.notify(user_id, "activity")
             self.notify(user_id, "chats")
             self.notify(user_id, "server-feed-changed")
@@ -294,6 +314,10 @@ class Relay:
                     asyncio.create_task(self._make_title(chat_id, user_id, chat.title))
 
         elif isinstance(event, (RequestOpened, RequestClosed)):
+            if isinstance(event, RequestOpened):
+                self.cloud.start(event.request)
+            else:
+                self.cloud.phone_requests.pop(event.request_id, None)
             self.notify(user_id, "activity")
 
         elif isinstance(event, SessionDeleted):
@@ -301,17 +325,22 @@ class Relay:
 
     async def _make_title(self, chat_id: str, user_id: int, first_text: str) -> None:
         db = self.state.db
-        db.rename_chat(chat_id, first_text, titled=True)
+        chat = db.chat(chat_id)
+        if not chat or chat.titled or chat.title != first_text:
+            return
         model = self.state.model
-        if model is None or not first_text.strip():
-            return
-        try:
-            title = await asyncio.wait_for(model.generate(TITLE_PROMPT.format(text=first_text[:500])), 20)
-        except Exception as error:
-            logger.info("Failed to generate title: %s", error)
-            return
-        title = " ".join(str(title).split()).strip("“”\"'《》。.") if title else ""
-        if title and db.chat(chat_id) is not None:
-            db.rename_chat(chat_id, title[:40], titled=True)
+        # The CLI starts a new process and inference for every call. Keep
+        # the existing title/first-message preview instead of competing with
+        # the next interactive turn for a cosmetic rewrite.
+        title = first_text
+        if (model is not None and first_text.strip()
+                and getattr(self.state.settings, "model_api", "") != "codex-cli"):
+            try:
+                generated = await asyncio.wait_for(model.generate(TITLE_PROMPT.format(text=first_text[:500])), 20)
+                cleaned = " ".join(str(generated or "").split()).strip("“”\"'《》。.")
+                title = cleaned[:40] or first_text
+            except Exception as error:
+                logger.info("Failed to generate title: %s", error)
+        if db.finish_auto_title(chat_id, first_text, title) and title != first_text:
             self.notify(user_id, "chats")
             self.notify(user_id, "server-feed-changed")

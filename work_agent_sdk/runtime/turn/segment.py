@@ -347,10 +347,12 @@ class Segment:
         async with worker.queue_lock:
             items = await worker.queued_items()
             for item in items:
-                if item.source == "user" and not item.id.startswith("sub_"):
+                if item.source == "user" and (not item.id.startswith("sub_") or
+                                              self.info.source == "user" and item.metadata.get("allow_steering")):
                     drained.append(item)
             for item in drained:
-                await worker.dequeue(item)
+                if not item.id.startswith("sub_"):
+                    await worker.dequeue(item)
 
         if not drained:
             return 0
@@ -361,8 +363,21 @@ class Segment:
             message = item.message.model_copy(update={"turn_id": self.turn_id, "status": "completed"})
             decision = await self.hooks.before("before_turn", ctx, message)
             if isinstance(decision, Deny):
+                if item.id.startswith("sub_"):
+                    await worker.cancel_item(item.id)
                 continue
-            await self._add_completed(message if isinstance(decision, Reply) else decision)
+            accepted = message if isinstance(decision, Reply) else decision
+            if item.id.startswith("sub_"):
+                async with worker.queue_lock:
+                    if not any(q.id == item.id for q in await worker.queued_items()):
+                        continue
+                    worker.item_turn[item.id] = self.turn_id
+                    accepted = accepted.model_copy(update={"turn_id": self.turn_id, "status": "completed",
+                                                           "completed_at": time.time()})
+                    await worker.append(MessageCompleted(message=accepted, turn_id=self.turn_id, submission_id=item.id))
+                    await worker.publish_queue()
+            else:
+                await self._add_completed(accepted)
             injected += 1
         return injected
 

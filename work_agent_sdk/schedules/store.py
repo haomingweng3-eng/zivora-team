@@ -38,6 +38,9 @@ class ScheduleRecord(BaseModel):
     next_run: float | None = None
     last_run: float | None = None
     paused: bool = False
+    notification_only: bool = False
+    plan_key: str | None = None
+    lead_seconds: int | None = None
     created_at: float = Field(default_factory=time.time)
     event_type: str | None = None
     event_key_hash: str | None = None

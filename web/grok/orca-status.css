@@ -44,7 +44,7 @@
   cursor: pointer;
   flex: none;
 }
-@media (max-width:640px) {
+@media (max-width:640px), (orientation:landscape) and (pointer:coarse) and (max-height:500px) {
   .sand-file-viewer {
     padding: 0 !important;
   }
@@ -194,8 +194,39 @@
 button.zivora-revision {cursor:pointer;color:light-dark(#606768,#aaa)}
 button.zivora-revision:hover {text-decoration:underline}
 /* The native transcript supplies the visible label. Keep its live region accessible. */
-.sand-chat:has(.sand-activity-mark[data-in-view]) .zivora-tide:not([hidden]){
+.sand-chat:has(.sand-activity-mark[data-in-view]) .zivora-tide:not([hidden]):not(:has(button)){
   position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0;
 }
 .sand-activity-mark [data-swim]>.z-actor{visibility:visible!important;inset:0;width:100%;height:100%}
 .sand-activity-mark:has(.z-actor){translate:0 -5px}
+.zivora-tide:not([hidden]):has(.z-stop){height:44px}
+.zivora-tide>.z-stop{pointer-events:auto;touch-action:manipulation;min-width:60px;min-height:44px;margin-left:auto;flex:none;background:transparent;border:0;color:inherit;font:inherit;font-weight:600;cursor:pointer}
+.zivora-tide>.z-stop::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;background:currentColor;margin-right:6px}
+.zivora-tide>button+.z-stop{margin-left:0}
+.zivora-tide>.z-stop:disabled{opacity:.6}
+.z-stopped{font:13px/28px system-ui;color:var(--z-muted);padding-inline:12px}
+
+.z-resume{margin-top:8px;display:flex;align-items:flex-start;flex-direction:column;gap:4px}
+.z-resume summary{font-size:14px;cursor:pointer;padding-block:10px;opacity:.8}
+.z-resume p{margin:2px 0 8px;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.z-resume button{border:0;border-radius:22px;background:#2073c2;color:white;min-height:44px;padding:8px 18px;cursor:pointer;font:inherit;font-size:15px}
+.z-resume button:disabled{opacity:.65;cursor:default}
+
+  .orca-records button{font:inherit;background:none;border:none;color:inherit;padding:10px}
+  .orca-records{width:min(94vw,480px);max-height:82dvh;box-sizing:border-box;border:none;border-radius:22px;padding:18px;background:#202020;color:#f6f6f6;font:15px/1.55 system-ui}
+  .orca-records::backdrop{background:#0009}
+  .orca-records header{display:flex;align-items:center;justify-content:space-between}
+  .orca-records section button{display:block;width:100%;text-align:left;border-top:1px solid #8883;padding:14px 0;overflow-wrap:anywhere}
+  .orca-records small{display:block;color:#aaa;font-size:13px;max-height:4.7em;overflow:hidden}
+  .orca-records input,.orca-records textarea{display:block;border:0;background:#ffffff0c;color:inherit;font:inherit;border-radius:12px;box-sizing:border-box;width:100%;padding:10px;margin:10px 0}
+  .orca-records header button,.orca-records button:active{color:#89bdff}
+
+.orca-records .z-choice-source{margin:8px 0;padding:0 12px;border:1px solid #8884;border-radius:12px}
+.orca-records .z-choice-source summary{padding:12px 0;cursor:pointer}
+.orca-records .z-choice-source div>small{margin:8px 0 12px;max-height:none}
+.orca-records .z-choice-source span{display:block;margin-top:4px}
+.orca-records button{cursor:pointer}
+
+.z-memory-conflict:not(:empty){padding:12px;margin:8px 0;border-radius:12px;background:#d49b3021;overflow-wrap:anywhere}
+.z-memory-conflict p{white-space:pre-wrap;margin:6px 0 12px}
+.orca-records section button:disabled{opacity:.48;cursor:default}

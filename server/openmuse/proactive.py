@@ -49,7 +49,7 @@ def notification_due(settings: dict, earliest: float, timezone: str) -> float:
     return earliest
 
 
-def _clean_content(value: str) -> str:
+def _clean_content(value: str, *, attached=frozenset()) -> str:
     from openmuse.ui import strip_dsml
     value = strip_dsml(value)
     # Preserve Markdown indentation and paragraph breaks, especially inside code.
@@ -64,8 +64,25 @@ def _clean_content(value: str) -> str:
             fence = stripped[:3]
         elif FILLER.fullmatch(stripped) or GENERIC_HEADING.fullmatch(stripped):
             continue
+        elif attached:
+            # An attached file already has a card. Never remove unrelated identifiers or code.
+            line = re.sub(r"[，,；; ]*(?P<open>[（(])?(?:产物|文件|附件|artifact|file)\s*(?:ID|编号)\s*[:：]\s*`?"
+                          r"(?P<id>up_[a-zA-Z0-9_-]+)`?(?(open)[）)])",
+                          lambda m: "" if m["id"] in attached else m[0], line, flags=re.I)
         lines.append(line)
     return "\n".join(lines).strip()
+
+
+# Never pass raw provider messages (which can include request details) to peers.
+_MODEL_BLOCKERS = {
+    "quota": "模型额度不足，恢复后可以再试。",
+    "auth": "模型服务验证失败，请检查连接设置。",
+    "rate_limit": "模型服务请求过于频繁，请稍后再试。",
+    "timeout": "等待模型回复超时，请稍后再试。",
+    "overloaded": "模型服务繁忙，请稍后再试。",
+    "server": "模型服务暂时不可用，请稍后再试。",
+    "connection": "暂时连不上模型服务，请检查网络。",
+}
 
 
 def execution_report(task, summary, files, *, result, file_path, remaining=(), reason="") -> dict:
@@ -102,13 +119,19 @@ def execution_report(task, summary, files, *, result, file_path, remaining=(), r
         blockers.append(reason)
     elif code in {"time_budget", "step_budget"}:
         blockers.append("这轮达到了" + ("时间" if code == "time_budget" else "步数") + "上限。")
+    failure = {}
+    if (not completed and getattr(getattr(result, "error", None), "source", None) == "model"
+            and code in _MODEL_BLOCKERS):
+        blockers.append(_MODEL_BLOCKERS[code])
+        failure["model_blocker"] = code
     return {"summary": headline, "details": [finding] if finding else [], "files": evidence,
-            "outcome": status, "remaining": blockers}
+            "outcome": status, "remaining": blockers, **failure}
 
 
 def render_briefing(data: dict) -> str:
-    lines = [_clean_content(data["summary"])]
-    lines.extend(clean for s in data.get("details") or [] if (clean := _clean_content(s)))
+    attached = {item.get("id") for item in data.get("files") or []}
+    lines = [_clean_content(data["summary"], attached=attached)]
+    lines.extend(clean for s in data.get("details") or [] if (clean := _clean_content(s, attached=attached)))
     if data.get("outcome") and data.get("files"):
         lines.append(("交付文件：" if data["outcome"] == "completed" else "过程文件：") + "、".join(item["name"] for item in data["files"]) + "。")
     lines.extend(data.get("remaining") or [])
@@ -238,6 +261,8 @@ def queue_result(state, chat_id: str, result, *, source: str, schedule_id: str |
     settings = user.settings if user else {}
     timezone = settings.get("timezone") or state.settings.timezone
     payload = execution_report(task, summary, files, result=result, file_path=lambda key: upload_path(chat.user_id, key))
+    if source == "schedule" and run and run["turn_id"] == result.turn_id and run["reminder"]:
+        payload["bot"] = "日程提醒"
     if source == "schedule" and payload["outcome"] == "completed" and payload["details"]:
         # The inbox should show the finding, not a truncated copy of the instruction.
         payload["summary"] = payload["details"].pop(0)

@@ -9,6 +9,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -45,7 +46,11 @@ async def lifespan(app: FastAPI):
 
     nodes: list = [Local(), *[Device(user.device, wait=20) for user in db.users()]]
     runner = Runner(agents=[agent], data_dir=str(settings.runner_dir), nodes=nodes, store=OpenMuseStore(settings, db))
-    async with runner:
+    # Keep the provider connection warm across successive Android observations.
+    async with runner, httpx.AsyncClient(
+        timeout=40, trust_env=False, limits=httpx.Limits(keepalive_expiry=30)
+    ) as phone_client:
+        app.state.phone_client = phone_client
         state.runner = runner
         relay = Relay(state)
         state.relay = relay
@@ -171,7 +176,7 @@ for module in (account, chats, activity, device, connectors, control, drafts, wo
 async def health():
     from openmuse.state import app_state
 
-    return {"ok": True, "model": app_state().settings.model}
+    return {"ok": True, "model": app_state().settings.model, "phone_client": 2}
 
 
 # Optional same-origin Web deployment: API/WebSocket routes above take precedence.

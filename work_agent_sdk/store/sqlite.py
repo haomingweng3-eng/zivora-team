@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from work_agent_sdk.core.errors import ConfigError
-from work_agent_sdk.core.events import Event, TurnStarted, parse_event
+from work_agent_sdk.core.events import Event, MessageCompleted, TurnStarted, parse_event
 from work_agent_sdk.core.results import SessionConfig, SessionRecord
 from work_agent_sdk.core.sqlite import SqliteDB
 from work_agent_sdk.store.base import QueueItem, Store
@@ -233,14 +233,18 @@ class LocalStore(Store):
                     (session_id, seq, event.type, event.turn_id, event.ts, payload),
                 )
                 db.execute("UPDATE sessions SET last_seq=?, updated_at=? WHERE id=?", (seq, time.time(), session_id))
+                claims = ()
                 if isinstance(event, TurnStarted) and event.phase == "new":
-                    for item_id in event.metadata.get("_sdk_submission_ids", ()):
-                        claimed = db.execute(
-                            "UPDATE submissions SET turn_id=? WHERE id=? AND session_id=? AND turn_id IS NULL",
-                            (event.turn_id, item_id, session_id),
-                        )
-                        if claimed.rowcount:
-                            db.execute("DELETE FROM queue WHERE id=? AND session_id=?", (item_id, session_id))
+                    claims = event.metadata.get("_sdk_submission_ids", ())
+                elif isinstance(event, MessageCompleted) and event.submission_id:
+                    claims = (event.submission_id,)
+                for item_id in claims:
+                    claimed = db.execute(
+                        "UPDATE submissions SET turn_id=? WHERE id=? AND session_id=? AND turn_id IS NULL",
+                        (event.turn_id, item_id, session_id),
+                    )
+                    if claimed.rowcount:
+                        db.execute("DELETE FROM queue WHERE id=? AND session_id=?", (item_id, session_id))
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")

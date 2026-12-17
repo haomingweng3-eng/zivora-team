@@ -64,8 +64,50 @@ def _schedule_out(record, title: str, bot_id: str | None = None) -> dict:
         "next_run": record.next_run,
         "last_run": record.last_run,
         "paused": record.paused,
+        "waiting_for_time": bool(record.plan_key and record.at is None),
+        "notification_only": record.notification_only,
         "created_at": record.created_at,
     }
+
+
+@router.get("/handset/reminders")
+async def handset_reminders(request: Request, user: User = CurrentUser):
+    """An alarm is a wakeup hint only. Only completed personal reminders may notify."""
+    from openmuse.api.chats import _handset
+    from openmuse.proactive import notification_due
+    from openmuse.scoped_settings import PERSONAL, scope_key, scoped
+
+    device = _handset(request)
+    if not device:
+        raise HTTPException(403, "请连接手机")
+    state = app_state()
+    settings = user.settings or {}
+    scope = scope_key(scoped(settings, PERSONAL, "active_team_id"))
+    muted = set(scoped(settings, scope, "muted_bots") or [])
+    chats = {c.id for c in state.db.chats(user.id) if not c.member_ids and c.bot_id not in muted
+             and (not c.phone_device or c.phone_device == device)}
+    zone = settings.get("timezone") or state.settings.timezone
+    now = time.time()
+    due = []
+    items = []
+    # Read schedules before receipts. A delivery finishing during the await
+    # will then be seen either as pending or as a completed run.
+    if state.runner:
+        service = state.runner.service(ScheduleService)
+        for job in await service.list():
+            if job.session_id in chats and job.notification_only and not job.paused and job.next_run:
+                due.append(notification_due(settings, job.next_run, zone))
+        if service.pending_reminders(chats):
+            due.append(now + 5)
+    for row in state.db.recent_reminders(user.id, now - 86400):
+        if row["chat_id"] not in chats or ui.is_quiet(row["body"]):
+            continue
+        when = notification_due(settings, row["ended_at"], zone)
+        if when > now:
+            due.append(when)
+        elif now - when <= 3600:
+            items.append(row)
+    return {"items": items, "wake_in": max(5, min(due) - now + 3) if due else None}
 
 
 @router.get("/activity")
@@ -112,6 +154,33 @@ async def activity(user: User = CurrentUser):
         if record.session_id in chats
     ]
 
+    runs = state.db.runs(user.id)
+    wrapping = {batch["root_turn"] for batch in state.db.pending_summaries() if batch["user_id"] == user.id}
+    resume = state.db.unfinished_turns(user.id)
+    visible = {item["turn_id"] for item in [*runs, *running, *resume]}
+    groups = state.db.assignment_progress(user.id, visible | wrapping)
+    if groups:
+        from openmuse.recall import assignment_versions
+        versions = await asyncio.to_thread(assignment_versions,
+            state.settings.data_dir.resolve() / "runner" / "work-agent.db", groups)
+        for turn, group in groups.items():
+            order = versions.get(turn, {})
+            for partner in group["partners"]:
+                partner["revision"] = order.get(partner["request_id"])
+                partner["revision_count"] = len(order)
+    live = {item["turn_id"]: item for item in running}
+    for turn, group in groups.items():
+        chat_id = group["chat_id"]
+        if chat_id not in chats:
+            continue
+        active = any(p["state"] in ("queued", "running", "settled") for p in group["partners"])
+        if turn not in live and (active or turn in wrapping):
+            item = {**group, "turn_id": turn, "chat_title": chats[chat_id].title, "step": None}
+            running.append(item)
+            live[turn] = item
+        if turn in live:
+            live[turn].update(partners=group["partners"], summarizing=turn in wrapping)
+    running.sort(key=lambda item: item["started_at"], reverse=True)
     recent = [
         {
             "turn_id": row["turn_id"],
@@ -119,18 +188,26 @@ async def activity(user: User = CurrentUser):
             "chat_title": row["chat_title"],
             "source": row["source"],
             "status": row["status"],
-            "summary": row["summary"],
+            "summary": ui.plain(row["summary"] or ""),
             "steps": row["steps"],
             "started_at": row["started_at"],
             "ended_at": row["ended_at"],
         }
-        for row in state.db.runs(user.id)
-        if row["source"] == "schedule" or row["steps"] > 0
+        for row in runs
+        if row["turn_id"] not in live and (
+            row["source"] == "schedule" or row["steps"] > 0 or row["turn_id"] in groups)
     ]
     for entry in scheduled:
         grant = app_state().db._one("SELECT page_id FROM scheduled_page_grants WHERE schedule_id=?", entry["id"])
         entry["page_id"] = grant["page_id"] if grant else ""
-    return {"needs_you": needs_you, "running": running, "scheduled": scheduled, "recent": recent}
+    busy = {item.get("chat_id") for item in [*running, *needs_you]}
+    resume = [item for item in resume if item["chat_id"] not in busy]
+    for item in [*recent, *resume]:
+        if group := groups.get(item["turn_id"]):
+            item["partners"] = group["partners"]
+    pending_ids = {item["turn_id"] for item in resume}
+    return {"needs_you": needs_you, "running": running, "scheduled": scheduled,
+            "resumable": resume, "recent": [item for item in recent if item["turn_id"] not in pending_ids]}
 
 
 async def _own_schedule(user: User, schedule_id: str):
@@ -144,6 +221,7 @@ async def _own_schedule(user: User, schedule_id: str):
 
 
 class ScheduleIn(BaseModel):
+    notification_only: bool = False
     chat_id: str
     prompt: str = Field(min_length=1, max_length=4000)
     at: float | None = None
@@ -156,10 +234,15 @@ class ScheduleIn(BaseModel):
 
 
 @router.post("/schedules")
-async def create_schedule(body: ScheduleIn, user: User = CurrentUser):
+async def create_schedule(body: ScheduleIn, request: Request, user: User = CurrentUser):
     chat = own_chat(user, body.chat_id)
     state = app_state()
     schedules = state.runner.service(ScheduleService)
+    if body.notification_only:
+        from openmuse.api.chats import _original_phone
+        _original_phone(chat, request)
+        if chat.hidden or chat.member_ids or body.event_type or body.watch_url or not body.at or CREDENTIAL.search(body.prompt):
+            raise HTTPException(400, "请在个人对话中填写提醒时间和内容。")
     event_key = secrets.token_urlsafe(32) if body.event_type else None
     try:
         prompt = body.prompt
@@ -180,6 +263,7 @@ async def create_schedule(body: ScheduleIn, user: User = CurrentUser):
             chat.id,
             prompt,
             at=body.at,
+            notification_only=body.notification_only,
             every_minutes=body.every_minutes,
             daily=body.daily,
             weekdays=body.weekdays,
@@ -194,6 +278,57 @@ async def create_schedule(body: ScheduleIn, user: User = CurrentUser):
     if event_key:
         result["webhook"] = {"path": f"/api/routine-events/{record.id}", "key": event_key}
     return result
+
+
+class PlanReminder(BaseModel):
+    chat_id: str
+    key: str = Field(min_length=1, max_length=200)
+    revision: int
+    lead: Literal[900, 1800, 3600, 86400]
+
+
+_plan_lock = asyncio.Lock()
+
+
+@router.post("/schedules/plan")
+async def remind_plan(body: PlanReminder, request: Request, user: User = CurrentUser):
+    from openmuse.api.chats import _original_phone
+    from openmuse.personal_scheduler import _personal_jobs, plan_details, sync_edited_plan
+
+    state = app_state()
+    chat = own_chat(user, body.chat_id)
+    _original_phone(chat, request)
+    if chat.hidden or chat.member_ids:
+        raise HTTPException(403, "请从个人对话设置提醒。")
+    service = state.runner.service(ScheduleService)
+    zone = state.settings.timezone or "Asia/Shanghai"
+
+    def current():
+        return next((f for f in state.db.memories(user.id, None) if f["key"] == body.key
+                     and f["revision"] == body.revision and f["category"] == "个人安排"), None)
+
+    async with _plan_lock:
+        jobs = await _personal_jobs(service, user.id)
+        fact = current() if state.db.user(user.id).settings.get("memory", True) else None
+        plan = plan_details(fact, zone) if fact else None
+        if not plan:
+            raise HTTPException(409, "安排有变化，请核对最新时间。")
+        at = plan[0] - body.lead
+        if at <= time.time() or CREDENTIAL.search(plan[1]):
+            raise HTTPException(400, "请核对提醒时间与内容。")
+        if any(j.plan_key == body.key and j.lead_seconds == body.lead and not j.paused for j in jobs):
+            await sync_edited_plan(user.id, body.key)
+            if not any(j.plan_key == body.key and j.lead_seconds == body.lead and not j.paused
+                       and j.at == at for j in await _personal_jobs(service, user.id)) or not current():
+                raise HTTPException(409, "提醒有变化，请核对最新时间。")
+        else:
+            record = await service.create(chat.id, plan[1], at=at, timezone=zone, notification_only=True,
+                                          plan_key=body.key, lead_seconds=body.lead)
+            if not current():
+                await service.change_once(record, None)
+                raise HTTPException(409, "安排有变化，请核对最新时间。")
+            state.relay.notify(user.id, "activity")
+        return {"at": at}
 
 
 class RoutineEvent(BaseModel):

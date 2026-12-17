@@ -30,6 +30,26 @@ class RelayWorkLogTest(unittest.IsolatedAsyncioTestCase):
         self.relay.track_chat(self.chat.id, self.user.id)
         self.addAsyncCleanup(self.relay.stop)
 
+    async def test_title_keeps_user_rename_and_avoids_extra_cli_call(self):
+        from unittest.mock import AsyncMock
+        state = self.relay.state
+        state.settings.model_api = "codex-cli"
+        state.model = SimpleNamespace(generate=AsyncMock())
+        await self.relay._make_title("travel", self.user.id, "出行")
+        state.model.generate.assert_not_awaited()
+        self.assertTrue(self.db.chat("travel").titled)
+        self.assertEqual(self.db.chat("travel").title, "出行")
+
+        async def generating(prompt):
+            self.db.rename_chat("second", "手机改的名字")
+            return "过期的标题"
+
+        self.db.add_chat("second", self.user.id, "初始标题", bot_id=self.bot)
+        state.settings.model_api = "compatible"
+        state.model.generate = generating
+        await self.relay._make_title("second", self.user.id, "初始标题")
+        self.assertEqual(self.db.chat("second").title, "手机改的名字")
+
     def emit(self, message):
         self.relay._handle(MessageCompleted(session_id=self.chat.id, message=message))
 

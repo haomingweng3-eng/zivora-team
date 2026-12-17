@@ -19,7 +19,7 @@ class RecallTest(unittest.TestCase):
         con = sqlite3.connect(app_db)
         con.executescript(
             """
-            CREATE TABLE chats (id TEXT PRIMARY KEY, user_id INTEGER, title TEXT, bot_id TEXT, hidden INTEGER DEFAULT 0);
+            CREATE TABLE chats (id TEXT PRIMARY KEY, user_id INTEGER, title TEXT, bot_id TEXT, hidden INTEGER DEFAULT 0, member_ids TEXT DEFAULT '[]');
             CREATE TABLE bots (id TEXT PRIMARY KEY, name TEXT);
             """
         )
@@ -29,7 +29,7 @@ class RecallTest(unittest.TestCase):
         con.close()
 
         rcon = sqlite3.connect(runner_db)
-        rcon.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, ts REAL, type TEXT, data TEXT)")
+        rcon.execute("CREATE TABLE events (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, ts REAL, type TEXT, data TEXT)")
         now = time.time()
         events = [
             ("c1", now - 200, "message_completed", json.dumps({"message": {"role": "assistant", "content": "ysm0105@gmail.com 卡在密码全角感叹号，未注册成功"}})),
@@ -47,6 +47,45 @@ class RecallTest(unittest.TestCase):
             os.environ["OPENMUSE_DATA_DIR"] = self._old_dir
         self._tmp.cleanup()
 
+    def test_guide_room_history_preserves_changes_and_excludes_hidden_notes(self):
+        runner_db, app_db = recall._paths()
+        with sqlite3.connect(app_db) as app:
+            app.executemany("INSERT INTO chats VALUES (?,?,?, 'b1',?, '[1,2]')", [
+                ("room", 1, "出游", 0), ("foreign", 2, "另一个账号", 0), ("hidden", 1, "内部", 1)])
+        with sqlite3.connect(runner_db) as runner:
+            def add(chat, kind, **data):
+                message = dict(role="custom", kind="openmuse." + kind, data=data,
+                               for_model="PRIVATE_WORKSPACE", id="m" + str(runner.total_changes))
+                runner.execute("INSERT INTO events(session_id, ts, type, data) VALUES(?,?,?,?)",
+                               (chat, time.time(), "message_completed", json.dumps({"message":message}, ensure_ascii=False)))
+            for chat in ("room", "foreign", "hidden"):
+                add(chat, "room_prompt", text="帮我算包车费用")
+            add("room", "coordinator_report", bot="预算", summary="原估计三百", earlier_request=True)
+            add("room", "room_prompt", text="改成两辆车")
+            add("room", "coordinator_report", bot="预算", summary="现在六百")
+        self.assertFalse(recall.search_past(1, "包车"))
+        hits = recall.search_past(1, "包车", include_rooms=True)
+        self.assertEqual([h["chat_id"] for h in hits], ["room"])
+        self.assertIn("旧要求", hits[0]["text"])
+        self.assertIn("改成两辆车", hits[0]["text"])
+        self.assertIn("现在六百", hits[0]["text"])
+        self.assertNotIn("PRIVATE_WORKSPACE", hits[0]["text"])
+        self.assertFalse(recall.search_past(1, "PRIVATE_WORKSPACE", include_rooms=True))
+        from types import SimpleNamespace
+        chat = SimpleNamespace(id="c_cur", user_id=1, bot_id="bot_guide_1", hidden=False, member_ids=[])
+        query = "包车费用上次怎么算的？"
+        self.assertIn("现在六百", recall.guide_history(None, chat, query)[0]["history"])
+        self.assertFalse(recall.guide_history(None, chat, "包车费用一般是多少？"))
+        chat.bot_id = "b1"
+        self.assertFalse(recall.guide_history(None, chat, query))
+        chat.bot_id, chat.member_ids = "bot_guide_1", ["b1", "b2"]
+        self.assertFalse(recall.guide_history(None, chat, query))
+        page = recall.user_evidence(1, "room", include_rooms=True)
+        self.assertEqual([m["text"] for m in page["messages"]], ["帮我算包车费用", "改成两辆车"])
+        with sqlite3.connect(runner_db) as runner:
+            add("room", "room_prompt", text="仅此对话，包车预算有变")
+        self.assertFalse(recall.search_past(1, "包车", include_rooms=True))
+
     def test_search_past_filters_parroting_and_excludes_current(self):
         hits = recall.search_past(1, "ysm0105@gmail.com 密码", limit=5, exclude_chat="c_cur")
         self.assertEqual(len(hits), 1)
@@ -60,6 +99,46 @@ class RecallTest(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertIn("全角感叹号", hits[0]["text"])
         self.assertIn("ysm0105@gmail.com", hits[0]["entities"])
+
+
+    def test_correction_between_original_and_recent_messages(self):
+        con = sqlite3.connect(recall._paths()[0])
+        with con:
+            for index in range(21):
+                text = {0: "河畔市集有十个摊位", 9: "主办方说改成七个了，其他条件不变"}.get(index, f"讨论展板第{index}处")
+                message = {"id": f"m{index}", "role": "user" if index in (0, 9) else "assistant",
+                           "content": text, "turn_id": "t"}
+                con.execute("INSERT INTO events(session_id,ts,type,data) VALUES(?,?,?,?)",
+                            ("c1", time.time(), "message_completed", json.dumps({"message": message}, ensure_ascii=False)))
+        con.close()
+        hit, = recall.search_past(1, "河畔市集")
+        self.assertIn("改成七个", hit["text"])
+
+
+    def test_specific_request_survives_noisy_recent_chat_and_paging(self):
+        con = sqlite3.connect(recall._paths()[0])
+        def add(chat, text, mid):
+            data = json.dumps({"message": {"id": mid, "role": "user", "content": text}}, ensure_ascii=False)
+            con.execute("INSERT INTO events(session_id,ts,type,data) VALUES(?,?,?,?)",
+                        (chat, time.time(), "message_completed", data))
+        with con:
+            add("c1", "周六合唱团彩排，记得带谱子", "start")
+            for i in range(12):
+                add("c1", "换到图书馆" if i == 2 else f"第{i}条补充", f"user{i}")
+            for i in range(125):
+                add("c2", f"周六第{i}场羽毛球", f"new{i}")
+        con.close()
+        hit, = recall.search_past(1, "周六合唱团", limit=1)
+        self.assertEqual(hit["chat_id"], "c1")
+        self.assertIn("before_seq=", hit["text"])
+        first = recall.user_evidence(1, "c1", request_id="start", limit=8)
+        page = recall.user_evidence(1, "c1", after_seq=first["after_seq"], before_seq=first["before_seq"])
+        self.assertNotIn("before_seq", page)
+        self.assertEqual([m["id"] for m in page["messages"] + first["messages"]],
+                         [f"user{i}" for i in range(12)])
+        self.assertEqual(page["messages"][2]["text"], "换到图书馆")
+        self.assertTrue(recall.user_evidence(2, "c1", request_id="start")["unavailable"])
+        self.assertTrue(recall.user_evidence(1, "c2", request_id="start")["unavailable"])
 
 
 if __name__ == "__main__":
