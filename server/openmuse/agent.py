@@ -1017,6 +1017,62 @@ async def show_car_rentals(
 
 @tool(
     description=(
+        "Show a native Grok reservation brief card (restaurant/meeting/venue booking summary). "
+        "Pass where, when, optional party_size, and vibe/notes."
+    ),
+)
+async def show_reservation(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the reservation card")],
+    where: Annotated[str, Field(description="Venue or location name")],
+    when: Annotated[str, Field(description="Date and time description, e.g. 周六 18:30")],
+    party_size: Annotated[int | None, Field(description="Optional number of guests", ge=1, le=50)] = None,
+    vibe: Annotated[str, Field(description="Optional atmosphere or notes")] = "",
+) -> str:
+    data = native_cards.reservation_brief(summary=summary, where=where, when=when, party_size=party_size, vibe=vibe)
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown reservation brief card."))
+    return f"Shown reservation brief for {where}."
+
+
+@tool(
+    description=(
+        "Show a native Grok event listings card for concerts, exhibitions, movies, talks, or campus events. "
+        "Pass listings=[{title, category?, venue?, date?, price?, summary?, seller?, url?}]."
+    ),
+)
+async def show_events(
+    ctx,
+    summary: Annotated[str, Field(description="Short lead-in shown above the event listings card")],
+    listings: Annotated[list[dict[str, Any]], Field(description="List of 1-10 events or exhibitions")],
+) -> str:
+    try:
+        data = native_cards.event_listings(summary=summary, listings=listings)
+    except ValueError as exc:
+        raise ToolError(str(exc), code="bad_card") from None
+    await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown event listings card."))
+    return f"Shown event listings card with {len(listings)} event(s)."
+
+
+@tool(
+    description=(
+        "Generate a unified daily briefing for the user combining today's calendar/weekly timetable, "
+        "open todos, active routines, and proactive automation suggestions."
+    ),
+)
+async def daily_briefing(
+    ctx,
+    days: Annotated[int, Field(description="Days ahead to include in schedule (1-7)", ge=1, le=7)] = 2,
+) -> dict[str, Any]:
+    user = await user_of(ctx)
+    if user is None:
+        raise ToolError("未找到当前用户。", code="user_required")
+    from openmuse.proactive import build_daily_briefing
+    tz = (user.settings.get("timezone") if isinstance(user.settings, dict) else None) or app_state().settings.timezone
+    return build_daily_briefing(app_state(), user.id, timezone=tz, days=days)
+
+
+@tool(
+    description=(
         "Show any other native Grok card kind (event_ticket, event_listings, reservation, finance, x, portfolio). "
         "Prefer show_shopping / show_dining / show_places / show_car_rentals / search_hotels / show_flights / show_weather when applicable."
     ),
@@ -2009,12 +2065,12 @@ def build_agent(settings: Settings, model: Any) -> Agent:
     discovery = Discovery({
         "email drafts inbox 邮件草稿 写信 发邮件 收件箱 未读邮件": [check_inbox, draft_email, revise_email],
         **({"email inbox 本地测试邮箱": [list_test_emails, read_test_email]} if test_mail_toolsets() else {}),
-        "calendar events and meeting minutes 日程会议 日历 纪要 周日程 课表 计划 有空 空闲": [list_calendar_events, find_free_slots, save_weekly_timetable, adjust_timetable_occurrence, export_calendar_file, meeting_minutes, create_weekly_schedule],
+        "calendar events and meeting minutes 日程会议 日历 纪要 周日程 课表 计划 有空 空闲 晨报 今日简报 今日安排 日常汇总": [list_calendar_events, find_free_slots, save_weekly_timetable, adjust_timetable_occurrence, export_calendar_file, meeting_minutes, create_weekly_schedule, daily_briefing],
         "weather forecast 天气预报 气温 下雨 穿衣": [weather_report, show_weather],
         "transport flights rail hotels booking car rental 交通机票酒店火车票 高铁 动车 民宿 租车 自驾": [
             train_price_live, search_flights, show_flights, search_trains, search_hotels, show_car_rentals, booking_links, feizhu_links],
-        "maps routes places dining 地图路线地点 附近 餐厅 美食 咖啡馆 景点 展览 建筑 攻略 导航 交互地图 订座": [
-            map_route, search_places, show_places, show_dining, create_interactive_map],
+        "maps routes places dining events reservation 地图路线地点 附近 餐厅 美食 咖啡馆 景点 展览 建筑 攻略 导航 交互地图 订座 预约 演出 电影 门票 活动": [
+            map_route, search_places, show_places, show_dining, show_reservation, show_events, create_interactive_map],
         "shopping products compare buy 商品 选购 比价 推荐 买 键盘 教材 耳机 电脑 淘宝 京东 评测": [
             show_shopping, compare_options],
         "routines reminders webhooks 定时提醒网页监控 每天 每周 自动化侦察": [manage_routine, create_webhook_routine, watch_page, scout_automations],

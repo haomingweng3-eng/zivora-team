@@ -412,6 +412,55 @@ def dining(*, summary: str, restaurants: list[dict[str, Any]]) -> dict[str, Any]
     return wrap(summary, [card])
 
 
+def reservation_brief(*, summary: str, where: str, when: str, party_size: int | None = None, vibe: str = "") -> dict[str, Any]:
+    """Native Grok reservation_brief card matching renderer HCt."""
+    card: dict[str, Any] = {
+        "kind": "reservation_brief",
+        "where": str(where or "").strip()[:120],
+        "when": str(when or "").strip()[:120],
+    }
+    if party_size is not None:
+        card["partySize"] = max(1, min(int(party_size), 50))
+    if vibe and vibe.strip():
+        card["vibe"] = vibe.strip()[:120]
+    return wrap(summary, [card])
+
+
+def event_listings(*, summary: str, listings: list[dict[str, Any]]) -> dict[str, Any]:
+    """Native Grok event_listings card for concerts, exhibitions, movies, and events."""
+    built = []
+    for idx, item in enumerate((listings or [])[:10], start=1):
+        title = str(item.get("title") or "").strip()[:120]
+        if not title:
+            continue
+        entry: dict[str, Any] = {
+            "id": str(item.get("id") or f"evt-{idx}"),
+            "title": title,
+            "category": str(item.get("category") or "event")[:24],
+        }
+        if item.get("summary"):
+            entry["summary"] = str(item["summary"]).strip()[:200]
+        if item.get("seller"):
+            entry["seller"] = str(item["seller"]).strip()[:60]
+        if item.get("venue"):
+            entry["venue"] = str(item["venue"]).strip()[:100]
+        if item.get("date"):
+            entry["date"] = str(item["date"]).strip()[:40]
+        if item.get("price"):
+            entry["price"] = str(item["price"]).strip()[:40]
+        if item.get("url"):
+            entry["url"] = _https_url(str(item["url"]), "https://www.damai.cn")
+        built.append(entry)
+    if not built:
+        raise ValueError("event_listings card requires at least one listing with a title")
+    card = {
+        "kind": "event_listings",
+        "sentAtMs": int(time.time() * 1000),
+        "listings": built,
+    }
+    return wrap(summary, [card])
+
+
 def car_rental_rates(*, summary: str, place: str, rates: list[dict[str, Any]],
                      days: int = 1) -> dict[str, Any]:
     """car_rental_rates 卡片（对齐原版 kind=car_rental_rates）。

@@ -342,6 +342,66 @@ def maybe_suggest_automation(state, user_id: int, chat_id: str, *, now: float | 
     return True
 
 
+def build_daily_briefing(state, user_id: int, *, timezone: str = "Asia/Shanghai", days: int = 2) -> dict:
+    """Aggregate today's schedule/timetable, open todos, active routines, and habit suggestions."""
+    import sqlite3
+    from openmuse.calendar_tools import upcoming_context
+
+    tz = ZoneInfo(timezone)
+    now_dt = dt.datetime.now(tz)
+    schedule_text = upcoming_context(user_id, timezone=timezone, days=max(1, min(days, 7))) or "近期无已保存的日历事件或课表。"
+
+    todos: list[str] = []
+    routines: list[str] = []
+    db_path = str(state.settings.database)
+    try:
+        con = sqlite3.connect(db_path)
+        try:
+            try:
+                todos = [
+                    r[0] for r in con.execute(
+                        "SELECT title FROM user_todos WHERE user_id=? AND done=0 ORDER BY id DESC LIMIT 10",
+                        (user_id,),
+                    ).fetchall()
+                    if r[0] and not CREDENTIAL.search(r[0])
+                ]
+            except sqlite3.OperationalError:
+                pass
+            try:
+                routines = [
+                    f"{r[0]}（{r[1]}）" for r in con.execute(
+                        "SELECT name, schedule FROM routines WHERE user_id=? AND enabled=1 ORDER BY id DESC LIMIT 8",
+                        (user_id,),
+                    ).fetchall()
+                    if r[0]
+                ]
+            except sqlite3.OperationalError:
+                pass
+        finally:
+            con.close()
+    except Exception:
+        pass
+
+    suggestions: list[str] = []
+    try:
+        from openmuse.automation_scout import _scan_user_patterns
+        scan = _scan_user_patterns(user_id)
+        existing_low = " ".join(routines).lower()
+        for c in (scan.get("candidates") or [])[:2]:
+            if int(c.get("evidence_count") or 0) >= 2 and c.get("title", "").lower() not in existing_low:
+                suggestions.append(f"可自动化：{c['title']}（{c['default_schedule']}）")
+    except Exception:
+        pass
+
+    return {
+        "date": now_dt.strftime("%Y-%m-%d %A"),
+        "schedule": schedule_text,
+        "todos": todos,
+        "active_routines": routines,
+        "proactive_suggestions": suggestions,
+    }
+
+
 async def deliver_due(state, *, now: float | None = None) -> None:
     from openmuse.api.common import open_session
     from openmuse.ui import plain
