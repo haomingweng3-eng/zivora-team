@@ -612,8 +612,18 @@
         continue;
       }
       if (message.kind === 'openmuse.richcard' && message.data?.content && message.data?.cards) {
+        const cardsObj = message.data.cards;
+        for (const it of (cardsObj?.items || [])) {
+          const c = it?.card;
+          if (c?.kind === 'shopping' && Array.isArray(c.products)) {
+            c.followUps ??= [];
+            for (const p of c.products) {
+              p.images ??= []; p.specs ??= []; p.reasons ??= []; p.variants ??= [];
+            }
+          }
+        }
         entries.push({ kind: 'send-message', id: message.id, timestampMs,
-          message: { type: 'text', content: message.data.content, cards: message.data.cards } });
+          message: { type: 'text', content: message.data.content, cards: cardsObj } });
         continue;
       }
       if (!folded.has(message.id) && message.text && ['user', 'assistant'].includes(message.role)) {

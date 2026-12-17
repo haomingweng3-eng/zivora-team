@@ -322,31 +322,30 @@ def shopping(*, summary: str, items: list[dict[str, Any]], follow_ups: list[dict
         }
         if item.get("note"):
             offer["note"] = str(item["note"])[:120]
-        product: dict[str, Any] = {
-            "title": title,
-            "variants": [{"options": {}, "selected": True, "offers": [offer]}],
-        }
         images = [
             _https_url(img, "")
             for img in ([item["image"]] if isinstance(item.get("image"), str) and item.get("image") else (item.get("images") or []))
             if str(img or "").strip().startswith(("https://", "http://"))
         ]
-        if images:
-            product["images"] = [u for u in images if u][:4]
+        product: dict[str, Any] = {
+            "title": title,
+            "images": [u for u in images if u][:4],
+            "specs": [],
+            "reasons": [],
+            "variants": [{"options": {}, "selected": True, "offers": [offer]}],
+        }
         if item.get("badge"):
             product["badge"] = str(item["badge"])[:32]
         if item.get("about"):
             product["about"] = str(item["about"])[:180]
         if isinstance(item.get("specs"), list):
-            specs = [
+            product["specs"] = [
                 {"label": str(s.get("label") or "")[:32], "value": str(s.get("value") or "")[:80]}
                 for s in item["specs"][:6]
                 if isinstance(s, dict) and s.get("label") and s.get("value")
             ]
-            if specs:
-                product["specs"] = specs
         if isinstance(item.get("reasons"), list):
-            reasons = [
+            product["reasons"] = [
                 {
                     "tone": "caution" if s.get("tone") == "caution" else "good",
                     "title": str(s.get("title") or "")[:80],
@@ -355,8 +354,6 @@ def shopping(*, summary: str, items: list[dict[str, Any]], follow_ups: list[dict
                 for s in item["reasons"][:4]
                 if isinstance(s, dict) and s.get("title")
             ]
-            if reasons:
-                product["reasons"] = reasons
         products.append(product)
     if not products:
         raise ValueError("shopping card requires at least one product with a title")
