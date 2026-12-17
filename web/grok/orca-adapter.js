@@ -861,16 +861,34 @@
   }
 
   function mapActivity(phase, tool, args = {}) {
-    if (tool === 'consult_phone') return mapActivity('working', 'set_status', {text:'正在联系手机'});
+    const call = (args && typeof args === 'object') ? args : {};
+    const preview = typeof args === 'string' ? args : (call.preview ?? '');
+    if (tool === 'consult_phone') {
+      const src = call.source || '';
+      const q = short(call.question || call.content || preview || '', 18);
+      const label = src === 'mobile_use' ? (q ? `正在操作手机：${q}` : '正在操作手机应用')
+        : (src === 'sms_draft' || src === 'wechat_draft') ? '正在手机上起草消息'
+        : src === 'open_map' ? (q ? `正在手机地图找「${q}」` : '正在手机地图定位')
+        : (src === 'agenda' || src === 'event') ? '正在核对手机日历'
+        : src === 'device_status' ? '正在查看手机状态'
+        : '正在和手机核对信息';
+      return { verb: 'working', textKind: 'status', text: label, icon: { kind: 'glyph', name: 'wrench' }, _tool: tool };
+    }
     if (tool === 'explore_collection') return mapActivity('working', 'set_status', { text: '正在查找馆藏作品' });
+    if (tool === 'show_shopping') return mapActivity('working', 'set_status', { text: '正在整理商品对比卡' });
+    if (tool === 'show_dining') return mapActivity('working', 'set_status', { text: '正在整理餐厅推荐卡' });
+    if (tool === 'show_places') return mapActivity('working', 'set_status', { text: '正在整理地点卡片' });
+    if (tool === 'show_events') return mapActivity('working', 'set_status', { text: '正在整理活动与展览卡' });
+    if (tool === 'show_reservation') return mapActivity('working', 'set_status', { text: '正在整理预约信息卡' });
+    if (tool === 'show_car_rentals') return mapActivity('working', 'set_status', { text: '正在对比租车方案' });
+    if (tool === 'daily_briefing') return mapActivity('working', 'set_status', { text: '正在汇总你的今日简报' });
+    if (tool === 'compare_options') return mapActivity('working', 'set_status', { text: '正在逐项对比方案' });
     if (!tool) {
       if (phase === 'thinking') {
         return { verb: 'thinking', textKind: 'thinking', text: '正在仔细思考', icon: { kind: 'glyph', name: 'thinking-medium' } };
       }
       return undefined;
     }
-    const call = (args && typeof args === 'object') ? args : {};
-    const preview = typeof args === 'string' ? args : (call.preview ?? '');
     // 官方 textKind → 中文（来自 chunk-shared i18n，见 TEXTKIND_TABLE.md）
     const OFFICIAL_STATUS = {
       searching_web: '正在四处查找', searching_hotels: '正在搜索酒店', searching_flights: '正在搜索航班',
@@ -903,14 +921,21 @@
         icon: { kind: 'glyph', name: 'wrench' } };
     }
     if (tool && tool.startsWith('computer_')) return official('on_its_computer', 'on-its-computer') ?? undefined;
-    if (tool && tool.startsWith('browser_')) return official('on_your_computer', 'on-your-computer') ?? undefined;
+    if (tool && tool.startsWith('browser_')) {
+      const rawUrl = String(call.url || '');
+      if (rawUrl) {
+        try {
+          const host = new URL(rawUrl).hostname.replace(/^www\./, '');
+          const shoppingHost = /(taobao|tmall|jd\.com|pinduoduo|amazon|xiaohongshu)/i.test(host);
+          return { verb: 'on-your-computer', textKind: 'status', text: shoppingHost ? `正在浏览 ${host} 商品页` : `正在浏览 ${short(host, 18)}`, icon: { kind: 'glyph', name: 'wrench' }, _tool: tool };
+        } catch {}
+      }
+      return official('on_your_computer', 'on-your-computer') ?? undefined;
+    }
     if (tool === 'shell' || tool === 'terminal' || tool === 'run_terminal_cmd') return official('running_commands', 'running-commands') ?? undefined;
     if (tool === 'read_file' || tool === 'read_mac_file') return official('reading_file', 'reading') ?? undefined;
     if (tool === 'write_file' || tool === 'edit_file') return official('drafting_file', 'writing') ?? undefined;
     if (tool === 'ask_user' || tool === 'ask_secure') return official('waiting_for_you', 'waiting') ?? undefined;
-    if (tool === 'web_search' || tool === 'search_places' || tool === 'map_route' || tool === 'bilibili' || tool === 'weather_report' || tool === 'search_trains' || tool === 'train_price_live') return official('searching_web', 'searching') ?? undefined;
-    if (tool === 'search_hotels') return official('searching_hotels', 'searching') ?? undefined;
-    if (tool === 'search_flights' || tool === 'show_flights') return official('searching_flights', 'searching') ?? undefined;
     if (tool === 'web_fetch' || tool === 'watch_page' || tool === 'fetch_webpage') return official('reading_web', 'browsing') ?? undefined;
     if (tool === 'set_status') {
       // 对齐原版 SetStatus：detail 就是整句状态，走 status 这个 textKind 特例。
@@ -922,8 +947,8 @@
       const place = call.area || call.city || preview;
       return { verb: 'searching', textKind: place ? null : 'searching_hotels', text: place ? `正在查 ${short(place, 12)} 的酒店` : '正在搜酒店', icon: { kind: 'glyph', name: 'magnifying-glass' }, _tool: tool };
     }
-    if (tool === 'show_flights' || tool === 'flight_search') {
-      const route = call.route || call.destination || preview;
+    if (tool === 'show_flights' || tool === 'search_flights' || tool === 'flight_search') {
+      const route = call.route || (call.origin && call.destination ? `${call.origin}→${call.destination}` : call.destination) || preview;
       return { verb: 'searching', textKind: route ? 'searching_flights_route' : 'searching_flights', ...(route ? { textParams: { route: short(route, 14) } } : {}), text: route ? `正在搜索${short(route, 14)}` : '正在查航班', icon: { kind: 'glyph', name: 'magnifying-glass' }, _tool: tool };
     }
     if (tool === 'search_places') {

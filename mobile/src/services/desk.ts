@@ -58,7 +58,9 @@ export const labels:Record<string,string>={recent_actions:'操作记录',device_
   remember:'记到手机',create_event:'写入日历',save_document:'保存文件',read_document:'读取文件',use_phone:'操作手机',
   ask_zivora:'交给 Zivora',cloud_computer:'云端工作电脑',consult_phone:'向手机核对',tool_search:'查找能力',
   inspect_github_repo:'查看仓库',read_github_source:'阅读源码',query_data:'核算数据',save_csv:'生成表格',save_document_file:'生成文件',
-  upsert_persistent_page:'更新资料库',fetch_webpage:'查看网页',web_search:'联网搜索',search_papers:'检索论文'}
+  upsert_persistent_page:'更新资料库',fetch_webpage:'查看网页',web_search:'联网搜索',search_papers:'检索论文',
+  show_shopping:'商品对比卡',show_dining:'餐厅推荐卡',show_places:'地点卡片',show_events:'活动卡片',
+  show_reservation:'预约信息卡',show_car_rentals:'租车比价卡',daily_briefing:'今日简报'}
 
 export function canLearn(r:ActionRecord) {
   return !r.private && !!r.detail && !!(r.file||r.event||r.checked) && ['succeeded','done','success'].includes(r.state)

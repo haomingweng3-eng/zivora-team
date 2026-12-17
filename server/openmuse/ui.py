@@ -159,6 +159,13 @@ _STATIC_LABELS: dict[str, str] = {
     "save_memory": "正在写入长期记忆",
     "list_memories": "正在读取长期记忆",
     "forget_memory": "正在更新长期记忆",
+    "show_shopping": "正在整理商品对比卡",
+    "show_dining": "正在整理餐厅推荐卡",
+    "show_places": "正在整理地点卡片",
+    "show_events": "正在整理活动与展览卡",
+    "show_reservation": "正在整理预约信息卡",
+    "show_car_rentals": "正在对比租车方案",
+    "daily_briefing": "正在汇总你的今日简报",
 }
 
 _QUERY_LABELS: dict[str, tuple[str, str]] = {
@@ -181,6 +188,30 @@ def activity_label(name: str, args: dict[str, Any]) -> str:
 
     if name == "set_status":
         return " ".join(str(args.get("text") or "").split())[:60]
+    if name == "consult_phone":
+        src = str(args.get("source") or "")
+        q = field("question") or field("content")
+        if src == "mobile_use":
+            return f"正在操作手机「{q}」" if q else "正在操作手机应用"
+        if src in ("sms_draft", "wechat_draft"):
+            return "正在手机上起草消息"
+        if src == "open_map":
+            return f"正在手机地图查找「{q}」" if q else "正在手机地图定位"
+        if src in ("agenda", "event"):
+            return "正在核对手机日历"
+        if src == "device_status":
+            return "正在查看手机状态"
+        return "正在和手机核对信息"
+    if name == "browser_navigate":
+        raw_url = str(args.get("url") or "")
+        if raw_url:
+            from urllib.parse import urlsplit
+            host = (urlsplit(raw_url).hostname or "").removeprefix("www.")
+            if any(k in host.lower() for k in ("taobao", "tmall", "jd.com", "pinduoduo", "amazon")):
+                return f"正在浏览 {host} 商品页"
+            if host:
+                return f"正在浏览 {host}"
+        return "正在工作电脑浏览器里打开网页"
     if name.startswith(("mcp__", "plugin__")):
         return "正在使用 " + name.split("__", 2)[1][:48]
     if name == "call_dynamic_tool":
