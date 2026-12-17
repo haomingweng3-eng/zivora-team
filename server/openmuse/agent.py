@@ -72,6 +72,7 @@ from openmuse.office_tools import (
 from openmuse.productivity_tools import create_project_board, create_zip, inspect_zip, manage_todos
 from openmuse.automation_scout import browse_templates, create_partner_bot, scout_automations
 from openmuse.media_tools import generate_image
+from openmuse.shopping_tools import search_products
 from openmuse.pages_store import create_canvas_page, list_persistent_pages, upsert_persistent_page
 from openmuse.research_tools import deep_research, inspect_github_repo, read_github_source, search_images, search_papers
 from openmuse.plugin_runtime import create_api_plugin, manage_plugins
@@ -2298,8 +2299,8 @@ def build_agent(settings: Settings, model: Any) -> Agent:
             train_price_live, search_flights, show_flights, search_trains, search_hotels, show_car_rentals, booking_links, feizhu_links],
         "maps routes places dining events reservation 地图路线地点 附近 餐厅 美食 咖啡馆 景点 展览 建筑 攻略 导航 交互地图 订座 预约 演出 电影 门票 活动": [
             map_route, search_places, show_places, show_dining, show_reservation, show_events, show_event_ticket, create_interactive_map],
-        "shopping products compare buy 商品 选购 比价 推荐 买 键盘 教材 耳机 电脑 淘宝 京东 评测": [
-            show_shopping, compare_options],
+        "shopping products compare buy 商品 选购 比价 推荐 买 键盘 教材 耳机 电脑 淘宝 京东 苏宁 评测": [
+            search_products, show_shopping, compare_options],
         "finance budget spending expense balances portfolio 预算 消费 账单 花销 开支 财务 记账 余额 资产 持仓 股票 基金": [
             show_spending, show_balances, show_portfolio, create_budget_planner],
         "social post x twitter quote 帖子 动态 热帖 引用 微博 推特": [

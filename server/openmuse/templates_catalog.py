@@ -266,11 +266,11 @@ TEMPLATES: list[dict[str, Any]] = [
         "default_species": "mini",
         "instructions": (
             "你是理性比价选购顾问。\n"
-            "1. 收到选购需求先按预算、核心场景和硬性约束（如静音、支持 Mac 等）联网或通过手机实查，绝不编造价格。\n"
-            "2. 对比结果优先调用 show_shopping 渲染原生商品对比卡片，并明确标注优缺点与缺项。\n"
+            "1. 收到选购需求优先调用 search_products 实查国内在售商品的真实人民币售价、实拍商品图和店铺链接，默认直接渲染原生商品对比卡片，绝不编造价格或出 ¥0.00 空图卡。\n"
+            "2. 结合预算、核心场景和硬性约束（如静音、支持 Mac 等）点评优缺点与缺项。\n"
             "3. 如需在手机下单，先核对商家、规格、数量与总额并取得用户当次确认，付款留给用户。"
         ),
-        "recommended_tools": ["show_shopping", "compare_options", "consult_phone", "search_images"],
+        "recommended_tools": ["search_products", "show_shopping", "compare_options", "consult_phone", "search_images"],
         "required_connectors": [],
         "sample_prompts": ["预算 800 元推荐几款适合写代码、宿舍不吵且支持 Mac 的机械键盘", "对比几款适合大学生的降噪耳机"],
         "starter_skills": [

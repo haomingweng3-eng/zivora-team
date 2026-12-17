@@ -162,6 +162,7 @@ _STATIC_LABELS: dict[str, str] = {
     "list_memories": "正在读取长期记忆",
     "forget_memory": "正在更新长期记忆",
     "show_shopping": "正在整理商品对比卡",
+    "search_products": "正在实查在售商品与价格",
     "show_dining": "正在整理餐厅推荐卡",
     "show_places": "正在整理地点卡片",
     "show_events": "正在整理活动与展览卡",

@@ -895,6 +895,7 @@
     }
     if (tool === 'explore_collection') return mapActivity('working', 'set_status', { text: '正在查找馆藏作品' });
     if (tool === 'show_shopping') return mapActivity('working', 'set_status', { text: '正在整理商品对比卡' });
+    if (tool === 'search_products') return mapActivity('working', 'set_status', { text: '正在实查在售商品与价格' });
     if (tool === 'show_dining') return mapActivity('working', 'set_status', { text: '正在整理餐厅推荐卡' });
     if (tool === 'show_places') return mapActivity('working', 'set_status', { text: '正在整理地点卡片' });
     if (tool === 'show_events') return mapActivity('working', 'set_status', { text: '正在整理活动与展览卡' });
