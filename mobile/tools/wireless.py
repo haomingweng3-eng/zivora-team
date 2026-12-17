@@ -1,4 +1,4 @@
-"""TLS entry to the running desktop. Only one-use pairing can issue a handset session."""
+"""Wireless entry to the running desktop. Only one-use pairing can issue a handset session."""
 import asyncio, json, re, shutil, datetime, hashlib, ipaddress, os, ssl, subprocess, sys
 from pathlib import Path
 import aiohttp
@@ -8,12 +8,41 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 root = Path.home()/".zivora"/"wireless"
-root.mkdir(mode=0o700, parents=True, exist_ok=True)
-host = subprocess.check_output(["scutil","--get","LocalHostName"],text=True).strip()+".local"
-mesh = "--private-network" in sys.argv
-ip = "127.0.0.1" if mesh else os.environ.get("ZIVORA_LAN_IP") or subprocess.check_output(["ipconfig","getifaddr","en0"],text=True).strip()
-if not ipaddress.ip_address(ip).is_private:
-    raise SystemExit("请连接私人 Wi-Fi")
+
+def find_cloudflared():
+    command = shutil.which("cloudflared")
+    if not command:
+        raise SystemExit("未检测到 cloudflared，请先运行 brew install cloudflared，或改用 --private-network (Tailscale)。")
+    return command
+
+
+def extract_tunnel_url(line):
+    match = re.search(r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com(?=$|[\s/|])", line, re.I)
+    return match.group().lower() if match else None
+
+
+def build_tunnel_hosts(tunnel_url):
+    if extract_tunnel_url(tunnel_url) != tunnel_url.lower():
+        raise ValueError("无效的 Cloudflare 隧道地址")
+    hostname = tunnel_url.lower().removeprefix("https://")
+    return {hostname, hostname + ":443"}
+
+
+def validate_host_and_origin(host, origin, hosts):
+    return host.lower() in hosts and (origin is None or origin == "https://" + host)
+
+
+def publish_route(origin_port, mode, address):
+    import fcntl
+    announcement = (root / f"route-{origin_port}-{mode}").open("a+")
+    fcntl.flock(announcement, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    announcement.seek(0)
+    announcement.truncate()
+    announcement.write(address)
+    announcement.flush()
+    return announcement
+
+
 pem = serialization.Encoding.PEM
 def keyfile(name):
     path = root/name
@@ -96,9 +125,7 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 async def handle(request):
-    if request.host.lower() not in hosts:
-        raise web.HTTPForbidden()
-    if request.headers.get("Origin", "https://"+request.host) != "https://"+request.host:
+    if not validate_host_and_origin(request.host, request.headers.get("Origin"), hosts):
         raise web.HTTPForbidden()
     path=request.path
     if path == "/api/wireless-pair" and request.method=="POST":
@@ -161,22 +188,39 @@ def private_endpoint():
 
 
 if __name__=="__main__":
-    if not mesh:
-        public=certificate()
-    if sys.argv[1]=="--prepare":
-        prepare_android(public)
-        sys.exit()
-    origin="http://127.0.0.1:"+str(int(sys.argv[1]))
-    port=int(os.environ.get("ZIVORA_LAN_PORT","18879"))
-    grants=root/("paired-"+str(int(sys.argv[1])))
-    relay=None
-    if mesh:
+    mesh = "--private-network" in sys.argv
+    tunnel = "--tunnel" in sys.argv
+    if mesh and tunnel:
+        raise SystemExit("--private-network 和 --tunnel 只能选择一种。")
+    if tunnel:
+        command = find_cloudflared()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not (mesh or tunnel):
+        host = subprocess.check_output(["scutil","--get","LocalHostName"],text=True).strip()+".local"
+        ip = os.environ.get("ZIVORA_LAN_IP") or subprocess.check_output(["ipconfig","getifaddr","en0"],text=True).strip()
+        if not ipaddress.ip_address(ip).is_private:
+            raise SystemExit("请连接私人 Wi-Fi")
+        public = certificate()
+        if "--prepare" in sys.argv:
+            prepare_android(public)
+            sys.exit()
+    origin_port = int(next(arg for arg in sys.argv[1:] if not arg.startswith("--")))
+    origin = f"http://127.0.0.1:{origin_port}"
+    grants = root / f"paired-{origin_port}"
+    relay = announcement = None
+    if tunnel:
+        hosts = set()
+        bind = "127.0.0.1"
+        port = int(os.environ.get("ZIVORA_TUNNEL_PORT", "18889"))
+        tls = None
+    elif mesh:
         command,endpoint=private_endpoint()
         hosts={endpoint}
         bind="127.0.0.1"
         port=int(os.environ.get("ZIVORA_PRIVATE_PORT","18889"))
         tls=None
     else:
+        port=int(os.environ.get("ZIVORA_LAN_PORT","18879"))
         bind=os.environ.get("ZIVORA_LAN_BIND",ip)
         hosts={f"{h}:{port}" for h in (host.lower(),ip,"10.0.2.2")}
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -189,8 +233,42 @@ if __name__=="__main__":
             await asyncio.sleep(1)
         raise web.GracefulExit()
 
+    async def run_tunnel():
+        global announcement
+        proc = await asyncio.create_subprocess_exec(
+            command, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        try:
+            # Continue draining logs after discovery so the child cannot block on a full pipe.
+            async for raw in proc.stdout:
+                if announcement is None:
+                    url = extract_tunnel_url(raw.decode(errors="replace"))
+                    if url:
+                        hosts.update(build_tunnel_hosts(url))
+                        announcement = publish_route(origin_port, "tunnel", url)
+                        print(f"手机配对地址 {url}   在电脑端 Zivora 点「连接手机」生成配对码", flush=True)
+            print(f"cloudflared 已退出（{await proc.wait()}），请检查网络连接。", file=sys.stderr)
+        finally:
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), 5)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+
+    def tunnel_finished(task):
+        if not task.cancelled():
+            if task.exception():
+                print(f"隧道启动失败：{task.exception()}", file=sys.stderr)
+            raise web.GracefulExit()
+
     def ready(_):
         global relay,monitor_task,announcement
+        if tunnel:
+            monitor_task = asyncio.create_task(run_tunnel())
+            monitor_task.add_done_callback(tunnel_finished)
+            return
         if mesh:
             # End TLS inside the private network and preserve HTTP Host, SSE and WS.
             relay=subprocess.Popen([command,"serve","--tls-terminated-tcp=8443",f"tcp://127.0.0.1:{port}"])
@@ -203,19 +281,15 @@ if __name__=="__main__":
         # Publish only externally bound routes. The kernel releases the lock even
         # after a crash, so the desktop never advertises a dead gateway on restart.
         if mesh or bind == ip:
-            import fcntl
-            mode = "private" if mesh else "lan"
-            announcement = (root / f"route-{int(sys.argv[1])}-{mode}").open("a+")
-            fcntl.flock(announcement, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            announcement.seek(0)
-            announcement.truncate()
-            announcement.write(endpoint if mesh else f"{host.lower()}:{port}")
-            announcement.flush()
+            announcement = publish_route(origin_port, "private" if mesh else "lan",
+                                         endpoint if mesh else f"{host.lower()}:{port}")
 
     try:
         web.run_app(app,host=bind,port=port,ssl_context=tls,print=ready,
                     access_log=None,handler_cancellation=True,shutdown_timeout=2)
     finally:
+        if announcement:
+            announcement.close()
         if relay and relay.poll() is None:
             relay.terminate()
             relay.wait(timeout=5)

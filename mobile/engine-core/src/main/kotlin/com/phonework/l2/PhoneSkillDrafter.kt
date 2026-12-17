@@ -1,5 +1,8 @@
 package com.phonework.l2
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
 /**
  * Self-evolving mobile skill drafter & lifecycle store ported from dsh-Go (`phone/skills/`).
  *
@@ -16,6 +19,7 @@ enum class SkillStatus {
     DISABLED,
 }
 
+@Serializable
 data class PhoneSkill(
     val id: String,               // e.g. "phone-meituan-order"
     val title: String,
@@ -32,6 +36,30 @@ class PhoneSkillStore {
 
     fun all(): List<PhoneSkill> = skills.values.toList()
     fun get(id: String): PhoneSkill? = skills[id]
+
+    fun serializeJson(): String = Json.encodeToString(all())
+
+    fun loadJson(json: String) {
+        val restored = Json.decodeFromString<List<PhoneSkill>>(json)
+        skills.clear()
+        restored.associateByTo(skills) { it.id }
+    }
+
+    // A package alone is insufficient evidence to grade a skill. Prefer a single
+    // matching template, even when the task starts on the launcher.
+    fun matchForGoal(goal: String, currentPackage: String = ""): List<PhoneSkill> {
+        fun normalize(text: String) = text.lowercase().filterNot { it.isWhitespace() }
+        val target = normalize(parameterizeText(goal, mutableListOf()))
+        if (target.isEmpty()) return emptyList()
+        return activeForContext(Int.MAX_VALUE).mapNotNull { skill ->
+            val title = normalize(skill.title)
+            if (title.isEmpty() || title !in target) return@mapNotNull null
+            if (title != target && title.length < 3) return@mapNotNull null
+            skill to title.length
+        }.sortedWith(compareByDescending<Pair<PhoneSkill, Int>> { it.second }
+            .thenByDescending { it.first.appPackage == currentPackage })
+            .take(1).map { it.first }
+    }
 
     fun activeForContext(maxItems: Int = 40): List<PhoneSkill> =
         skills.values
@@ -57,7 +85,13 @@ class PhoneSkillStore {
         val params = mutableListOf<String>()
         val sanitizedGoal = parameterizeText(goal, params)
         val slug = buildSlug(appPackage, effectiveSteps.firstOrNull()?.action ?: "task")
-        val id = "phone-$slug"
+        val baseId = "phone-$slug"
+        // Different goals often start with the same open action.
+        var id = baseId
+        var suffix = 2
+        while (id in skills && skills[id]?.title != sanitizedGoal.take(32)) {
+            id = "$baseId-${suffix++}"
+        }
 
         val stepsSection = effectiveSteps.mapIndexed { i, step ->
             "${i + 1}. 执行 `${step.action}` → ${parameterizeText(step.targetDesc, params)}"

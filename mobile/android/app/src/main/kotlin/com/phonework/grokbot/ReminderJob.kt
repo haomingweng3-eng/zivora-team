@@ -83,7 +83,11 @@ class ReminderJob : JobService() {
                 if (prefs.contains(tag)) continue
                 val chat = row.getString("chat_id")
                 if (!chat.matches(Regex("ses_[A-Za-z0-9_-]{1,128}"))) continue
-                nm.createNotificationChannel(NotificationChannel(CHANNEL, "日程提醒", NotificationManager.IMPORTANCE_HIGH))
+                val channel = NotificationChannel(CHANNEL, "日程提醒", NotificationManager.IMPORTANCE_HIGH).apply {
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    enableVibration(true)
+                }
+                nm.createNotificationChannel(channel)
                 val tap = Intent(c, DesktopActivity::class.java)
                     .setData(Uri.fromParts("zivora-reminder",tag,null))
                     .putExtra("from_assist", chat).putExtra("reminder_scope",scope)
@@ -93,7 +97,7 @@ class ReminderJob : JobService() {
                     .setSmallIcon(android.R.drawable.ic_popup_reminder)
                     .setContentTitle("Zivora · 日程提醒").setContentText(body)
                     .setStyle(Notification.BigTextStyle().bigText(body))
-                    .setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_REMINDER)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC).setCategory(Notification.CATEGORY_REMINDER)
                     .setAutoCancel(true).setOnlyAlertOnce(true).setContentIntent(pi).build()
                 if (scope != account(c)) return
                 nm.notify(tag, PERIODIC, note)

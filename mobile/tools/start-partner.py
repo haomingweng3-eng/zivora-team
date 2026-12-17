@@ -218,8 +218,10 @@ if __name__ == "__main__":
         for server in hub._servers.values():
             server.enabled = not local and server.id in ("websearch", "fetch", "knowledge")
         hub._save()
-    private = "--private-network" in sys.argv
-    wireless = private or "--wireless" in sys.argv
+    network_flags = [flag for flag in ("--private-network", "--tunnel") if flag in sys.argv]
+    if len(network_flags) > 1:
+        sys.exit("--private-network 和 --tunnel 只能选择一种。")
+    wireless = bool(network_flags) or "--wireless" in sys.argv
     if not wireless: print("服务仅在本机运行，不启动公网隧道。", flush=True)
     if with_cloud:
         print("工作电脑使用本地模型。" if local else "工作电脑使用 DeepSeek Flash，模型请求按账户计费。")
@@ -245,7 +247,7 @@ if __name__ == "__main__":
                 ready = True
                 print(f"Zivora  http://127.0.0.1:{desktop_port}/  已就绪", flush=True)
                 if wireless:
-                    running.append(sp.Popen([python, "-u", str(Path(__file__).with_name("wireless.py")), str(desktop_port)] + (["--private-network"] if private else []),
+                    running.append(sp.Popen([python, "-u", str(Path(__file__).with_name("wireless.py")), str(desktop_port)] + network_flags,
                                             start_new_session=True))
                 else:
                     forward_usb()

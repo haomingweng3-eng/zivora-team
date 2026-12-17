@@ -151,6 +151,10 @@ class OpenAiCompatL2Planner(
             appendLine("【可用手机经验技能（可参考步骤）】")
             activeSkills.take(12).forEach { s ->
                 appendLine("- ${s.id} (${s.appPackage}): ${s.title}")
+                if (s.parameters.isNotEmpty()) appendLine("  参数：${s.parameters.joinToString("、")}")
+                if (s.replayStepsTemplate.isNotEmpty()) {
+                    appendLine("  步骤模板：${s.replayStepsTemplate.joinToString(" → ")}")
+                }
             }
         }
         if (history.isNotEmpty()) {

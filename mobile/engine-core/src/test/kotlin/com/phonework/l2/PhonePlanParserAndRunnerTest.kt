@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-private class FakePhoneDriver(private val frames: MutableList<ScreenObservation>) : PhoneDriver {
+internal class FakePhoneDriver(private val frames: MutableList<ScreenObservation>) : PhoneDriver {
     var cursor = 0
     val actions = mutableListOf<String>()
 

@@ -84,10 +84,34 @@ class DshL2Runner(
         val history = prior.map { (_, desc) -> "前置上下文：$desc" }.toMutableList()
         val allStepRecords = mutableListOf<StepRecord>()
         val collectedAll = mutableListOf<String>()
-        var lastPackage = ""
 
         var currentScreen = driver.readScreen("main").also { planRunner.rememberObservation(it) }
-        lastPackage = currentScreen.packageName
+        val matchedSkills = skillStore.matchForGoal(goal, currentScreen.packageName)
+        val contextSkills = (matchedSkills + skillStore.activeForContext()).distinctBy { it.id }
+        fun finish(end: String, message: String, reason: String? = null): Map<String, Any?> {
+            if (stop.get() && end != "stopped") return finish("stopped", "已按你的要求停下。")
+            val succeeded = end == "done"
+            val excluded = reason in setOf("user_cancelled", "user_canceled", "cancelled", "canceled",
+                "network_error", "api_error", "missing_api_key", "model_error")
+            if (succeeded || (!excluded && end in setOf("handback", "unverified", "max_steps"))) {
+                matchedSkills.forEach { skillStore.recordGradableRun(it.id, succeeded) }
+            }
+            val draft = if (succeeded) skillStore.draftFromCompletedTask(
+                goal, currentScreen.packageName, allStepRecords, usedExistingSkill = matchedSkills.isNotEmpty()
+            ) else null
+            return linkedMapOf(
+                "end" to end,
+                "message" to message,
+                "reason" to reason,
+                "steps_count" to allStepRecords.size,
+                "collected" to collectedAll,
+                "matched_skill_ids" to matchedSkills.map { it.id },
+                "drafted_skill_id" to draft?.id,
+                "skill_draft_id" to draft?.id,
+                "skill_draft_title" to draft?.title,
+            )
+        }
+
         val installedApps = runCatching { driver.listApps() }.getOrDefault(emptyList())
         if (installedApps.isNotEmpty()) {
             history.add("本机已装常用应用（可直接 open）：${installedApps.take(45).joinToString("、")}")
@@ -97,7 +121,7 @@ class DshL2Runner(
 
         for (turnIdx in 1..maxTurns) {
             if (stop.get()) {
-                return buildResult("stopped", "已按你的要求停下。", allStepRecords, collectedAll, null)
+                return finish("stopped", "已按你的要求停下。")
             }
 
             val steers = drainSteers()
@@ -110,20 +134,19 @@ class DshL2Runner(
                     goal = goal,
                     currentScreen = currentScreen,
                     history = history,
-                    activeSkills = skillStore.activeForContext(),
+                    activeSkills = contextSkills,
                     steers = steers,
                 )
             } catch (e: Exception) {
-                return buildResult("api_error", "规划模型调用失败：${e.message}", allStepRecords, collectedAll, null)
+                return finish("api_error", "规划模型调用失败：${e.message}")
             }
 
             when (decision) {
                 is L2ModelTurn.Done -> {
-                    val draft = skillStore.draftFromCompletedTask(goal, lastPackage, allStepRecords)
                     // Only echo text already present in the proposed answer. This
                     // corroborates visible labels, never a transaction or delivery.
                     val visible = visibleEvidence(currentScreen, goal, decision.message)
-                    return buildResult("done", decision.message, allStepRecords, collectedAll, draft) +
+                    return finish("done", decision.message) +
                         ("visible_matches" to visible)
                 }
 
@@ -137,18 +160,15 @@ class DshL2Runner(
                 is L2ModelTurn.TextOnly -> {
                     textOnlyRetries++
                     if (textOnlyRetries >= 2 && allStepRecords.isNotEmpty()) {
-                        return buildResult("unverified", "已操作，但没有确认任务完成。", allStepRecords, collectedAll, null)
+                        return finish("unverified", "已操作，但没有确认任务完成。")
                     }
                     history.add("第 $turnIdx 轮警告：你只输出了文字而未调用任何操作工具。禁止只做口头规划！请立刻调用 open / tap / type / scroll / key / run 工具真正操作手机；只有当任务已在手机上实际完成后才调用 done。")
                 }
 
                 is L2ModelTurn.CallHandoff -> {
-                    return buildResult(
+                    return finish(
                         end = "handback",
                         message = decision.message,
-                        steps = allStepRecords,
-                        collected = collectedAll,
-                        draft = null,
                         reason = decision.reason,
                     )
                 }
@@ -176,7 +196,6 @@ class DshL2Runner(
                     collectedAll.addAll(res.collectedItems)
                     res.finalScreen?.let {
                         currentScreen = it
-                        lastPackage = it.packageName
                     }
 
                     if(res.outcome in setOf(PlanOutcome.NOT_FOUND,PlanOutcome.AMBIGUOUS,PlanOutcome.TIMEOUT,PlanOutcome.ERROR) ||
@@ -186,19 +205,16 @@ class DshL2Runner(
                         currentScreen=fresh
                         planRunner.rememberObservation(fresh)
                         if(stalled>0)history.add("同一页面没有变化，不要再读屏。换一种操作；若有普通广告浮层，尝试关闭它。")
-                        if(stalled>=3)return buildResult("handback","页面连续三次没有可确认的进展，请检查当前应用。",allStepRecords,collectedAll,null)
+                        if(stalled>=3)return finish("handback","页面连续三次没有可确认的进展，请检查当前应用。")
                     }else stalled=0
                     when (res.outcome) {
                         PlanOutcome.CANCELLED -> {
-                            return buildResult("stopped", res.message, allStepRecords, collectedAll, null)
+                            return finish("stopped", res.message)
                         }
                         PlanOutcome.HANDBACK, PlanOutcome.SAFETY_BLOCKED -> {
-                            return buildResult(
+                            return finish(
                                 end = "handback",
                                 message = res.message,
-                                steps = allStepRecords,
-                                collected = collectedAll,
-                                draft = null,
                                 reason = res.handbackReason,
                             )
                         }
@@ -220,7 +236,7 @@ class DshL2Runner(
             }
         }
 
-        return buildResult("max_steps", "已达到最大规划轮次（$maxTurns 轮），任务尚未完全结束。", allStepRecords, collectedAll, null)
+        return finish("max_steps", "已达到最大规划轮次（$maxTurns 轮），任务尚未完全结束。")
     }
 
     // A command count loses the distinction between changing a value and undoing it.
@@ -235,21 +251,4 @@ class DshL2Runner(
             if(old==new)null else key+" "+SafetyGate.redactSensitiveText(old).take(48)+" → "+SafetyGate.redactSensitiveText(new).take(48)
         }.take(5).joinToString("，")
     }
-
-    private fun buildResult(
-        end: String,
-        message: String,
-        steps: List<StepRecord>,
-        collected: List<String>,
-        draft: PhoneSkill?,
-        reason: String? = null,
-    ): Map<String, Any?> = linkedMapOf(
-        "end" to end,
-        "message" to message,
-        "reason" to reason,
-        "steps_count" to steps.size,
-        "collected" to collected,
-        "skill_draft_id" to draft?.id,
-        "skill_draft_title" to draft?.title,
-    )
 }
