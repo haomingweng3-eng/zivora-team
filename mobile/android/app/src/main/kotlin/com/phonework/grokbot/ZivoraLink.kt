@@ -97,10 +97,13 @@ internal class ZivoraLink(private val context: Context) {
 
     fun reminders() = request("handset/reminders")
 
+    private val automaticFile get() = java.io.File(context.noBackupFilesDir, "auto_app_tasks")
+    val automaticApps get() = token.isNotEmpty() && automaticFile.exists()
+
     fun info() = JSObject().put("host",host).put("connected",token.isNotEmpty())
         .put("name",prefs.getString("name",""))
         .put("account",prefs.getString("account",""))
-        .put("direct",directKey().isNotBlank())
+        .put("direct",directKey().isNotBlank()).put("automaticApps",automaticApps)
 
     private fun directKey():String {
         PhoneWorkPrefs.readSecret(prefs,"phone_deepseek").takeIf { it.isNotBlank() }?.let { return it }
@@ -168,6 +171,11 @@ internal class ZivoraLink(private val context: Context) {
         fun id(key:String):String = data.getString(key)!!.also { require(Regex("[a-zA-Z0-9_-]{1,128}").matches(it)) }
         val op=data.getString("op")
         if (op=="info") return info()
+        if (op=="automatic_apps") {
+            require(token.isNotEmpty())
+            if (data.getBoolean("enabled")) automaticFile.createNewFile() else automaticFile.delete()
+            return info()
+        }
         if (op=="connect") {
             val url=data.optString("host").trim().trimEnd('/').ifEmpty { local }
             val usb=url==local
@@ -188,6 +196,7 @@ internal class ZivoraLink(private val context: Context) {
             ReminderJob.clear(context)
             token=result.getString("token")!!
             host=url
+            automaticFile.delete()
             PhoneWorkPrefs.putSecret(prefs,"zivora_session",token)
             val user=result.getJSONObject("user")
             prefs.edit().putString("host",url).putString("name",user.optString("name"))
@@ -196,6 +205,7 @@ internal class ZivoraLink(private val context: Context) {
         }
         if (op=="disconnect") {
             if (token.isNotEmpty()) runCatching { request("auth/logout",JSONObject()) }
+            automaticFile.delete()
             token=""; host=""
             ReminderJob.clear(context)
             PhoneWorkPrefs.putSecret(prefs,"zivora_session","")

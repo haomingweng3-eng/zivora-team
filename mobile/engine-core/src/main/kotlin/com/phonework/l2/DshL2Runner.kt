@@ -56,7 +56,7 @@ class DshL2Runner(
     private val planner: L2PlannerClient,
     private val safetyGate: SafetyGate = SafetyGate(),
     private val skillStore: PhoneSkillStore = PhoneSkillStore(),
-    private val maxTurns: Int = 12,
+    private val maxTurns: Int? = null,
     private val recordAction: ((String,String) -> Unit)? = null,
 ) {
     private val planRunner = PhonePlanRunner(driver, safetyGate)
@@ -119,7 +119,10 @@ class DshL2Runner(
         var textOnlyRetries = 0
         var stalled = 0
 
-        for (turnIdx in 1..maxTurns) {
+        val recentScreens = ArrayDeque<Int>()
+        var turnIdx = 0
+        while (maxTurns == null || turnIdx < maxTurns) {
+            turnIdx++
             if (stop.get()) {
                 return finish("stopped", "已按你的要求停下。")
             }
@@ -129,6 +132,15 @@ class DshL2Runner(
                 steers.forEach { history.add("用户中途插话：$it") }
             }
 
+            if (steers.isNotEmpty()) recentScreens.clear()
+            val fingerprint = currentScreen.elements.map { listOf(it.viewId,it.label,it.desc) }.hashCode() to currentScreen.packageName
+            val key = fingerprint.hashCode()
+            if (recentScreens.count { it == key } >= 4) {
+                return finish("handback", "反复回到同一页面，暂时没有新进展。"+collectedAll.distinct().takeLast(8).joinToString("，"))
+            }
+            recentScreens.addLast(key)
+            if (recentScreens.size > 10) recentScreens.removeFirst()
+            if (history.size > 48) history.subList(1, history.size - 40).clear()
             val decision = try {
                 planner.nextTurn(
                     goal = goal,
@@ -141,6 +153,7 @@ class DshL2Runner(
                 return finish("api_error", "规划模型调用失败：${e.message}")
             }
 
+            if (stop.get()) return finish("stopped", "已按你的要求停下。")
             when (decision) {
                 is L2ModelTurn.Done -> {
                     // Only echo text already present in the proposed answer. This

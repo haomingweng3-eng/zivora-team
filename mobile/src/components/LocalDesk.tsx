@@ -180,7 +180,7 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
     return ()=>{live=false;clearInterval(timer);document.removeEventListener("visibilitychange",sync)}
   },[p,t,busy,gate,panel,p.ready,p.info.connected,p.data.localOnly,p.info.account,fresh])
   useEffect(()=>{
-    if(!t.pairedTask||busy||gate||panel||engine!=='Zivora'||p.error)return
+    if(!t.chat||busy||gate||panel||engine!=='Zivora'||p.error)return
     let checking=false
     const check=async()=>{
       if(checking||document.hidden)return
@@ -189,7 +189,7 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
         if(p.current===t&&!p.status&&!p.closed&&!p.disconnected){p.error='请核对原对话。';redraw()}
       }finally{checking=false}
     }
-    const timer=setInterval(check,3000)
+    const timer=setInterval(check,2500)
     document.addEventListener('visibilitychange',check)
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',check)}
   },[p,t,busy,gate,panel,engine,p.error,material])
@@ -317,7 +317,10 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
         {!fresh&&<Ocean id={t.partner?.id} size={27} mode={gate?'waiting':busy?'working':'idle'}/>}
         <span className="truncate">{title}</span><ChevronDown size={14} className="shrink-0 opacity-50"/>
       </button>
-      <button aria-label="新对话" disabled={busy} className={icon} onClick={()=>select()}><SquarePen size={20}/></button>
+      <div className="flex items-center gap-1">
+        {linked&&!p.data.localOnly&&<button aria-label="打开完整 Zivora" disabled={busy} className={icon} onClick={()=>void desktop()}><Monitor size={20}/></button>}
+        <button aria-label="新对话" disabled={busy} className={icon} onClick={()=>select()}><SquarePen size={20}/></button>
+      </div>
     </header>
     {!busy&&!panel&&inbox.filter(j=>j.needs_phone||!related.some(r=>r.id===j.id)).sort((a,b)=>Number(!!b.needs_phone)-Number(!!a.needs_phone)).slice(0,2).map(j=>
       <button key={j.id} className="mx-4 mb-1 flex items-center gap-2 rounded-xl bg-[#eff6f4] px-3 py-2 text-left text-[13px] text-teal-900" onClick={()=>join(j)}>
@@ -351,18 +354,18 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
       </section>:<section className="space-y-4 pt-3">
         {t.items.map((m,i)=>m.role==='user'?<div key={m.id} className="flex justify-end">
           <div className="max-w-[90%] whitespace-pre-wrap break-words rounded-[21px] rounded-br-md bg-[#343434] px-4 py-2.5">{m.text.length>245?<details><summary>{brief(m.text,115)}</summary>{m.text}</details>:m.text}</div></div>:
-        m.role==='action'?<div key={m.id} className="rounded-2xl border border-black/[.075] bg-white px-3.5 py-2.5 text-[13px]">
+        m.role==='action'?(m.file||engine!=='Zivora'?<div key={m.id} className="rounded-2xl border border-black/[.075] bg-white px-3.5 py-2.5 text-[13px]">
           <details><summary className="cursor-pointer text-teal-800">{m.text}</summary>
           <p className="mt-2 whitespace-pre-wrap break-words leading-5 text-black/65">{m.detail}</p></details>
           {m.file&&<button className="mt-1 flex items-center gap-2 font-medium" disabled={busy} onClick={()=>readFile(m.file!)}><FileText size={15}/>打开手机文件</button>}
-        </div>:<div key={m.id} className="space-y-2.5 break-words">
-          <div className="w-fit max-w-[94%] rounded-[21px] rounded-bl-md bg-white px-4 py-2.5 text-[16px] leading-7"><ChatMarkdown text={m.text.replace(/\[([^\]\n]+)\]\((?:\.\/)?artifacts\/[^)\n]*\)/g,'**$1**')}/></div>
+        </div>:null):<div key={m.id} className="space-y-2.5 break-words">
+          <div className="w-fit max-w-[94%] rounded-[21px] rounded-bl-md bg-white px-4 py-2.5 text-[15px] leading-7"><ChatMarkdown text={m.text.replace(/\[([^\]\n]+)\]\((?:\.\/)?artifacts\/[^)\n]*\)/g,'**$1**')}/></div>
           {i===t.items.length-1&&<div className={'flex flex-wrap items-center gap-4 pl-2 '+minor}>
             <button aria-label="复制" onClick={()=>{void navigator.clipboard.writeText(m.text);setBanner('已复制')}}><Copy size={14}/></button>
             <button disabled={busy} onClick={()=>editNote(undefined,m.text)}>存入记忆</button>
             {i===t.items.length-1&&<button disabled={busy||!!source} onClick={()=>{setSource(m.text);input.current?.focus()}}>引用回答</button>}
           </div>}</div>)}
-        {!!t.actions?.length&&<details className={minor}><summary>处理过程 · {t.actions.length}</summary>
+        {!!t.actions?.length&&engine!=='Zivora'&&<details className={minor}><summary>处理过程 · {t.actions.length}</summary>
           {t.actions.map(a=><p key={a.id}>{a.status==='waiting'?'等待确认':a.status==='in_progress'?'执行中':
             a.status==='cancelled'?'已取消':a.status==='interrupted'?'已中断':a.ok?'已返回':'未完成'} · {labels[a.tool]||a.tool}</p>)}</details>}
         {t.artifacts?.map(a=><div key={a.id} className="rounded-2xl bg-[#eaf3f1] px-4 py-3">
@@ -621,6 +624,9 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
             <button className={action} onClick={()=>run('请求日历权限',async()=>{status((await device.calendarAccess({write:false})).granted?'已允许核对系统日历':'没有开启读取权限')})}>读取系统日历</button>
           </div>
           <div className="divide-y divide-black/5">
+            {p.info.connected&&<button className={row} disabled={busy} onClick={()=>run('保存操作偏好',async()=>{
+              p.info=await device.zivora<Link>({op:'automatic_apps',enabled:!p.info.automaticApps})
+            })}><span>自动操作手机<span className={'block '+minor}>允许已配对的伙伴直接在应用内操作，在线分析页面并发回结果。下单和付款前停下。</span></span>{flag(!!p.info.automaticApps)}</button>}
             <button className={row} onClick={()=>toggle('localOnly')}><span>只在手机处理<span className={'block '+minor}>仅查阅与初读，暂停联网交接和模型执行操作</span></span>{flag(p.data.localOnly)}</button>
             <button className={row} disabled={busy} onClick={()=>run('配置手机模型接口',async()=>{
               const before=p.info.direct

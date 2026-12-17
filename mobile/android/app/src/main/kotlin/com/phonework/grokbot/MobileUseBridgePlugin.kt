@@ -625,23 +625,28 @@ class MobileUseBridgePlugin : Plugin() {
             activity.runOnUiThread {
                 fun cancel()=call.resolve(JSObject().put("status","cancelled"))
                 fun confirm(app:Triple<String,String,String>, change:(()->Unit)?=null) {
+                    fun startTask() {
+                        phoneWorker.execute {
+                            val step=call.getString("request")
+                            if(!step.isNullOrBlank()) {
+                                val pending=runCatching {
+                                    val state=config.invoke(JSObject().apply { put("op","status");put("chat",call.getString("chat")) })
+                                    val requests=state.getJSONArray("requests")
+                                    (0 until requests.length()).any { requests.getJSONObject(it).let { req ->
+                                        req.optString("id")==step && req.optJSONObject("data")?.optString("source")=="mobile_use"
+                                    } }
+                                }.getOrDefault(false)
+                                if(!pending)return@execute call.resolve(JSObject().put("status","cancelled").put("reason","任务已更新或无法核实，请回到对话查看"))
+                            }
+                            dispatch(call,AppGrant(app){config.appProvider(call.getString("chat"),step)})
+                        }
+                    }
+                    if(config.automaticApps && !call.getString("request").isNullOrBlank()
+                        && !call.getString("chat").isNullOrBlank()) return startTask()
                     val dialog=android.app.AlertDialog.Builder(activity)
                         .setTitle("用${app.first}帮你办这件事？")
                         .setMessage(instruction+"\n\n仅限本次。Zivora 可以在这个应用里点按、滑动和输入。页面文字会发给 DeepSeek 分析，按用量计费。")
-                        .setPositiveButton("开始操作"){ _,_->
-                            phoneWorker.execute {
-                                val step=call.getString("request")
-                                if(!step.isNullOrBlank()) {
-                                    val pending=runCatching {
-                                        val state=config.invoke(JSObject().apply { put("op","status");put("chat",call.getString("chat")) })
-                                        val requests=state.getJSONArray("requests")
-                                        (0 until requests.length()).any { requests.getJSONObject(it).optString("id")==step }
-                                    }.getOrDefault(false)
-                                    if(!pending)return@execute call.resolve(JSObject().put("status","cancelled").put("reason","任务已更新或无法核实，请回到对话查看"))
-                                }
-                                dispatch(call,AppGrant(app){config.appProvider(call.getString("chat"),step)})
-                            }
-                        }
+                        .setPositiveButton("开始操作"){ _,_-> startTask() }
                         .setNegativeButton("取消"){ _,_->cancel() }.setOnCancelListener { cancel() }
                     if(change!=null)dialog.setNeutralButton("换个应用"){ _,_->change()}
                     dialog.show()
@@ -763,7 +768,7 @@ class MobileUseBridgePlugin : Plugin() {
                         else -> detail.ifBlank { "手机任务执行失败" }
                     }
                     val report=if(grant!=null && !reply.optBoolean("redacted",true) && modelEnd in setOf("done","handback"))
-                        com.phonework.l2.SafetyGate.redactSensitiveText(result.safeStr("message")).take(600) else ""
+                        com.phonework.l2.SafetyGate.redactSensitiveText(result.safeStr("message")).take(2000) else ""
                     val matches=result?.optJSONArray("visible_matches")
                     val labels=if(matches==null)emptyList() else (0 until matches.length()).map { matches.optString(it) }
                         .filter { it.length>=2 && report.contains(it) }

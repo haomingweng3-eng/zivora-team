@@ -124,6 +124,16 @@ export const ChatMarkdown: React.FC<{ text: string }> = ({ text }) => {
         rows.push(splitTableRow(lines[i]))
         i++
       }
+      if(headers.join('|')==='商品|价格|店铺|规格' && rows.length && rows.every(row=>row.length===4)){
+        blocks.push(<div key={`products-${key++}`} className="my-3 space-y-2">
+          {rows.map(([title,price,shop,spec],index)=><article key={index} className="rounded-2xl border border-current/10 p-3 leading-5">
+            <strong className="block text-[15px]">{renderInline(title,'title')}</strong>
+            <div className="mt-1 text-[13px] opacity-70">{shop} · {spec}</div>
+            <div className="mt-2 text-lg font-semibold text-teal-700">{renderInline(price,'price')}</div>
+          </article>)}
+        </div>)
+        continue
+      }
       blocks.push(
         <div
           key={`tbl-${key++}`}

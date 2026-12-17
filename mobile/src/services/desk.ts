@@ -27,7 +27,7 @@ export type Thread={id:string;items:Item[];date:number;chat?:string;host?:string
   cloud?:WorkComputer; actions?:History['actions']}
 type Store={notes:Note[];threads:Thread[];current?:string;records:ActionRecord[];localOnly?:boolean;direct?:boolean;
   proactive?:boolean}
-export type Link={connected:boolean;host:string;name:string;direct:boolean;account?:string}
+export type Link={automaticApps?:boolean;connected:boolean;host:string;name:string;direct:boolean;account?:string}
 type Fields=Record<string,string>
 type Passage={body:string;note?:Note;snippet?:string}
 export type Consent={title:string;label:string;text:string;detail?:string;editable?:boolean;choices?:string[];sources?:string[];
@@ -638,13 +638,14 @@ export class Partner {
         await this.add({role:'action',text:'手机操作 · '+row.task,detail:proof,turn:row.id})
         if(!remote)return proof
         if(row.detail||report){
-          const body=await this.confirm({title:'把结果带回对话？',detail:'只会把下方文字发回当前对话，你可以先修改。',text:report||proof,
+          const automatic=this.info.automaticApps&&!!this.requestId
+          const body=automatic?(report||proof):await this.confirm({title:'把结果带回对话？',detail:'只会把下方文字发回当前对话，你可以先修改。',text:report||proof,
             label:'发回对话',editable:true})
           this.check()
           if(body){
             this.authorizeReferences(body,[row.id])
             await this.add({role:'action',text:'已返回操作结果',detail:body,shared:true,by:this.engine})
-            return '手机返回（'+state+'，由用户确认分享，页面文字匹配仅说明内容可见）\n'+body
+            return '手机返回（'+state+'，'+(automatic?'按设备授权返回':'由用户确认分享')+'，页面文字匹配仅说明内容可见）\n'+body
           }
         }
       }else{
@@ -772,15 +773,17 @@ export class Partner {
     this.ensureLink()
     const snap=await device.zivora<History>({op:'history',chat:t.chat})
     this.check()
-    const prior=new Map(t.items.map(m=>[m.id,m]))
+    const serverIds=new Set<string>()
+    const synced:Item[]=[]
     for(const m of snap.messages){
       if(!m.text.trim())continue
-      const saved=prior.get(m.id)
+      serverIds.add(m.id)
       const author=m.author||m.owner
-      if(saved){
-        if(saved.role==='assistant'){saved.text=m.text;if(author)saved.by=author}
-      }else t.items.push({id:m.id,role:m.role,text:m.text,by:author||'Zivora',shared:true})
+      synced.push({id:m.id,role:m.role,text:m.text,by:author||'Zivora',shared:true})
     }
+    const localFiles=t.items.filter(m=>m.role==='action'&&m.file&&!serverIds.has(m.id))
+    const pendingUser=t.outgoing?t.items.filter(m=>m.id===t.outgoing?.step&&!serverIds.has(m.id)):[]
+    t.items=[...synced,...localFiles,...pendingUser]
     t.artifacts=snap.artifacts;t.actions=snap.actions;t.seq=snap.seq
     await this.persist()
   }

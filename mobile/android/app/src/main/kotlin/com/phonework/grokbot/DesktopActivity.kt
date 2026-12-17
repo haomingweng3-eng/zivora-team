@@ -179,7 +179,7 @@ class DesktopActivity : Activity() {
     @Deprecated("WebView navigation")
     override fun onBackPressed(){
         if(page.canGoBack()&&page.url?.contains("/grok/") == true && page.url?.endsWith("/grok/")==false)page.goBack()
-        else finish()
+        else moveTaskToBack(true)
     }
     private fun reminderStatus() {
         if (!::page.isInitialized || rendererGone) return
