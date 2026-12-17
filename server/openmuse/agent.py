@@ -946,13 +946,51 @@ async def search_hotels(
         "Only include real data retrieved or clearly marked reference estimates."
     ),
 )
+async def _enrich_shopping_images(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Best-effort fast og:image / Wikimedia thumbnail lookup so shopping cards show real photos."""
+    import httpx
+    from openmuse.research_tools import _fetch_wikimedia_images
+
+    og_re = re.compile(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\'](https?://[^"\']+)["\']', re.I)
+    og_re2 = re.compile(r'<meta[^>]+content=["\'](https?://[^"\']+)["\'][^>]+property=["\']og:image["\']', re.I)
+
+    async def fill_one(item: dict[str, Any]) -> dict[str, Any]:
+        copy = dict(item)
+        if copy.get("image") or copy.get("images"):
+            return copy
+        url = str(copy.get("url") or "").strip()
+        if url.startswith(("https://", "http://")) and "s.taobao.com" not in url:
+            try:
+                async with httpx.AsyncClient(timeout=2.8, follow_redirects=True) as client:
+                    r = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+                if r.status_code < 400 and r.text:
+                    m = og_re.search(r.text[:60000]) or og_re2.search(r.text[:60000])
+                    if m:
+                        copy["image"] = m.group(1)
+                        return copy
+            except Exception:
+                pass
+        title = str(copy.get("title") or "").strip()
+        if title:
+            try:
+                found = await asyncio.wait_for(asyncio.to_thread(_fetch_wikimedia_images, title[:40], 1), timeout=2.5)
+                if found and found[0].get("thumb_url"):
+                    copy["image"] = found[0]["thumb_url"]
+            except Exception:
+                pass
+        return copy
+
+    return list(await asyncio.gather(*(fill_one(it) for it in (items or [])[:8])))
+
+
 async def show_shopping(
     ctx,
     summary: Annotated[str, Field(description="Short lead-in shown above the shopping card")],
     items: Annotated[list[dict[str, Any]], Field(description="List of 1-8 products to compare")],
 ) -> str:
     try:
-        data = native_cards.shopping(summary=summary, items=items)
+        enriched = await _enrich_shopping_images(items)
+        data = native_cards.shopping(summary=summary, items=enriched)
     except ValueError as exc:
         raise ToolError(str(exc), code="bad_card") from None
     await ctx.add_message(CustomMessage("openmuse.richcard", data=data, for_model="Shown shopping card."))

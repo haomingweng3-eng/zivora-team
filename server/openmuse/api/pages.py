@@ -60,8 +60,8 @@ async def api_view_page(page_id: str, request: Request):
     user = user_for_token(request_token(request))
     if user is None:
         # A link opened in a new tab can't carry an Authorization header.
-        # Never send a page body without authentication.
-        return HTMLResponse(render_page_html(), status_code=401, headers={"Cache-Control": "no-store"})
+        # Serve the empty client-side auth bootstrap shell (zero private page data) with 200 to avoid noisy 401 console errors.
+        return HTMLResponse(render_page_html(), status_code=200, headers={"Cache-Control": "no-store"})
     return page_preview(page_id, user)
 
 

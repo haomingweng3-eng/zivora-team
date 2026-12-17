@@ -278,7 +278,8 @@
     const [{ bots }, { chats }] = await Promise.all([json('/api/bots'), json('/api/chats')]);
     const included = new Set(chats.map(chat => chat.bot_id));
     const named = chats.filter(chat => chat.title?.trim() && !retiredTitles.test(chat.title));
-    const resume = new URLSearchParams(location.search).get('appearance') ||
+    const params = new URLSearchParams(location.search);
+    const resume = params.get('chat') || params.get('appearance') ||
       (handset && localStorage.getItem('zivora.active.'+account.user.id));
     // Keep the restored chat and new reports reachable even when the sidebar is virtualized.
     const visible = named.sort((a,b) =>
@@ -299,7 +300,8 @@
   const presentWorkspace = new MutationObserver(() => {
     if (initialSelection || !firstChat) return;
     const title = document.querySelector('button[aria-label="查看对话详情"]');
-    if (!title || (new URLSearchParams(location.search).has("appearance") && document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId!==firstChat.id)) {
+    const urlParams = new URLSearchParams(location.search);
+    if (!title || ((urlParams.has("chat") || urlParams.has("appearance")) && document.querySelector('[data-agent-id][aria-current="page"]')?.dataset.agentId!==firstChat.id)) {
       const row = document.querySelector('.sand-agent-item[data-agent-id="'+CSS.escape(firstChat.id)+'"]')
         ?? document.querySelector('.sand-agent-item[data-agent-id]');
       row?.click();
