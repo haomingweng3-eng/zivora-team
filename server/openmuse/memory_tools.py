@@ -197,18 +197,22 @@ def relevant_memories(user_id: int, bot_id: str | None, query: str, focus=(), *,
     bot_items = _load_memories(user_id, bot_id) if bot_id is not None else []
     if bot_id is not None:
         memories.update({db.memory_key(item["key"]): dict(item, scope="bot") for item in bot_items})
-    requested = _terms(query)
+    from openmuse.recall import restricted_history, similarities
+    items = [item for item in memories.values()
+             if not restricted_history(item["key"] + " " + item["value"])]
+    documents = ((" ".join((item["key"], *FACT_ALIASES.get(item["key"], ()), item["value"])), i)
+                 for i, item in enumerate(items))
+    scores = {i: score for score, i in similarities(query, documents) if score >= 0.10}
     scored = []
-    for item in memories.values():
-        labels = " ".join([item["key"], *FACT_ALIASES.get(item["key"], ())])
-        score = 3 * len(requested & _terms(labels)) + len(requested & _terms(item["value"] + " " + item["category"]))
+    for i, item in enumerate(items):
+        score = scores.get(i, 0)
         # Short preferences such as the preferred format can matter even when
         # the new request uses entirely different words. A past delivery is
         # evidence only when the current request actually matches it.
         preference = item["category"] == "偏好"
         if item["key"] in focus:
             score += 200 - focus.index(item["key"])
-        if score or preference or item["category"] in ("项目决定", "个人安排"):
+        if score or preference:
             scored.append((item["category"] != WORK_LOG_CATEGORY, score, preference,
                            item["scope"] == "bot", item["revision"], item))
     scored.sort(key=lambda item: item[:-1], reverse=True)
@@ -234,19 +238,14 @@ def relevant_memories(user_id: int, bot_id: str | None, query: str, focus=(), *,
             records.append(record)
             seen.add(marker)
 
-    # Keep room for both habits and commitments when semantic selection is unavailable.
-    # Direct matches always go first. Only interleave the zero-overlap fallback.
-    fallback = [row[-1] for row in scored if not row[1]]
-    habits = [item for item in fallback if item["category"] == "偏好"]
-    plans = [item for item in fallback if item["category"] != "偏好"]
-    ranked = [row[-1] for row in scored if row[1]]
-    for candidate in ranked + habits[:2] + plans[:4] + habits[2:] + plans[4:]:
+    # Keep standing preferences available even when the task changes.
+    for *_, candidate in scored:
         if len(records) == 6:
             break
         add(candidate)
     if not query.strip() or re.search(r"继续|上次|接着|刚才|之前那个|上回", query):
         for item in reversed(bot_items):
-            if item["category"] == WORK_LOG_CATEGORY:
+            if item["category"] == WORK_LOG_CATEGORY and not restricted_history(item["key"] + " " + item["value"]):
                 add(dict(item, scope="bot"))
                 break
     return records

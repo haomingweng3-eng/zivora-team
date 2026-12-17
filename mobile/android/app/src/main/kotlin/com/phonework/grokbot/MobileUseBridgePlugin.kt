@@ -397,6 +397,7 @@ class MobileUseBridgePlugin : Plugin() {
         pocket.stop()
         inference.execute { pocket.unload() }
         inference.shutdown()
+        closeStream()
         online.shutdown()
         phoneWorker.shutdown()
         worker.execute { memory?.close() }
@@ -869,6 +870,53 @@ class MobileUseBridgePlugin : Plugin() {
     private val sharedWithDesk = java.util.concurrent.ConcurrentHashMap<String,String>()
     private val online = Executors.newSingleThreadExecutor()
 
+    // EventSource cannot set the handset headers. Keep credentials here and
+    // send only invalidations to the local WebView, never remote event text.
+    @Volatile private var stream: HttpURLConnection? = null
+
+    private fun closeStream() {
+        val previous = stream
+        stream = null
+        if (previous != null) kotlin.concurrent.thread { previous.disconnect() }
+    }
+
+    private fun openStream(chat: String, subscription: String) {
+        require(chat.matches(Regex("[a-zA-Z0-9_-]{1,128}")))
+        require(subscription.matches(Regex("[a-zA-Z0-9_-]{1,128}")))
+        val (host, token, installation) = checkNotNull(link.renderer())
+        val connection = URL("$host/api/chats/$chat/stream").openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 4500
+        connection.readTimeout = 35000
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.setRequestProperty("X-Zivora-Phone", installation)
+        connection.setRequestProperty("Accept", "text/event-stream")
+        connection.setRequestProperty("Accept-Encoding", "identity")
+        stream = connection
+        kotlin.concurrent.thread(name = "Zivora-SSE") {
+            fun signal(state: String) {
+                if (stream === connection) bridge.triggerWindowJSEvent("zivora-stream",
+                    JSONObject().put("subscription", subscription).put("state", state).toString())
+            }
+            try {
+                if (stream !== connection || connection.responseCode != 200 ||
+                    connection.contentType?.startsWith("text/event-stream") != true) return@thread
+                connection.inputStream.bufferedReader().use { reader ->
+                    while (stream === connection) {
+                        val line = reader.readLine() ?: break
+                        if (line.startsWith("data:")) signal("update")
+                        else if (line.startsWith(":")) signal("ping")
+                    }
+                }
+            } catch (_: java.io.IOException) {
+                // The journal's polling path stays active when the tunnel drops.
+            } finally {
+                signal("closed")
+                connection.disconnect()
+            }
+        }
+    }
+
     @PluginMethod
     fun zivora(call: PluginCall) {
         if (call.getString("op")=="configure_deepseek") {
@@ -899,11 +947,18 @@ class MobileUseBridgePlugin : Plugin() {
         }
         online.execute {
             runCatching {
-                when (call.getString("op")) {
+                val op = call.getString("op")
+                if (op in listOf("connect", "disconnect", "stream", "unstream")) closeStream()
+                when (op) {
+                    "stream", "unstream" -> {
+                        if (op == "stream") openStream(call.getString("chat")!!, call.getString("subscription")!!)
+                        call.resolve(JSObject())
+                    }
                     "desktop" -> {
                         check(link.renderer()!=null){"请先连接 Zivora"}
                         activity.runOnUiThread {
-                            activity.startActivity(Intent(activity,DesktopActivity::class.java))
+                            activity.startActivity(Intent(activity,DesktopActivity::class.java)
+                                .putExtra("from_assist", call.getString("chat")))
                             call.resolve(JSObject())
                         }
                     }

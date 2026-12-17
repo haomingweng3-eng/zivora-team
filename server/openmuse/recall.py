@@ -1,8 +1,10 @@
 """跨对话回忆：搜索该用户所有会话的历史消息（原版 Guide 的跨 Bot 记忆能力，这里用本地库实现）。"""
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import closing
 import json
+import math
 import os
 import re
 import sqlite3
@@ -30,6 +32,8 @@ def _chat_titles(user_id: int, *, include_rooms=False, room_ids=None, only_bot=N
                 continue
             bot_name = bots.get(bot_id or "", "")
             label = title or "未命名对话"
+            if restricted_history(label + " " + bot_name):
+                continue
             if members and members != "[]":
                 label = "群聊 · " + label
                 if room_ids is not None:
@@ -110,7 +114,45 @@ def _visible_sql(room, users_only=False):
     return clause
 
 
-def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = "", *, choice_db=None, include_rooms=False, rooms_only=False, prefer_original=False, only_bot=None) -> list[dict[str, str]]:
+def _features(text):
+    counts = Counter()
+    text = re.sub(r"请帮我|帮我|麻烦你|能不能|可不可以|请问|谢谢", " ", text)
+    for word in re.findall(r"[a-z0-9_]+(?:[.@+-][a-z0-9_]+)*|[^\W\d_a-zA-Z]+", text.casefold()):
+        if word.isascii() and len(word) > 1:
+            counts["word:" + word] += 1
+        for n in (2, 3):
+            counts.update(word[i:i+n] for i in range(len(word)-n+1))
+    return counts
+
+
+def similarities(query, documents):
+    """Yield (cosine, payload) from an already access-filtered corpus."""
+    terms = _features(query)
+    if not terms:
+        return
+    df = Counter()
+    candidates = []
+    total = 0
+    for text, payload in documents:
+        features = _features(text)
+        total += 1
+        df.update(features.keys())
+        if not terms.keys().isdisjoint(features):
+            candidates.append((text, payload))
+
+    def vector(counts):
+        return {k: (1 + math.log(v)) * (1 + math.log((1 + total) / (1 + df[k])))
+                for k, v in counts.items()}
+
+    q = vector(terms)
+    norm = math.hypot(*q.values())
+    for text, payload in candidates:
+        doc = vector(_features(text))
+        dot = sum(weight * doc.get(term, 0) for term, weight in q.items())
+        yield dot / (norm * math.hypot(*doc.values())), payload
+
+
+def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = "", *, choice_db=None, include_rooms=False, rooms_only=False, prefer_original=False, only_bot=None, min_score=0.06) -> list[dict[str, str]]:
     db_path, _ = _paths()
     if not os.path.exists(db_path):
         return []
@@ -122,39 +164,33 @@ def search_past(user_id: int, query: str, limit: int = 5, exclude_chat: str = ""
     if not titles:
         return []
     allowed = json.dumps(list(titles))
-    words = _keywords(query)[:6]
-    if not words:
+    if restricted_history(query):
         return []
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    con.row_factory = sqlite3.Row
     try:
-        like_clause = " OR ".join("data LIKE ?" for _ in words)
-        params = [allowed, *(f"%{w}%" for w in words)]
-        rows = con.execute(
-            f"SELECT session_id, seq, ts, data FROM events WHERE type='message_completed' "
-            f"AND session_id IN (SELECT value FROM json_each(?)) AND ({like_clause}) "
-            f"AND {_visible_sql(include_rooms)}",
-            params,
-        )
-        # Stream candidates; a busy conversation must not exhaust the whole account's budget.
+        def documents():
+            rows = con.execute(
+                "SELECT session_id, seq, ts, data FROM events WHERE type='message_completed' "
+                "AND session_id IN (SELECT value FROM json_each(?)) AND json_valid(data) "
+                f"AND {_visible_sql(include_rooms)}", (allowed,))
+            for cid, seq, ts, raw in rows:
+                message = json.loads(raw)["message"]
+                role, text = _visible_event(message, cid in rooms, user_id, cid, choice_db)
+                if not text or restricted_history(text) or (role == "assistant" and _is_parroting(text)):
+                    continue
+                yield text, (cid, seq, ts, role, text)
+
         best = {}
-        for row in rows:
-            try:
-                message = json.loads(row["data"]).get("message") or {}
-            except Exception:
+        for score, (cid, seq, ts, role, text) in similarities(query, documents()):
+            if score < min_score:
                 continue
-            role, text = _visible_event(message, row["session_id"] in rooms, user_id, row["session_id"], choice_db)
-            if not text or restricted_history(text) or (role == "assistant" and _is_parroting(text)):
-                continue
-            cid = row["session_id"]
-            score = _match_score(words, text)
             # Repeated look-back questions and their answers should not displace
             # the conversation containing the user's original decision.
             original = prefer_original and role == "user" and not (_LOOKBACK.search(text) and re.search(r"[?？]|什么|为何|怎么|哪种|多少", text))
-            rank = (original and score >= 2, score, row["ts"] or 0, row["seq"])
-            if not score or (cid in best and best[cid][0] >= rank):
+            rank = (original, score, ts or 0, seq)
+            if cid in best and best[cid][0] >= rank:
                 continue
-            best[cid] = (rank, {"seq": row["seq"], "chat": titles[cid],
+            best[cid] = (rank, {"seq": seq, "chat": titles[cid],
                 "when": time.strftime("%m-%d %H:%M", time.localtime(rank[-2])),
                 "entities": summary_entities(text)})
         results = []
@@ -174,25 +210,27 @@ _LOOKBACK = re.compile(r"刚才|刚刚|刚聊过|上一版|最后一版|之前|�
 
 
 def guide_history(db, chat, query):
-    """Fetch a small, attributable history window on explicit look-back questions."""
+    """Fetch a small, attributable history window for a relevant topic."""
     from openmuse.collaboration import guide_id
     if (not chat or chat.hidden or chat.member_ids or not chat.bot_id
-            or not 4 <= len(query) <= 180 or restricted_history(query)
-            or not _LOOKBACK.search(query)):
+            or not 4 <= len(query) <= 180 or restricted_history(query)):
         return []
     # Generic look-back words must not count as topic matches.
     topic = re.sub(r"最后|为什么|什么|怎么|哪个|我们|帮我|群聊|群里|群中", " ", _LOOKBACK.sub(" ", query))
     words = _keywords(topic)[:6]
     identifiers = [w for w in words if re.fullmatch(r"[a-zA-Z0-9@._-]{4,}", w) and re.search(r"[0-9@._-]", w)]
-    if len(words) < 2 and not identifiers:
+    if not _features(topic):
         return []
     try:
         guide = chat.bot_id == guide_id(chat.user_id)
-        if not guide and re.search(r"群里|群聊|群中", query):
+        room_query = bool(re.search(r"群里|群聊|群中", query))
+        explicit = bool(_LOOKBACK.search(query))
+        if not guide and room_query:
             return []
-        matches = search_past(chat.user_id, topic, 6, chat.id, choice_db=db, include_rooms=guide,
+        matches = search_past(chat.user_id, topic, 6, chat.id, choice_db=db, include_rooms=guide and (explicit or room_query),
                               only_bot=None if guide else chat.bot_id,
-                              rooms_only=bool(re.search(r"群里|群聊|群中", query)), prefer_original=True)
+                              rooms_only=room_query, prefer_original=True,
+                              min_score=0.10 if explicit or identifiers else 0.17)
     except (sqlite3.Error, OSError):
         return []
     result = []
@@ -200,8 +238,6 @@ def guide_history(db, chat, query):
         lines = match["text"]
         if identifiers and not any(re.search(r"(?<![a-zA-Z0-9_.@+-])" + re.escape(w) +
                                              r"(?![a-zA-Z0-9_.@+-])", lines, re.I) for w in identifiers):
-            continue
-        if not identifiers and _match_score(words, lines) < 2:
             continue
         # Don't present an incomplete history as the latest decision.
         if len(lines) > 1600 or "后续用户消息未读完" in lines:

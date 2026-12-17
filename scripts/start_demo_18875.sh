@@ -21,18 +21,37 @@ fi
 # Dead proxy variables break the model connection.
 unset HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy
 
+# An explicit launch override takes priority over saved demo defaults.
+launch_model="${OPENMUSE_MODEL:-}"
+launch_worker="${OPENMUSE_WORKER_MODEL:-}"
+launch_base="${OPENMUSE_BASE_URL:-}"
+launch_fast="${ZIVORA_FAST_ONLY:-}"
 if [[ -f "$HOME/.orca/api.env" ]]; then
   set -a
   # shellcheck disable=SC1091
   . "$HOME/.orca/api.env"
   set +a
+  if [[ -n "$launch_model" ]]; then export OPENMUSE_MODEL="$launch_model"; fi
+  if [[ -n "$launch_worker" ]]; then export OPENMUSE_WORKER_MODEL="$launch_worker"; fi
+  if [[ -n "$launch_base" ]]; then export OPENMUSE_BASE_URL="$launch_base"; fi
+  if [[ -n "$launch_fast" ]]; then export ZIVORA_FAST_ONLY="$launch_fast"; fi
 fi
 
 mkdir -p "$HOME/.orca"
 export NO_PROXY=localhost,127.0.0.1
 export OMP_NUM_THREADS=1
-if [[ "${ZIVORA_INFERENCE:-}" == codex-cli ]]; then
+base_url="${OPENMUSE_BASE_URL:-${DASHSCOPE_COMPATIBLE_URL:-}}"
+if [[ "${ZIVORA_INFERENCE:-}" == codex-cli || "${OPENMUSE_MODEL_API:-}" == codex-cli ]]; then
   export OPENMUSE_MODEL_API=codex-cli OPENMUSE_MODEL=codex-cli OPENMUSE_WORKER_MODEL=codex-cli
+elif [[ "$base_url" =~ ^https?://api[.]deepseek[.]com(:[0-9]+)?(/|$) ]]; then
+  export OPENMUSE_MODEL_API="${OPENMUSE_MODEL_API:-compatible}"
+  if [[ "${OPENMUSE_MODEL:-deepseek-flash}" == deepseek-flash ]]; then
+    export OPENMUSE_MODEL=deepseek-v4-pro
+    if [[ "${ZIVORA_FAST_ONLY:-0}" == 1 ]]; then export OPENMUSE_MODEL=deepseek-flash; fi
+    if [[ "${OPENMUSE_WORKER_MODEL:-deepseek-flash}" == deepseek-flash ]]; then
+      export OPENMUSE_WORKER_MODEL="$OPENMUSE_MODEL"
+    fi
+  fi
 fi
 export OPENMUSE_DEMO_OPEN=1
 export OPENMUSE_DEMO_EMAIL="${OPENMUSE_DEMO_EMAIL:-availability-probe@example.test}"

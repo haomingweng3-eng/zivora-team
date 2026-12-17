@@ -142,6 +142,8 @@ def render_briefing(data: dict) -> str:
     proposal = data.get("proposal") or {}
     if proposal.get("kind") == "calendar_deadline":
         lines.append("要我把新截止时间加进日历，说一声就行。")
+    elif proposal.get("kind") == "automation_suggestion":
+        lines.append(proposal.get("prompt") or "要我帮你建立这个自动例行任务吗？回复「开启」或告诉我想要的频率就行。")
     elif hint := _clean_content(data.get("next_action_hint", "")):
         lines.append(hint if hint[-1] in "。！？?!" else hint + "。")
     return "\n\n".join(line for line in lines if line)
@@ -280,6 +282,63 @@ def queue_result(state, chat_id: str, result, *, source: str, schedule_id: str |
         # for the ordinary observation merge window.
         due = notification_due(settings, now, timezone)
         state.db.queue_briefing("brief_turn_" + result.turn_id, chat.id, payload, due)
+    return True
+
+
+_SCOUT_COOLDOWN = 1800.0
+_last_scout_at: dict[int, float] = {}
+
+
+def maybe_suggest_automation(state, user_id: int, chat_id: str, *, now: float | None = None) -> bool:
+    """Proactively surface one deduplicated automation proposal when repeated habits emerge."""
+    moment = time.time() if now is None else now
+    if moment - _last_scout_at.get(user_id, 0.0) < _SCOUT_COOLDOWN:
+        return False
+    _last_scout_at[user_id] = moment
+    user = state.db.user(user_id)
+    chat = state.db.chat(chat_id)
+    if not user or not chat or chat.hidden or chat.member_ids:
+        return False
+    settings = user.settings if isinstance(user.settings, dict) else {}
+    if not settings.get("proactive_automations", True):
+        return False
+    try:
+        from openmuse.automation_scout import _scan_user_patterns
+        scan = _scan_user_patterns(user_id)
+    except Exception:
+        return False
+    existing = " ".join(scan.get("existing_routines") or []).lower()
+    candidate = next(
+        (
+            item for item in (scan.get("candidates") or [])
+            if int(item.get("evidence_count") or 0) >= 2
+            and item.get("title", "").lower() not in existing
+            and not CREDENTIAL.search(str(item.get("title") or "") + " " + str(item.get("suggested_prompt") or ""))
+        ),
+        None,
+    )
+    if not candidate:
+        return False
+    subject = hashlib.sha256(f"auto_scout:{user_id}:{candidate['id']}".encode()).hexdigest()
+    timezone = settings.get("timezone") or state.settings.timezone
+    due = notification_due(settings, moment + MERGE_SECONDS, timezone)
+    payload = {
+        "bot": "主动助手",
+        "summary": f"注意到你最近多次处理「{candidate['title']}」（约 {candidate['evidence_count']} 次），可以做成自动例行任务（{candidate['default_schedule']}）。",
+        "details": [f"建议动作：{candidate['suggested_prompt']}"],
+        "files": [],
+        "proposal": {
+            "kind": "automation_suggestion",
+            "pattern_id": candidate["id"],
+            "schedule": candidate["default_schedule"],
+            "prompt": "要我为你开启这个自动任务吗？回复「开启」或告诉我你希望的提醒频率就行。",
+        },
+    }
+    state.db.observe_briefing(
+        chat_id, subject, [candidate["id"]], ["initial"], moment, due,
+        lambda before, after: payload if before != after else None,
+        deduplicate=True,
+    )
     return True
 
 

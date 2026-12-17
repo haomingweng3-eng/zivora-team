@@ -47,6 +47,49 @@ class RecallTest(unittest.TestCase):
             os.environ["OPENMUSE_DATA_DIR"] = self._old_dir
         self._tmp.cleanup()
 
+    def test_implicit_recall_scopes_and_sensitive_data(self):
+        from types import SimpleNamespace
+        chat = SimpleNamespace(id="c_cur", user_id=1, bot_id="b1", hidden=False, member_ids=[])
+        runner, app = recall._paths()
+        query = "帮我优化海洋机器人导航算法"
+        with sqlite3.connect(app) as db, sqlite3.connect(runner) as events:
+            for cid, owner, bot, hidden, members, body in [
+                ("mine", 1, "b1", 0, "[]", "海洋机器人的导航采用声呐融合"),
+                ("other", 1, "b2", 0, "[]", query),
+                ("foreign", 2, "b1", 0, "[]", query),
+                ("hidden", 1, "b1", 1, "[]", query),
+                ("room", 1, "b1", 0, "[1,2]", query),
+                ("local", 1, "b1", 0, "[]", query + "仅此对话"),
+                ("secret", 1, "b1", 0, "[]", query + " password=example"),
+                ("unrelated", 1, "b1", 0, "[]", "帮我优化周末聚餐菜单"),
+            ]:
+                db.execute("INSERT INTO chats VALUES (?,?,?,?,?,?)", (cid, owner, cid, bot, hidden, members))
+                events.execute("INSERT INTO events(session_id,ts,type,data) VALUES (?,?,?,?)",
+                               (cid, time.time(), "message_completed",
+                                json.dumps({"message": {"role": "user", "content": body}})))
+        hit, = recall.guide_history(None, chat, query)
+        self.assertIn("声呐融合", hit["history"])
+        self.assertFalse(recall.guide_history(None, chat, "下周的篮球比赛安排"))
+        chat.bot_id = "bot_guide_1"
+        self.assertEqual(len(recall.guide_history(None, chat, query)), 2)
+        chat.member_ids = ["b1", "b2"]
+        self.assertFalse(recall.guide_history(None, chat, query))
+
+    def test_personal_cosine_recall_filters_unrelated_and_restricted_facts(self):
+        from unittest.mock import patch
+        from openmuse.memory_tools import relevant_memories
+        items = [dict(key=key, value=value, category="项目决定", revision=1) for key, value in [
+            ("海洋机器人", "导航模块采用声呐融合"),
+            ("海洋机器人密钥", "导航模块 api_key=example"),
+            ("毕业晚会", "保留钢琴独奏"),
+        ]]
+        with patch("openmuse.memory_tools.app_state") as state, patch(
+                "openmuse.memory_tools._load_memories", return_value=items):
+            state.return_value.db.memory_key.side_effect = str.casefold
+            hit, = relevant_memories(1, None, "优化机器人的声呐导航模块")
+            self.assertEqual(hit["key"], "海洋机器人")
+            self.assertFalse(relevant_memories(1, None, "明早的天气预报"))
+
     def test_guide_personal_history_matches_exact_project_and_excludes_private_threads(self):
         from types import SimpleNamespace
         guide = SimpleNamespace(id="c_cur", user_id=1, bot_id="bot_guide_1", hidden=False, member_ids=[])

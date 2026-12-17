@@ -86,6 +86,29 @@ class ConnectedTools(Toolset):
         return [t for _, _, group in self.groups(user, chat.bot_id or "", scheduled=scheduled) for t in group]
 
 
+# Discovery tools become active on selection. Core tools are always listed, so
+# expand their guidance only after the model actually chooses one this turn.
+_GUIDANCE = (
+    ({"list_calendar_events", "find_free_slots", "save_weekly_timetable", "adjust_timetable_occurrence",
+      "create_weekly_schedule", "export_calendar_file", "create_calendar_event", "schedule_task"},
+     "按日期核对日历，personal_plans 只是记忆。合并变更、去重并剔除取消项，逐行列日期、星期、时间和事项，不推断空闲。"
+     "课表核对起止周、单双周和节次，单次调课只改对应日期。区分预览和写入。手机日历用 consult_phone event，分别核对事件和提醒回执。"
+     "只要求提醒时用 schedule_task，plan_key 为安排全名，at 为提醒时刻。"),
+    ({"consult_phone", "browser_navigate", "browser_get_page_text"},
+     "选购时只列有依据的商品、价格、店铺和规格，缺项标未显示，勿拼接不同商品属性。提交订单前核对商家、规格、数量与总额并取得当次确认。"),
+    ({"train_price_live", "search_trains", "search_flights", "show_flights", "search_hotels", "booking_links", "feizhu_links"},
+     "交通查询核对日期、站点和方向，按班次逐行列表，保留出到时间、席别、余票、票价和来源，缺项标未查到。"
+     "不拼接不同班次的数据。12306 官方表可直接展示至40行，其余长表交付文件。查询不代表预订。"),
+    ({"find_saved_artifacts", "load_saved_artifact", "save_document", "save_csv", "share_file", "read_mac_file"},
+     "旧成果先 find_saved_artifacts，默认跟随 newer_version。snapshot_text 是完整原文，否则用 load_saved_artifact 恢复后读取。"
+     "保留无关改动，save_document 或 save_csv 的 revision_of 填原 artifact_id，指定旧版时另存。Mac 路径先 read_mac_file。只分享一次。"),
+    ({"delegate_to_bot", "delegation_status", "search_work_log", "report_to_coordinator"},
+     "按 request_message_id 和 revision 区分改口，只重派受影响部分。伙伴文件用 revision_of 指定原文件，回传后不重复分享。"
+     "派齐后用 delegation_status 核对 related_task_ids 和 latest_request_task_ids。later_user_messages 仅作证据，有 before_seq 用 recall_past 续查。"
+     "结合 outcome、remaining 和成果汇总，区分派发、结算和送达。stopped 不自行恢复。用 report_to_coordinator 回报证据和遗留事项。"),
+)
+
+
 class Discovery:
     def __init__(self, groups: dict[str, list[Any]]):
         self.groups = groups
@@ -239,3 +262,17 @@ class Discovery:
             )
         ]
         request.system += self.capability_directory(user, bot_id=bot_id)
+        active = loaded.intersection(t["name"] for t in request.tools)
+        for message in request.messages:
+            if getattr(message, "turn_id", None) != turn_id:
+                continue
+            if isinstance(message, ToolResultMessage):
+                active.add(message.tool_name)
+            for call in getattr(message, "tool_calls", ()):
+                if call.name == "call_dynamic_tool" and call.args.get("namespace") in ("", "builtin"):
+                    name = call.args.get("tool_name")
+                    if isinstance(name, str):
+                        active.add(name)
+        for tools, guidance in _GUIDANCE:
+            if active & tools:
+                request.system += "\n" + guidance

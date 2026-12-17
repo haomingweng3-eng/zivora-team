@@ -227,13 +227,79 @@ export class Partner {
     }
     await this.follow()
   }
+  // SSE wakes the same authenticated status/history path as polling. Only
+  // follow() processes phone requests, including revision and replay checks.
+  private wake?:()=>void
+  private dirty=false
+  watchDesktop(t:Thread,check:()=>void){
+    if(!t.chat||!t.pairedTask||!sameDesktop(t,this.info)||!/^https?:\/\//.test(this.info.host))return
+    let subscription='',lastSeen=0,started=0
+    let timer:ReturnType<typeof setTimeout>|undefined
+    let source:EventSource|undefined
+    const update=()=>{
+      lastSeen=Date.now()
+      if(timer)return
+      timer=setTimeout(()=>{
+        timer=undefined
+        if(this.current!==t||this.closed||document.hidden)return
+        this.dirty=true
+        if(this.status)this.wake?.()
+        else check()
+      },250)
+    }
+    const onStream=(event:Event)=>{
+      const e=event as Event & {subscription:string;state:string}
+      if(!subscription||e.subscription!==subscription)return
+      if(e.state==='update')update()
+      else lastSeen=e.state==='ping'?Date.now():0
+    }
+    const stop=()=>{
+      if(source)source.close()
+      else if(subscription)void device.zivora({op:'unstream'}).catch(()=>{})
+      source=undefined
+      subscription='';lastSeen=0;started=0
+      clearTimeout(timer);timer=undefined
+    }
+    const start=()=>{
+      stop()
+      if(document.hidden)return
+      subscription=id();started=Date.now()
+      try{
+        if(this.info.host===location.origin && typeof EventSource!=='undefined'){
+          const url=new URL('/api/chats/'+encodeURIComponent(t.chat!)+'/stream',location.origin)
+          const token=sessionStorage.getItem('orca.next.token')
+          if(token)url.searchParams.set('token',token)
+          source=new EventSource(url)
+          source.onmessage=update
+          source.onerror=()=>{lastSeen=0}
+        }else{
+          void device.zivora({op:'stream',chat:t.chat,subscription}).catch(()=>{})
+        }
+      }catch{/* polling remains available */}
+    }
+    window.addEventListener('zivora-stream',onStream)
+    document.addEventListener('visibilitychange',start)
+    start()
+    const watchdog=setInterval(()=>{
+      if(document.hidden)return
+      const age=Date.now()-lastSeen
+      if(age>20000||this.dirty||this.disconnected)check()
+      if(age>35000 && Date.now()-started>35000)start()
+    },2500)
+    return ()=>{
+      window.removeEventListener('zivora-stream',onStream)
+      document.removeEventListener('visibilitychange',start)
+      clearInterval(watchdog);stop();this.dirty=false
+    }
+  }
   async checkDesktop(t:Thread){
     if(this.status||this.closed||this.current!==t||!t.chat||!t.pairedTask||this.engine!=='Zivora'||t.outgoing||t.executing||t.reply)return
+    this.dirty=false
     const state=await this.readStatus(t)
     if(this.status||this.closed||this.current!==t||this.engine!=='Zivora'||state.phone_task_id!==t.id)return
     if(state.title && state.title!==t.title){t.title=state.title;this.show()}
     const incoming=state.revision&&!t.items.some(m=>m.id===state.revision)
-    if(incoming||state.requests[0]?.type==='PhoneRequest'||state.seq!==t.seq||t.pending&&state.activity==='idle'){
+    if(incoming||state.activity==='running'||state.requests[0]?.type==='PhoneRequest'||state.seq!==t.seq||t.pending&&state.activity==='idle'){
       await this.run('接收电脑上的进展',async()=>{
         if(incoming){t.readsClosed=false;t.approved=[]}
         await this.follow()
@@ -850,8 +916,15 @@ export class Partner {
         t.pending=false;t.reply=undefined;t.executing=undefined;await this.persist()
         if(['failed','error','rejected'].includes(state.settlement?.state||''))throw Error(state.settlement?.error?.message||'电脑暂时未完成本轮任务。')
         return
-      } else if(++count%4===0) await this.refresh()
-      await pause(1100)
+      } else if(this.dirty||++count%4===0) {
+        this.dirty=false
+        await this.refresh()
+      }
+      await new Promise<void>(resolve=>{
+        const finish=()=>{clearTimeout(timer);this.wake=undefined;resolve()}
+        const timer=setTimeout(finish,1100)
+        this.wake=finish
+      })
     }
     // Relinquish the composer after a long run. Foreground sync continues to
     // watch the same submission for a request or a completed result.

@@ -1,46 +1,67 @@
 #!/usr/bin/env bash
-# 启动「工作电脑实时画面」链路：VM 内 x11vnc+websockify，宿主 SSH 隧道。
-# 可重复执行。链路见 docs/GROK_VNC_LIVE.md。
-set -uo pipefail
-
-VM="orca-workspace"
+# Lima display :1 → VNC → websockify → macOS loopback.
+set -euo pipefail
+VM=orca-workspace
 HOST_PORT="${SCREEN_HOST_PORT:-6081}"
+[[ "$HOST_PORT" =~ ^[1-9][0-9]{0,4}$ && "$HOST_PORT" -le 65535 ]] || exit 2
 
-# 1) VM 内：确保 openbox / x11vnc(:5900) / websockify(:6080) 都在跑（setsid -f 避免 SIGHUP 清理）
-if ! limactl shell "$VM" -- bash -lc 'ss -ltn 2>/dev/null | grep -q ":5900" && ss -ltn 2>/dev/null | grep -q ":6080"' 2>/dev/null; then
-  echo "== 启动 VM 内 VNC"
-  limactl shell "$VM" -- bash -lc '
-    if command -v openbox >/dev/null 2>&1 && ! pgrep -x openbox >/dev/null 2>&1; then
-      DISPLAY=:1 setsid -f openbox >~/logs/openbox.log 2>&1 </dev/null
+limactl shell "$VM" -- bash -se <<'GUEST'
+listening() { ss -H -ltn "sport = :$1" | grep -q .; }
+wait_port() {
+  for _ in {1..24}; do listening "$1" && return 0; sleep .25; done
+  echo "VM 端口 $1 未就绪，请检查 DISPLAY=:1 和 ~/logs" >&2
+  exit 1
+}
+mkdir -p ~/logs
+if command -v openbox >/dev/null && ! pgrep -x openbox >/dev/null; then
+  DISPLAY=:1 setsid -f openbox >~/logs/openbox.log 2>&1 </dev/null
+fi
+if ! listening 5900; then
+  setsid -f x11vnc -display :1 -rfbport 5900 -nopw -forever -shared -localhost >~/logs/x11vnc.log 2>&1 </dev/null
+fi
+wait_port 5900
+if ! listening 6080; then
+  setsid -f websockify 127.0.0.1:6080 127.0.0.1:5900 >~/logs/websockify.log 2>&1 </dev/null
+fi
+wait_port 6080
+GUEST
+
+# A listening SSH socket alone does not prove that the guest still responds.
+screen_ready() {
+  python3 - "$HOST_PORT" <<'PY'
+import base64, os, socket, sys
+try:
+    with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=2) as sock:
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall((f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{sys.argv[1]}\r\n"
+                      "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                      f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: binary\r\n\r\n").encode())
+        with sock.makefile("rb") as stream:
+            if stream.readline(1024).split()[1:2] != [b"101"]:
+                sys.exit(1)
+            while line := stream.readline(8192):
+                if line == b"\r\n":
+                    break
+            # websockify sends the short VNC greeting in an unmasked binary frame.
+            sys.exit(0 if stream.read(6)[2:] == b"RFB " else 1)
+except OSError:
+    sys.exit(1)
+PY
+}
+
+if ! screen_ready; then
+  # Match only dedicated forwards (including the old unqualified -L form).
+  while read -r pid cmd; do
+    if [[ "$cmd" =~ ^([^[:space:]]*/)?ssh[[:space:]]+-(N|fN)[[:space:]] &&
+          "$cmd" =~ [[:space:]]-L[[:space:]]+(127\.0\.0\.1:)?${HOST_PORT}:127\.0\.0\.1:6080[[:space:]]+lima-${VM}$ ]]; then
+      kill -TERM "$pid" 2>/dev/null || true
+      for _ in {1..20}; do kill -0 "$pid" 2>/dev/null || break; sleep .1; done
     fi
-    pkill -f "x11vnc -display :1" 2>/dev/null || true
-    pkill -f "websockify 0.0.0.0:6080" 2>/dev/null || true
-    setsid -f /usr/bin/x11vnc -display :1 -rfbport 5900 -nopw -forever -shared -localhost -o ~/xvnc.log </dev/null >/dev/null 2>&1
-    setsid -f /usr/bin/websockify 0.0.0.0:6080 127.0.0.1:5900 >~/ws.log 2>&1 </dev/null
-    for _ in $(seq 1 20); do
-      ss -ltn 2>/dev/null | grep -q ":5900" && ss -ltn 2>/dev/null | grep -q ":6080" && break
-      sleep 0.25
-    done
-  ' 2>/dev/null || true
+  done < <(ps -ww -U "$(id -un)" -o pid=,command=)
+  ssh -fN -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+    -o ControlMaster=no -o ControlPath=none -o BatchMode=yes -o ConnectTimeout=8 \
+    -F "$HOME/.lima/$VM/ssh.config" -L "127.0.0.1:$HOST_PORT:127.0.0.1:6080" "lima-$VM"
+  screen_ready || { echo "端口 $HOST_PORT 未收到 VNC 握手，请检查 SSH 和 VM 日志" >&2; exit 1; }
 fi
-
-# 2) 宿主：确保 SSH 隧道
-if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${HOST_PORT}/"; then
-  echo "   隧道已存在：127.0.0.1:${HOST_PORT}"
-else
-  echo "== 建立隧道 127.0.0.1:${HOST_PORT} → 127.0.0.1:6080"
-  (ssh -N -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-      -F "$HOME/.lima/${VM}/ssh.config" \
-      -L "${HOST_PORT}:127.0.0.1:6080" "lima-${VM}" >/tmp/orca-screen-tunnel.log 2>&1 &)
-  for _ in $(seq 1 20); do
-    curl -s -o /dev/null --max-time 1 "http://127.0.0.1:${HOST_PORT}/" && break
-    sleep 0.25
-  done
-fi
-
-if curl -s -o /dev/null -w "%{http_code}" --max-time 3 "http://127.0.0.1:${HOST_PORT}/" | grep -q 405; then
-  echo "   OK  ws://127.0.0.1:${HOST_PORT}"
-  echo "   页面：http://127.0.0.1:18875/grok/screen.html?ws=ws://127.0.0.1:${HOST_PORT}"
-else
-  echo "   !! 连不上，检查 limactl list 与 ~/start-vnc.sh"
-fi
+echo "VM :5900 → :6080 → 127.0.0.1:$HOST_PORT 已通过 VNC 握手"
+echo "http://127.0.0.1:18875/grok/screen.html?ws=ws://127.0.0.1:$HOST_PORT"

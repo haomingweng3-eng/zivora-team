@@ -6,7 +6,7 @@ import { Partner, canLearn, describeLog, labels, noteScope, type Artifact, type 
 import { KindInput, MemoryPicker } from './MemoryPicker'
 import { ChatMarkdown } from './ChatMarkdown'
 import { cloudClient } from '../services/cloudClient'
-import { progress, type DesktopPartner, type DesktopTask } from '../services/taskCoordinator'
+import { progress, sameDesktop, type DesktopPartner, type DesktopTask } from '../services/taskCoordinator'
 
 type Creature={id:string}
 function Ocean({id='',mode='idle',size}:{id?:string;mode?:string;size:number}){
@@ -60,6 +60,16 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
   const [p]=useState(()=>new Partner(redraw,c=>new Promise(resolve=>setGate({...c,finish:resolve}))))
   p.cloudBot=cloudBot
   const [panel,setPanel]=useState<Panel>()
+  const [access,setAccess]=useState<boolean>()
+  useEffect(()=>{
+    const refresh=()=>{
+      if(!document.hidden)void device.getStatus().then(s=>setAccess(s.accessibilityEnabled)).catch(()=>setAccess(undefined))
+    }
+    refresh()
+    window.addEventListener('focus',refresh)
+    document.addEventListener('visibilitychange',refresh)
+    return ()=>{window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh)}
+  },[])
   const [rules,setRules]=useState<NoticeRules>()
   useEffect(()=>{
     if(panel!=='notices')return
@@ -81,7 +91,7 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
   const [host,setHost]=useState('')
   const [wifi,setWifi]=useState('')
   const [usbPair,setUsbPair]=useState(false)
-  const desktop=()=>device.zivora({op:'desktop'})
+  const desktop=()=>device.zivora({op:'desktop',chat:sameDesktop(p.current,p.info)?p.current.chat:undefined})
   const [email,setEmail]=useState('')
   const [password,setPassword]=useState('')
   const [pair,setPair]=useState('')
@@ -132,7 +142,7 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
       await p.load()
       if(!p.info.connected&&!p.info.direct&&!p.data.localOnly&&!initial&&!incoming?.length)setPanel('settings')
       if(initial||incoming?.length)await p.select()
-      else if(p.info.connected&&!p.data.localOnly&&!p.data.direct&&!p.current.outgoing&&!p.current.executing&&!p.current.reply)await desktop()
+      else if(p.info.connected&&!p.data.localOnly&&!p.data.direct&&!p.current.outgoing&&!p.current.executing&&!p.current.reply&&!p.current.pending&&!p.current.cloud?.waiting)await desktop()
       else if(p.current.chat&&!p.current.outgoing&&p.engine==='Zivora')await p.follow()
     })
     return ()=>{p.closed=true}
@@ -180,7 +190,7 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
     return ()=>{live=false;clearInterval(timer);document.removeEventListener("visibilitychange",sync)}
   },[p,t,busy,gate,panel,p.ready,p.info.connected,p.data.localOnly,p.info.account,fresh])
   useEffect(()=>{
-    if(!t.chat||busy||gate||panel||engine!=='Zivora'||p.error)return
+    if(!t.chat||gate||panel||engine!=='Zivora'||p.error)return
     let checking=false
     const check=async()=>{
       if(checking||document.hidden)return
@@ -189,10 +199,11 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
         if(p.current===t&&!p.status&&!p.closed&&!p.disconnected){p.error='请核对原对话。';redraw()}
       }finally{checking=false}
     }
-    const timer=setInterval(check,2500)
+    const stop=p.watchDesktop(t,check)
+    const timer=stop?undefined:setInterval(check,2500)
     document.addEventListener('visibilitychange',check)
-    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',check)}
-  },[p,t,busy,gate,panel,engine,p.error,material])
+    return ()=>{stop?.();clearInterval(timer);document.removeEventListener('visibilitychange',check)}
+  },[p,t,t.chat,gate,panel,engine,p.error,p.info.host,p.info.account])
   useEffect(()=>{main.current?.scrollTo(0,main.current.scrollHeight)},[t.items.length, t.id, p.status,t.artifacts?.length])
   useEffect(()=>{const a=input.current;if(a){a.style.height='auto';a.style.height=Math.min(a.scrollHeight,150)+'px'}},[text])
   function clearSubmittedDraft(){
@@ -269,7 +280,7 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
     run('正在连接 Zivora',async()=>{
       p.info=await device.zivora<Link>({op:'connect',host:usb?'':wireless?'https://'+host.trim().replace(/^https:\/\//,'').toLowerCase():host.trim(),email:email.trim(),password,pairCode:wireless?wifi.trim():''})
       p.data.localOnly=false;p.data.direct=false;setWifi('');await p.persist()
-      await desktop()
+      if(!text&&!material&&!gate&&!t.outgoing&&!t.executing&&!t.reply&&!t.pending&&!t.cloud?.waiting)await desktop()
       status('已连接 '+(p.info.name||'Zivora')+'，本机资料需逐次确认后分享。')
     })
   }
@@ -322,6 +333,8 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
         <button aria-label="新对话" disabled={busy} className={icon} onClick={()=>select()}><SquarePen size={20}/></button>
       </div>
     </header>
+    {access===false&&!panel&&!gate&&<button className="mx-auto mb-1 flex items-center gap-1 text-xs text-teal-800" onClick={()=>void device.openAccessibilitySettings()}>
+      Mobile Use 无障碍未开启 · 去设置<ChevronRight size={14}/></button>}
     {!busy&&!panel&&inbox.filter(j=>j.needs_phone||!related.some(r=>r.id===j.id)).sort((a,b)=>Number(!!b.needs_phone)-Number(!!a.needs_phone)).slice(0,2).map(j=>
       <button key={j.id} className="mx-4 mb-1 flex items-center gap-2 rounded-xl bg-[#eff6f4] px-3 py-2 text-left text-[13px] text-teal-900" onClick={()=>join(j)}>
         <span className="shrink-0">{j.needs_phone?'等你确认':j.activity==='running'?'正在处理':'查看进展'}</span>
@@ -373,7 +386,7 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
             <button disabled={busy} onClick={()=>editNote(undefined,m.text)}>存入记忆</button>
             {i===t.items.length-1&&<button disabled={busy||!!source} onClick={()=>{setSource(m.text);input.current?.focus()}}>引用回答</button>}
           </div>}</div>)}
-        {!!t.actions?.length&&engine!=='Zivora'&&<details className={minor}><summary>处理过程 · {t.actions.length}</summary>
+        {!!t.actions?.length&&<details className={minor}><summary>处理过程 · {t.actions.length}</summary>
           {t.actions.map(a=><p key={a.id}>{a.status==='waiting'?'等待确认':a.status==='in_progress'?'执行中':
             a.status==='cancelled'?'已取消':a.status==='interrupted'?'已中断':a.ok?'已返回':'未完成'} · {labels[a.tool]||a.tool}</p>)}</details>}
         {t.artifacts?.map(a=><div key={a.id} className="rounded-2xl bg-[#eaf3f1] px-4 py-3">
@@ -628,7 +641,7 @@ export function LocalDesk({initial,incoming,close,cloudBot,openCloud}:{
             <h4 className="flex items-center gap-2 font-medium"><Smartphone size={17}/>{p.model||'手机模型尚未导入'}</h4>
             <p className={minor}>支持配套的 MiniCPM5 2B、Qwen3.5 4B 等 Q4_K_M 文件。导入会在本机保存一份。</p>
             <button className={action} disabled={busy} onClick={()=>run('正在校验并导入模型',async()=>{p.model=(await device.importModel()).name;redraw()})}>导入手机模型</button>
-            <button className={action} onClick={()=>void device.openAccessibilitySettings()}>Mobile Use 权限</button>
+            <button className={action} onClick={()=>void device.openAccessibilitySettings()}>Mobile Use 无障碍 · {access===undefined?'查看设置':access?'已开启':'去开启'}<ChevronRight size={14}/></button>
             <button className={action} onClick={()=>run('请求日历权限',async()=>{status((await device.calendarAccess({write:false})).granted?'已允许核对系统日历':'没有开启读取权限')})}>读取系统日历</button>
           </div>
           <div className="divide-y divide-black/5">

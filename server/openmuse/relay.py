@@ -327,6 +327,13 @@ class Relay:
                 chat = db.chat(chat_id)
                 if chat is not None and not chat.titled and not chat.hidden:
                     asyncio.create_task(self._make_title(chat_id, user_id, chat.title))
+                if source == "user" and chat is not None and not chat.hidden and not chat.member_ids:
+                    from openmuse.proactive import maybe_suggest_automation
+                    try:
+                        if maybe_suggest_automation(self.state, user_id, chat_id):
+                            self.wake_delegations()
+                    except Exception:
+                        pass
 
         elif isinstance(event, (RequestOpened, RequestClosed)):
             if isinstance(event, RequestOpened):
