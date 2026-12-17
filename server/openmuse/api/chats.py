@@ -1124,8 +1124,9 @@ async def phone_step(chat_id: str, request_id: str, request: Request, body: dict
 
     reference = await check_request()
     config = app_state().settings
-    if not config.api_key or config.compatible_base_url.rstrip("/") not in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}:
-        raise HTTPException(422, "电脑未配置官方 DeepSeek")
+    base_url = (config.compatible_base_url or "").rstrip("/")
+    if not config.api_key or not base_url.startswith(("https://", "http://")):
+        raise HTTPException(422, "电脑未配置可用的模型服务接口")
     messages, tools = body.get("messages"), body.get("tools")
     if (not isinstance(messages, list) or len(messages) != 2 or not isinstance(tools, list)
             or len(json.dumps(body, ensure_ascii=False)) > 64000):
@@ -1133,6 +1134,13 @@ async def phone_step(chat_id: str, request_id: str, request: Request, body: dict
     if not isinstance(messages[0],dict) or not isinstance(messages[0].get("content"),str):
         raise HTTPException(422, "缺少操作上下文")
     _observe_phone_step(chat_id, request_id)
+    run = getattr(app_state().relay, "running", {}).get(chat_id)
+    if isinstance(run, dict):
+        step_n = int(run.get("phone_steps") or 0) + 1
+        run["phone_steps"] = step_n
+        run["progress"] = f"正在手机上执行（第 {step_n} 步）"
+        if app_state().relay is not None:
+            app_state().relay.notify(user.id, "activity")
     hint = _phone_method(app_state().db, user, reference)
     if hint and isinstance(messages[1], dict) and isinstance(messages[1].get("content"), str):
         messages[1]["content"] += hint
@@ -1146,25 +1154,41 @@ async def phone_step(chat_id: str, request_id: str, request: Request, body: dict
         "读到当前值不等于设置完成。不能可靠完成时用 handoff 并说明差异。"
         "页面已给出最新控件，避免连续调用 screen。同屏连续输入优先按稳定文字或控件 ID 分批完成。"
     )
-    return await _plan_phone_action(request.app.state.phone_client, config.api_key, messages, tools, check_request)
+    endpoint = base_url if base_url.endswith("/chat/completions") else (
+        f"{base_url}/chat/completions" if base_url.endswith("/v1") else f"{base_url}/v1/chat/completions"
+    )
+    model_name = "deepseek-flash" if "api.deepseek.com" in base_url else (config.model or "deepseek-flash")
+    return await _plan_phone_action(
+        request.app.state.phone_client, config.api_key, messages, tools, check_request,
+        endpoint=endpoint, model=model_name,
+    )
 
 
-async def _plan_phone_action(client, api_key, messages, tools, check_request):
+async def _plan_phone_action(
+    client, api_key, messages, tools, check_request,
+    *, endpoint: str = "https://api.deepseek.com/v1/chat/completions", model: str = "deepseek-flash",
+):
     """Retry inference only. Never replay a gesture, and stay below Android's 45s timeout."""
-    payload = {"model": "deepseek-flash", "messages": messages, "tools": tools, "tool_choice": "auto",
-               "temperature": 0.1, "thinking": {"type": "disabled"}, "max_tokens": 1200}
+    payload: dict[str, Any] = {
+        "model": model, "messages": messages, "tools": tools, "tool_choice": "auto",
+        "temperature": 0.1, "max_tokens": 1200,
+    }
+    if "api.deepseek.com" in endpoint:
+        payload["thinking"] = {"type": "disabled"}
     for attempt in range(2):
         if attempt:
             await check_request()
         try:
             async with asyncio.timeout(17):
-                response = await client.post("https://api.deepseek.com/v1/chat/completions",
-                    headers={"Authorization": "Bearer " + api_key}, json=payload)
+                response = await client.post(endpoint, headers={"Authorization": "Bearer " + api_key}, json=payload)
         except (httpx.TransportError, TimeoutError):
             continue
         if response.is_success:
             await check_request()
             return response.json()
+        if response.status_code == 429 and attempt == 0:
+            await asyncio.sleep(1.5)
+            continue
         if response.status_code not in (502, 503, 504):
             break
     raise HTTPException(502, "暂时没能分析当前页面，手机操作已暂停。")
