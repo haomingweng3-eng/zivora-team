@@ -222,7 +222,11 @@ async def create_partner_bot(
         shape="orb",
         color="#6c7a89",
     )
-    chat = db.create_chat(user_id, title=final_name, bot_id=bot["id"])
+    from openmuse.api.common import create_chat
+    user = db.user(user_id)
+    if user is None:
+        raise ToolError("未找到当前用户。", code="no_user")
+    chat = await create_chat(user, title=final_name, bot_id=bot["id"])
     installed_skills: list[str] = []
     installed_routines: list[str] = []
     if tpl:

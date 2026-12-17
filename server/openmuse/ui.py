@@ -353,7 +353,7 @@ class Converter:
             if value is not None:
                 return {**base, "kind": message.kind, "data": _clip(data), "card": _clip(value),
                         "text": message.for_model or str(value.get("summary", ""))}
-            limit = 200000 if message.kind in ("openmuse.richcard", "openmuse.collection", "openmuse.comparison", "openmuse.choice") else MAX_DATA
+            limit = 200000 if message.kind in ("openmuse.richcard", "openmuse.schedule_card", "openmuse.collection", "openmuse.comparison", "openmuse.choice") else MAX_DATA
             return {**base, "kind": message.kind, "data": _clip(message.data, limit), "text": message.for_model or ""}
 
         return None

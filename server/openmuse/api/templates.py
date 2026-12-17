@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from openmuse import routines
+from openmuse.api.common import create_chat
 from openmuse.auth import CurrentUser
 from openmuse.db import User
 from openmuse.state import app_state
@@ -52,7 +53,7 @@ async def import_template(slug: str, body: ImportTemplateIn | None = None, user:
         shape=opts.shape,
         color=opts.color,
     )
-    chat = db.create_chat(user.id, title=bot_name, bot_id=bot["id"])
+    chat = await create_chat(user, title=bot_name, bot_id=bot["id"])
 
     installed_skills: list[str] = []
     if opts.install_skills:
@@ -129,7 +130,7 @@ async def import_custom_template(body: CustomTemplateIn, user: User = CurrentUse
         shape=body.shape,
         color=body.color,
     )
-    chat = db.create_chat(user.id, title=bot["name"], bot_id=bot["id"])
+    chat = await create_chat(user, title=bot["name"], bot_id=bot["id"])
     installed_skills: list[str] = []
     if body.install_skills and body.starter_skills:
         existing_names = {s["name"] for s in db.skills(user.id)}
