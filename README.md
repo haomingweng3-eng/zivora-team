@@ -7,6 +7,7 @@
 - `web/` — 前端静态资源（`grok/`、原生卡片资源、`airlines/`、`connectors/`、`memory.html`、`skills.html`）
 - `server/` — OpenMuse FastAPI / Hypercorn 后端与单元测试（`server/tests/`）
 - `work_agent_sdk/` — WorkAgentSDK 运行时与设备/浏览器工具链
+- `mobile/` — Android / Capacitor 手机端协作工程（React 前端 `mobile/src/`、Android 壳与桥接 `mobile/android/`、Kotlin 执行核心 `mobile/engine-core/`、无线/隧道脚本 `mobile/tools/`）
 - `device/` — 工作电脑设备端示例配置
 - `scripts/` — 启动脚本（`start_demo_18875.sh`、`Zivora.command`、`start_screen.sh`）
 
@@ -23,6 +24,20 @@ bash scripts/start_local.sh
 浏览器访问 http://127.0.0.1:18876/ 。此入口仅监听本机，使用独立数据目录 ~/.zivora/local，关闭命令行工具。若使用工作浏览器，可用 .venv/bin/python -m playwright install chromium 安装浏览器。邮件默认连接本机 Mailpit 测试邮箱。
 
 已有 orca-workspace 虚拟机、设备代理及 ~/.orca/api.env 的 Mac 可使用 scripts/Zivora.command 启动设备版。
+
+## 手机端构建（`mobile/`）
+
+需要 Node.js 20+、JDK 17 与 Android SDK。构建调试版 APK：
+
+```bash
+cd mobile
+npm install
+npm run build
+npx cap copy android
+./android/gradlew -p android :app:assembleDebug
+```
+
+产物位于 `mobile/android/app/build/outputs/apk/debug/app-debug.apk`。无线/USB 协作脚本位于 `mobile/tools/start-partner.py`（支持 `--tunnel` 快速公网隧道）。
 
 ## 来源与范围
 
