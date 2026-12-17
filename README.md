@@ -1,5 +1,7 @@
 # Zivora (知意而行)
 
+**队友接入请先读 [前后端联调指南](docs/INTEGRATION.md)**。先跑通共享会话，再替换界面组件。接口自检见 [check-integration.py](scripts/check-integration.py)。
+
 自包含的可运行仓库，汇总了前端界面、OpenMuse 后端服务、WorkAgentSDK 运行时与桌面启动脚本。
 
 ## 目录结构
@@ -27,17 +29,13 @@ bash scripts/start_local.sh
 
 ## 手机端构建（`mobile/`）
 
-需要 Node.js 20+、JDK 17 与 Android SDK。构建调试版 APK：
+本机验证使用 Node.js 26、JDK 25、Android SDK 36。设置好 `ANDROID_HOME` 和 `JAVA_HOME`，在仓库根目录执行以下命令。
 
 ```bash
-cd mobile
-npm install
-npm run build
-npx cap copy android
-./android/gradlew -p android :app:assembleDebug
+bash scripts/build-mobile.sh
 ```
 
-产物位于 `mobile/android/app/build/outputs/apk/debug/app-debug.apk`。无线/USB 协作脚本位于 `mobile/tools/start-partner.py`（支持 `--tunnel` 快速公网隧道）。
+输出 `mobile/android/app/build/outputs/apk/debug/app-debug.apk`，包名 `com.phonework.grokbot.zivora`。脚本使用 npm 锁文件并校验 Sherpa AAR。可通过 `SHERPA_AAR` 指定已下载的 AAR 绝对路径。此构建面向在线协作，不含可选的离线模型、OCR 资源和 llama 原生库。
 
 ## 来源与范围
 
